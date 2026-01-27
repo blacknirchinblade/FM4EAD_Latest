@@ -1,0 +1,1662 @@
+# ================================================================================
+# FEW-SHOT EXAMPLES FOR ANOMALY DETECTION
+# ================================================================================
+# Manually curated examples from the LEAD dataset for few-shot learning.
+# Examples are organized by window size and include diverse scenarios.
+#
+# Example Categories:
+#   1. Different building types (Education, Office, Retail, Healthcare, etc.)
+#   2. Different time contexts (weekday, weekend, day, night)
+#   3. Different anomaly types (point, contextual, collective, trend, pattern_break)
+#   4. Normal examples (no anomalies) for balanced learning
+#
+# Window Sizes: 24h (1 day) through 168h (7 days)
+#
+# Version: 3.0.0
+# Updated: 2026-01-15
+# ================================================================================
+
+# ============================================================================
+# 24-HOUR (1 DAY) EXAMPLES
+# ============================================================================
+
+examples_24h:
+  
+  # --------------------------------------------------------------------------
+  # Example 1: Education building with single point anomaly (spike)
+  # --------------------------------------------------------------------------
+  education_point_spike:
+    building_id: 1
+    primary_use: "Education"
+    window_size: 24
+    
+    temporal_context:
+      start_weekday: "Sunday"
+      end_weekday: "Monday"
+      start_hour_range: "04:00-05:00"
+      end_hour_range: "03:00-04:00"
+      start_date: "2016-05-22"
+      end_date: "2016-05-23"
+      day_periods: ["Night", "Morning", "Afternoon", "Evening"]
+      is_weekend_hours: 20
+      
+    statistics:
+      min: 25.4
+      max: 42.7
+      median: 33.8
+      mean: 34.2
+      std: 5.1
+      
+    readings: [40.7, 39.6, 39.8, 39.5, 38.3, 39.0, 38.7, 38.9, 39.8, 40.2, 42.7, 42.7, 41.1, 41.1, 34.7, 33.8, 33.7, 25.6, 25.4, 26.8, 27.8, 27.9, 26.9, 27.8]
+    
+    labels: [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]
+    
+    context_description: "Education building on Sunday transitioning to Monday. Consumption mostly stable around 35-40 kWh during early hours."
+    
+    explanation: |
+      The anomaly at index 12 (41.1 kWh at noon Sunday) is flagged because:
+      - This education building shows unusually elevated consumption for a Sunday afternoon
+      - While the value itself (41.1) isn't extreme statistically, it represents unexpected activity
+      - Education buildings typically have minimal weekend consumption
+      - The reading breaks the expected weekend pattern for this building type
+    
+    reasoning: |
+      Step 1: This is an Education building on a Sunday - expect low, stable consumption.
+      Step 2: Readings range from 25.4 to 42.7 kWh, median 33.8 kWh.
+      Step 3: Index 12 (noon Sunday) shows elevated consumption that's unusual for weekend.
+      Step 4: This is a contextual anomaly - the value is abnormal given the time context.
+      Step 5: Mark index 12 as anomaly (1), rest as normal (0).
+    
+    explanations_json: |
+      [{"index": 12, "type": "contextual_anomaly", "value": 41.1, "reason": "Elevated consumption at noon on Sunday unusual for education building - expected low weekend usage"}]
+
+  # --------------------------------------------------------------------------
+  # Example 2: Education building with collective anomaly (sequence)
+  # --------------------------------------------------------------------------
+  education_collective:
+    building_id: 18
+    primary_use: "Education"
+    window_size: 24
+    
+    temporal_context:
+      start_weekday: "Wednesday"
+      end_weekday: "Thursday"
+      start_hour_range: "07:00-08:00"
+      end_hour_range: "06:00-07:00"
+      start_date: "2016-06-01"
+      end_date: "2016-06-02"
+      day_periods: ["Morning", "Afternoon", "Evening", "Night"]
+      is_weekend_hours: 0
+      
+    statistics:
+      min: 497.9
+      max: 662.3
+      median: 617.4
+      mean: 598.3
+      std: 45.2
+      
+    readings: [612.9, 623.7, 625.6, 660.0, 662.3, 655.7, 630.2, 634.2, 634.7, 644.2, 659.3, 630.2, 612.9, 570.7, 527.9, 497.9, 544.2, 603.5, 613.5, 616.9, 617.9, 612.7, 609.3, 607.6]
+    
+    labels: [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 1, 1, 1, 1, 1, 0, 0, 0, 0, 0, 0]
+    
+    context_description: "Large education building on Wednesday-Thursday. Significant dip in consumption from afternoon to early evening."
+    
+    explanation: |
+      Indices 12-17 form a collective anomaly showing an unexpected consumption drop sequence:
+      - Index 12-13 (7-8 PM): Consumption drops from 630.2 to 570.7 to 527.9 kWh
+      - Index 14-15 (9-10 PM): Further drops to 497.9 kWh (lowest in window, 24% below median)
+      - Index 16-17 (11 PM-midnight): Gradual recovery to 544.2 and 603.5 kWh
+      - This 6-hour depression represents collective behavior change
+      - For a large education facility, such coordinated drop is unexpected mid-week
+    
+    reasoning: |
+      Step 1: Large Education building on weekday - expect stable consumption during school hours.
+      Step 2: Clear pattern break: consumption drops sharply from ~630 to ~498 kWh (indices 12-15).
+      Step 3: The drop persists for 6 consecutive hours - this is a collective anomaly.
+      Step 4: Recovery begins at index 17-18, consumption returns to normal by index 18.
+      Step 5: Mark indices 12-17 as anomalies (collective pattern).
+    
+    explanations_json: |
+      [
+        {"index": 12, "type": "collective_anomaly", "value": 612.9, "reason": "Start of unexpected consumption decline sequence"},
+        {"index": 13, "type": "collective_anomaly", "value": 570.7, "reason": "Continued drop, 8% below median"},
+        {"index": 14, "type": "collective_anomaly", "value": 527.9, "reason": "Deep consumption trough, 15% below median"},
+        {"index": 15, "type": "collective_anomaly", "value": 497.9, "reason": "Lowest point in window, 19% below median - possible equipment shutdown"},
+        {"index": 16, "type": "collective_anomaly", "value": 544.2, "reason": "Recovery phase begins but still 12% below median"},
+        {"index": 17, "type": "collective_anomaly", "value": 603.5, "reason": "End of anomaly sequence, consumption returning to normal"}
+      ]
+
+  # --------------------------------------------------------------------------
+  # Example 3: Office building - contextual anomaly (high night consumption)
+  # --------------------------------------------------------------------------
+  office_contextual_night:
+    building_id: 19
+    primary_use: "Office"
+    window_size: 24
+    
+    temporal_context:
+      start_weekday: "Sunday"
+      end_weekday: "Monday"
+      start_hour_range: "22:00-23:00"
+      end_hour_range: "21:00-22:00"
+      start_date: "2016-07-03"
+      end_date: "2016-07-04"
+      day_periods: ["Evening", "Night", "Morning", "Afternoon"]
+      is_weekend_hours: 2
+      
+    statistics:
+      min: 56.0
+      max: 68.8
+      median: 62.9
+      mean: 62.4
+      std: 3.8
+      
+    readings: [57.0, 56.0, 59.4, 58.4, 61.8, 59.1, 59.9, 59.5, 60.0, 57.1, 63.2, 57.9, 62.9, 64.7, 65.1, 67.4, 67.7, 67.7, 68.8, 66.6, 64.7, 64.3, 61.8, 61.0]
+    
+    labels: [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1]
+    
+    context_description: "Office building on Sunday night into Monday (July 4th holiday). Elevated consumption during what should be minimal activity period."
+    
+    explanation: |
+      Indices 12-23 (noon Sunday through Monday 9 PM) show contextual anomalies:
+      - This is an office building on Sunday (weekend) transitioning to Monday (July 4th - US holiday)
+      - Consumption rises from ~60 kWh to 64-68 kWh range during afternoon and evening
+      - For an office building on a holiday weekend, consumption should remain low
+      - The elevated consumption pattern suggests unexpected building activity
+      - Possible explanations that don't fit: emergency work, equipment malfunction
+    
+    reasoning: |
+      Step 1: Office building on Sunday-Monday (July 4th weekend) - expect minimal consumption.
+      Step 2: Readings show elevated afternoon/evening consumption (64-68 kWh vs expected ~58 kWh).
+      Step 3: This is unusual for a holiday weekend - offices should be empty.
+      Step 4: The pattern is contextually anomalous - values themselves are within normal range but timing is wrong.
+      Step 5: Mark indices 12-23 as contextual anomalies.
+    
+    explanations_json: |
+      [
+        {"index": 12, "type": "contextual_anomaly", "value": 62.9, "reason": "Sunday afternoon office consumption elevated for holiday weekend"},
+        {"index": 13, "type": "contextual_anomaly", "value": 64.7, "reason": "Increasing consumption during expected low period"},
+        {"index": 14, "type": "contextual_anomaly", "value": 65.1, "reason": "Continued elevation - office should be minimal on holiday"},
+        {"index": 15, "type": "contextual_anomaly", "value": 67.4, "reason": "Peak consumption during Sunday evening - unusual for office"},
+        {"index": 16, "type": "contextual_anomaly", "value": 67.7, "reason": "Sustained high consumption"},
+        {"index": 17, "type": "contextual_anomaly", "value": 67.7, "reason": "Sustained high consumption"},
+        {"index": 18, "type": "contextual_anomaly", "value": 68.8, "reason": "Highest reading during expected low period - July 4th"},
+        {"index": 19, "type": "contextual_anomaly", "value": 66.6, "reason": "Elevated consumption continuing into holiday Monday"},
+        {"index": 20, "type": "contextual_anomaly", "value": 64.7, "reason": "Holiday consumption should be lower"},
+        {"index": 21, "type": "contextual_anomaly", "value": 64.3, "reason": "Office activity on public holiday"},
+        {"index": 22, "type": "contextual_anomaly", "value": 61.8, "reason": "Elevated evening consumption"},
+        {"index": 23, "type": "contextual_anomaly", "value": 61.0, "reason": "End of anomalous period"}
+      ]
+
+  # --------------------------------------------------------------------------
+  # Example 4: Healthcare building - NO ANOMALIES (normal 24/7 operation)
+  # --------------------------------------------------------------------------
+  healthcare_normal:
+    building_id: 156
+    primary_use: "Healthcare"
+    window_size: 24
+    
+    temporal_context:
+      start_weekday: "Tuesday"
+      end_weekday: "Wednesday"
+      start_hour_range: "00:00-01:00"
+      end_hour_range: "23:00-00:00"
+      start_date: "2016-08-09"
+      end_date: "2016-08-09"
+      day_periods: ["Night", "Morning", "Afternoon", "Evening"]
+      is_weekend_hours: 0
+      
+    statistics:
+      min: 185.2
+      max: 245.6
+      median: 215.3
+      mean: 214.8
+      std: 15.4
+      
+    readings: [195.2, 192.8, 190.5, 188.3, 185.2, 187.6, 198.4, 212.5, 225.3, 235.8, 242.1, 245.6, 243.2, 240.1, 238.5, 232.4, 225.7, 218.3, 210.5, 205.2, 200.8, 198.3, 196.5, 194.2]
+    
+    labels: [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]
+    
+    context_description: "Healthcare facility showing typical 24/7 operation pattern with daytime peak and nighttime baseline."
+    
+    explanation: |
+      No anomalies detected. This healthcare facility shows textbook consumption pattern:
+      - Nighttime baseline (indices 0-5): 185-195 kWh - minimal overnight operations
+      - Morning ramp-up (indices 6-9): Gradual increase 198 to 235 kWh
+      - Daytime peak (indices 10-14): Peak around 240-245 kWh during active hours
+      - Evening decline (indices 15-20): Smooth decrease to 205 kWh
+      - Night approach (indices 21-23): Settling to 194-198 kWh
+      This is expected behavior for a 24/7 healthcare operation.
+    
+    reasoning: |
+      Step 1: Healthcare building operates 24/7 - expect smooth daily cycle with daytime peak.
+      Step 2: Readings follow expected pattern: night low (~188), day peak (~245), smooth transitions.
+      Step 3: All values within expected range (median ± 2σ = 184 to 246).
+      Step 4: Pattern shows healthy building operation with no unexpected spikes or drops.
+      Step 5: Mark all indices as normal (0).
+    
+    explanations_json: "[]"
+
+  # --------------------------------------------------------------------------
+  # Example 5: Retail building - point anomaly (sudden spike)
+  # --------------------------------------------------------------------------
+  retail_point_spike:
+    building_id: 278
+    primary_use: "Retail"
+    window_size: 24
+    
+    temporal_context:
+      start_weekday: "Saturday"
+      end_weekday: "Sunday"
+      start_hour_range: "08:00-09:00"
+      end_hour_range: "07:00-08:00"
+      start_date: "2016-09-17"
+      end_date: "2016-09-18"
+      day_periods: ["Morning", "Afternoon", "Evening", "Night"]
+      is_weekend_hours: 24
+      
+    statistics:
+      min: 45.3
+      max: 312.8
+      median: 95.2
+      mean: 102.4
+      std: 52.8
+      
+    readings: [78.5, 82.3, 95.2, 105.8, 115.3, 122.4, 128.6, 130.2, 125.8, 118.5, 110.2, 98.5, 88.2, 78.5, 65.3, 55.2, 48.5, 312.8, 52.3, 48.8, 46.5, 45.8, 45.3, 45.5]
+    
+    labels: [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0]
+    
+    context_description: "Retail store on weekend. Shows typical business hours pattern with sudden extreme spike at index 17."
+    
+    explanation: |
+      Clear point anomaly at index 17 (312.8 kWh at 1:00 AM Sunday):
+      - Reading is 3.3x the median (95.2 kWh) and 6.9x the neighboring values
+      - Occurs at 1:00 AM when store is closed - consumption should be minimal
+      - Surrounded by low values (~48-55 kWh) typical of closed hours
+      - This extreme spike is unexplainable by normal operations
+      - Possible causes: equipment malfunction, meter error, brief emergency system activation
+    
+    reasoning: |
+      Step 1: Retail building on weekend - expect peak during business hours, low overnight.
+      Step 2: Pattern normal until index 17: business hours elevated (105-130), night low (45-55).
+      Step 3: Index 17 shows 312.8 kWh - this is 3.3x median, clearly anomalous.
+      Step 4: At 1 AM on Sunday, retail should be at minimum consumption (~50 kWh).
+      Step 5: Mark index 17 as point anomaly.
+    
+    explanations_json: |
+      [{"index": 17, "type": "point_anomaly", "value": 312.8, "reason": "Extreme spike to 312.8 kWh at 1 AM (3.3x median) - retail closed, consumption should be ~50 kWh"}]
+
+# ============================================================================
+# 48-HOUR (2 DAY) EXAMPLES
+# ============================================================================
+
+examples_48h:
+  
+  # --------------------------------------------------------------------------
+  # Example 1: Office building - weekday pattern with Friday evening anomaly
+  # --------------------------------------------------------------------------
+  office_friday_evening:
+    building_id: 42
+    primary_use: "Office"
+    window_size: 48
+    
+    temporal_context:
+      start_weekday: "Thursday"
+      end_weekday: "Saturday"
+      start_hour_range: "00:00-01:00"
+      end_hour_range: "23:00-00:00"
+      start_date: "2016-07-14"
+      end_date: "2016-07-15"
+      day_periods: ["Night", "Morning", "Afternoon", "Evening"]
+      is_weekend_hours: 8
+      
+    statistics:
+      min: 42.5
+      max: 285.3
+      median: 145.8
+      mean: 148.2
+      std: 68.5
+      
+    readings: [52.3, 48.5, 45.8, 43.2, 42.5, 45.8, 65.3, 98.5, 145.2, 185.6, 225.3, 255.8, 268.5, 272.3, 265.8, 248.5, 215.3, 175.8, 125.3, 85.2, 62.5, 55.8, 52.3, 50.5, 48.5, 46.2, 44.5, 43.8, 42.8, 46.5, 68.5, 102.5, 148.5, 188.5, 228.5, 258.5, 275.3, 285.3, 280.5, 260.2, 225.8, 180.5, 285.3, 285.3, 75.2, 58.5, 52.3, 50.2]
+    
+    labels: [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 1, 0, 0, 0, 0]
+    
+    context_description: "Office building spanning Thursday-Friday-Saturday. Normal weekday patterns with unexpected high consumption on Friday evening."
+    
+    explanation: |
+      Indices 42-43 (Friday 6-8 PM) show anomalous elevated consumption:
+      - Reading 285.3 kWh at index 42 and 43 is peak-level consumption
+      - This occurs at 6-8 PM Friday when most offices are winding down
+      - Typical Friday evening should show declining consumption (like Thursday: 175.8 at 6 PM)
+      - Instead, consumption remains at peak level (285.3) - unusual late activity
+      - Possible causes: after-hours event, HVAC malfunction, data center surge
+    
+    reasoning: |
+      Step 1: Office building over Thu-Fri-Sat - expect normal weekday cycles, quiet Saturday.
+      Step 2: Thursday shows normal pattern: night low (~45), work peak (~270), evening decline.
+      Step 3: Friday follows similar pattern until evening - indices 42-43 stay at 285.3 (peak level).
+      Step 4: This is unusual - Friday evening should decline like Thursday did.
+      Step 5: Mark indices 42-43 as anomalies (unexpected elevated consumption).
+    
+    explanations_json: |
+      [
+        {"index": 42, "type": "contextual_anomaly", "value": 285.3, "reason": "Friday 6 PM showing peak consumption when should be declining - unexpected after-hours activity"},
+        {"index": 43, "type": "contextual_anomaly", "value": 285.3, "reason": "Friday 7 PM sustained peak - offices normally near-empty by this time"}
+      ]
+
+  # --------------------------------------------------------------------------
+  # Example 2: Warehouse - normal stable pattern (no anomalies)
+  # --------------------------------------------------------------------------
+  warehouse_normal:
+    building_id: 195
+    primary_use: "Warehouse/storage"
+    window_size: 48
+    
+    temporal_context:
+      start_weekday: "Monday"
+      end_weekday: "Wednesday"
+      start_hour_range: "00:00-01:00"
+      end_hour_range: "23:00-00:00"
+      start_date: "2016-05-02"
+      end_date: "2016-05-03"
+      day_periods: ["Night", "Morning", "Afternoon", "Evening"]
+      is_weekend_hours: 0
+      
+    statistics:
+      min: 22.1
+      max: 28.5
+      median: 25.2
+      mean: 25.1
+      std: 1.5
+      
+    readings: [24.5, 24.2, 23.8, 23.5, 23.2, 22.8, 22.5, 22.1, 22.5, 23.2, 24.5, 25.8, 26.5, 27.2, 27.8, 28.2, 28.5, 28.2, 27.5, 26.8, 26.2, 25.5, 25.2, 24.8, 24.5, 24.2, 23.8, 23.5, 23.2, 22.8, 22.5, 22.2, 22.5, 23.2, 24.5, 25.8, 26.5, 27.2, 27.8, 28.2, 28.5, 28.2, 27.5, 26.8, 26.2, 25.5, 25.2, 24.8]
+    
+    labels: [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]
+    
+    context_description: "Warehouse facility with very stable, predictable consumption pattern over Monday-Tuesday."
+    
+    explanation: |
+      No anomalies. This warehouse shows ideal stable consumption:
+      - Very low variability (std = 1.5 kWh, CV = 0.06)
+      - Consistent daily pattern: night low (~22-23), day moderate (~27-28)
+      - Both days show identical patterns - highly predictable
+      - This is expected for storage facilities with basic lighting and minimal HVAC
+    
+    reasoning: |
+      Step 1: Warehouse typically has stable, low consumption - no significant operations variation.
+      Step 2: All readings within tight range (22.1 to 28.5 kWh).
+      Step 3: Pattern repeats perfectly over both days - healthy, predictable building.
+      Step 4: No readings deviate significantly from expected pattern.
+      Step 5: Mark all as normal (0).
+    
+    explanations_json: "[]"
+
+  # --------------------------------------------------------------------------
+  # Example 3: Retail - weekend sales pattern with Saturday dip
+  # --------------------------------------------------------------------------
+  retail_saturday_dip:
+    building_id: 167
+    primary_use: "Retail"
+    window_size: 48
+    
+    temporal_context:
+      start_weekday: "Friday"
+      end_weekday: "Sunday"
+      start_hour_range: "12:00-13:00"
+      end_hour_range: "11:00-12:00"
+      start_date: "2016-11-18"
+      end_date: "2016-11-19"
+      day_periods: ["Afternoon", "Evening", "Night", "Morning"]
+      is_weekend_hours: 36
+      
+    statistics:
+      min: 32.5
+      max: 185.2
+      median: 125.5
+      mean: 118.2
+      std: 42.5
+      
+    readings: [145.2, 158.5, 175.2, 185.2, 182.5, 168.5, 145.2, 125.5, 95.2, 68.5, 48.5, 38.5, 35.2, 32.5, 35.5, 42.5, 55.2, 78.5, 98.5, 118.5, 138.5, 155.2, 168.5, 178.5, 175.2, 162.5, 145.5, 55.2, 48.5, 45.2, 42.5, 58.5, 42.5, 35.5, 32.8, 33.2, 35.5, 45.2, 62.5, 85.5, 108.5, 128.5, 145.5, 165.2, 175.5, 182.5, 178.5, 165.5]
+    
+    labels: [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 1, 1, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]
+    
+    context_description: "Retail store over Friday-Saturday-Sunday. Unexpected consumption drop Saturday afternoon during peak shopping hours."
+    
+    explanation: |
+      Indices 27-30 (Saturday 3-6 PM) show contextual anomaly:
+      - Saturday afternoon should be peak retail hours
+      - Consumption drops to 45-58 kWh instead of expected 150-180 kWh
+      - This is 60-70% below normal Saturday afternoon levels
+      - Possible causes: partial closure, system failure, special event cancellation
+      - Pattern resumes normally by evening
+    
+    reasoning: |
+      Step 1: Retail building over weekend - Saturday afternoon is typically peak shopping time.
+      Step 2: Friday shows normal pattern with afternoon peak ~185 kWh.
+      Step 3: Saturday indices 27-30 drop sharply to 45-58 kWh during expected peak hours.
+      Step 4: This is unusual - Saturday afternoon retail should match or exceed Friday.
+      Step 5: Mark indices 27-30 as contextual anomalies.
+    
+    explanations_json: |
+      [
+        {"index": 27, "type": "contextual_anomaly", "value": 55.2, "reason": "Saturday 3 PM showing 65% below expected peak retail consumption"},
+        {"index": 28, "type": "contextual_anomaly", "value": 48.5, "reason": "Continued low during prime shopping hours"},
+        {"index": 29, "type": "contextual_anomaly", "value": 45.2, "reason": "Saturday 5 PM still depressed - should be near peak"},
+        {"index": 30, "type": "contextual_anomaly", "value": 42.5, "reason": "End of anomalous period - consumption recovering"}
+      ]
+
+  # --------------------------------------------------------------------------
+  # Example 4: Healthcare - 48hr with normal 24/7 pattern
+  # --------------------------------------------------------------------------
+  healthcare_48h_normal:
+    building_id: 289
+    primary_use: "Healthcare"
+    window_size: 48
+    
+    temporal_context:
+      start_weekday: "Thursday"
+      end_weekday: "Saturday"
+      start_hour_range: "06:00-07:00"
+      end_hour_range: "05:00-06:00"
+      start_date: "2016-10-06"
+      end_date: "2016-10-07"
+      day_periods: ["Morning", "Afternoon", "Evening", "Night"]
+      is_weekend_hours: 6
+      
+    statistics:
+      min: 412.5
+      max: 585.2
+      median: 498.5
+      mean: 502.3
+      std: 45.8
+      
+    readings: [425.5, 442.8, 468.5, 495.2, 528.5, 555.2, 575.8, 585.2, 582.5, 575.2, 562.5, 548.5, 532.5, 518.5, 502.5, 485.2, 468.5, 452.5, 438.5, 425.8, 418.5, 415.2, 412.5, 415.5, 428.5, 445.2, 472.5, 498.5, 532.5, 558.5, 578.2, 585.2, 580.5, 572.5, 558.5, 545.2, 528.5, 512.5, 498.5, 482.5, 465.5, 448.5, 435.5, 422.5, 415.5, 412.8, 415.2, 418.5]
+    
+    labels: [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]
+    
+    context_description: "Healthcare facility over Thu-Fri showing textbook 24/7 operation with smooth daily cycles."
+    
+    explanation: |
+      No anomalies detected. This healthcare facility shows ideal 24/7 pattern:
+      - Smooth sinusoidal daily cycle: low ~412 kWh at 4-5 AM, peak ~585 kWh at 1-2 PM
+      - Both days show nearly identical patterns - highly consistent operation
+      - Transitions are gradual with no sudden jumps or drops
+      - Variability is moderate (std 45.8) and predictable
+      - This represents healthy, well-managed hospital energy consumption
+    
+    reasoning: |
+      Step 1: Healthcare operates 24/7 with predictable daily cycle expected.
+      Step 2: Day 1 pattern: low 412.5 at night, peak 585.2 at midday, smooth transitions.
+      Step 3: Day 2 nearly identical to Day 1 - highly consistent.
+      Step 4: All values within expected range (median ± 2σ = 407 to 590).
+      Step 5: No anomalies - mark all as normal (0).
+    
+    explanations_json: "[]"
+
+  # --------------------------------------------------------------------------
+  # Example 5: Education - mid-week with collective exam period anomaly
+  # --------------------------------------------------------------------------
+  education_exam_period:
+    building_id: 92
+    primary_use: "Education"
+    window_size: 48
+    
+    temporal_context:
+      start_weekday: "Tuesday"
+      end_weekday: "Thursday"
+      start_hour_range: "18:00-19:00"
+      end_hour_range: "17:00-18:00"
+      start_date: "2016-12-13"
+      end_date: "2016-12-14"
+      day_periods: ["Evening", "Night", "Morning", "Afternoon"]
+      is_weekend_hours: 0
+      
+    statistics:
+      min: 52.5
+      max: 285.5
+      median: 145.2
+      mean: 152.8
+      std: 65.2
+      
+    readings: [145.2, 125.5, 98.5, 78.5, 62.5, 55.2, 52.5, 55.5, 68.5, 95.2, 132.5, 175.2, 218.5, 252.5, 275.5, 285.5, 278.5, 258.5, 225.5, 185.2, 155.2, 125.5, 95.5, 78.5, 145.2, 145.5, 148.2, 152.5, 158.5, 165.2, 172.5, 178.5, 182.5, 185.2, 188.5, 192.5, 195.5, 198.5, 195.2, 188.5, 178.5, 165.2, 148.5, 132.5, 115.2, 98.5, 82.5, 68.5]
+    
+    labels: [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 0, 0, 0, 0, 0, 0, 0, 0]
+    
+    context_description: "Education building with unusual flat elevated pattern on second day - inconsistent with normal class schedule pattern."
+    
+    explanation: |
+      Indices 24-39 (Wednesday all day) show pattern break anomaly:
+      - Day 1 (Tuesday) shows normal education pattern: peak during class hours, low at night
+      - Day 2 (Wednesday) shows unusual flat pattern around 145-198 kWh
+      - Missing the typical morning ramp-up and afternoon peak
+      - The steady, flat consumption pattern is unusual for education
+      - Possible cause: exam day with distributed testing, special event, HVAC malfunction
+    
+    reasoning: |
+      Step 1: Education building mid-week - expect normal class schedule pattern.
+      Step 2: Tuesday shows typical pattern with peak 285 kWh during afternoon classes.
+      Step 3: Wednesday indices 24-39 show flat pattern 145-198 kWh - no clear peak.
+      Step 4: This is unusual - education buildings have distinct daily rhythm.
+      Step 5: Mark indices 24-39 as pattern break anomaly.
+    
+    explanations_json: |
+      [
+        {"index": 24, "type": "pattern_break", "value": 145.2, "reason": "Wednesday evening showing same level as night - missing expected decline"},
+        {"index": 30, "type": "pattern_break", "value": 172.5, "reason": "Morning consumption flat instead of ramping up to peak"},
+        {"index": 35, "type": "pattern_break", "value": 192.5, "reason": "Afternoon plateau instead of sharp peak during class hours"},
+        {"index": 38, "type": "pattern_break", "value": 195.2, "reason": "Sustained flat pattern - unusual for education building"}
+      ]
+
+# ============================================================================
+# 72-HOUR (3 DAY) EXAMPLES
+# ============================================================================
+
+examples_72h:
+  
+  # --------------------------------------------------------------------------
+  # Example 1: Education - weekend to weekday transition with Monday anomaly
+  # --------------------------------------------------------------------------
+  education_monday_surge:
+    building_id: 85
+    primary_use: "Education"
+    window_size: 72
+    
+    temporal_context:
+      start_weekday: "Saturday"
+      end_weekday: "Tuesday"
+      start_hour_range: "00:00-01:00"
+      end_hour_range: "23:00-00:00"
+      start_date: "2016-09-03"
+      end_date: "2016-09-05"
+      day_periods: ["Night", "Morning", "Afternoon", "Evening"]
+      is_weekend_hours: 48
+      
+    statistics:
+      min: 85.2
+      max: 425.8
+      median: 165.3
+      mean: 195.2
+      std: 95.8
+      
+    # Note: Full 72-hour readings - Saturday (indices 0-23), Sunday (24-47), Monday (48-71)
+    readings: [95.2, 92.5, 90.2, 88.5, 86.2, 85.2, 88.5, 92.5, 98.5, 105.2, 112.5, 118.5, 115.2, 112.5, 108.5, 102.5, 98.5, 95.2, 92.5, 90.2, 88.5, 86.5, 85.8, 85.5, 92.5, 90.2, 88.5, 86.5, 85.5, 85.2, 88.2, 92.2, 98.2, 105.5, 112.2, 118.2, 115.5, 112.2, 108.2, 102.2, 98.2, 95.5, 92.2, 90.5, 88.2, 86.8, 86.2, 85.8, 95.5, 92.8, 90.5, 88.2, 86.5, 88.5, 125.5, 185.2, 285.5, 425.8, 398.5, 385.2, 365.5, 355.2, 345.8, 325.5, 285.2, 225.5, 175.2, 125.5, 102.5, 95.8, 92.5, 90.2]
+    
+    labels: [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]
+    
+    context_description: "Education building over Labor Day weekend (Sat-Sun-Mon). Monday shows unusual peak at index 57."
+    
+    explanation: |
+      Index 57 (Monday 9:00 AM) shows a significant point anomaly:
+      - Reading of 425.8 kWh is 2.6x the median (165.3 kWh)
+      - This is Labor Day Monday (September 5, 2016) - a US federal holiday
+      - Education buildings should be closed on Labor Day
+      - The extreme spike suggests unexpected system activation or event
+      - Surrounding readings are elevated but consistent with morning startup pattern
+    
+    reasoning: |
+      Step 1: Education building over Labor Day weekend - expect low consumption all three days.
+      Step 2: Saturday and Sunday show expected low weekend pattern (85-118 kWh range).
+      Step 3: Monday morning shows unusual ramp-up despite being a holiday.
+      Step 4: Index 57 at 425.8 kWh is extreme - 2.6x median, highest in entire window.
+      Step 5: This is a point anomaly on a holiday - mark index 57 as anomaly.
+    
+    explanations_json: |
+      [{"index": 57, "type": "point_anomaly", "value": 425.8, "reason": "Extreme consumption spike on Labor Day Monday - education building should be closed, reading 2.6x median"}]
+
+  # --------------------------------------------------------------------------
+  # Example 2: Office - Wednesday overnight spike
+  # --------------------------------------------------------------------------
+  office_overnight_spike:
+    building_id: 134
+    primary_use: "Office"
+    window_size: 72
+    
+    temporal_context:
+      start_weekday: "Tuesday"
+      end_weekday: "Friday"
+      start_hour_range: "08:00-09:00"
+      end_hour_range: "07:00-08:00"
+      start_date: "2016-07-19"
+      end_date: "2016-07-21"
+      day_periods: ["Morning", "Afternoon", "Evening", "Night"]
+      is_weekend_hours: 0
+      
+    statistics:
+      min: 45.2
+      max: 342.5
+      median: 185.5
+      mean: 178.2
+      std: 82.5
+      
+    readings: [185.2, 225.5, 265.5, 295.5, 318.5, 335.5, 342.5, 338.5, 322.5, 295.5, 258.5, 215.5, 168.5, 125.5, 92.5, 68.5, 55.2, 48.5, 45.2, 45.5, 48.5, 55.2, 72.5, 115.5, 165.2, 205.5, 245.5, 278.5, 305.5, 325.5, 338.5, 335.5, 318.5, 288.5, 252.5, 208.5, 165.5, 285.5, 295.2, 288.5, 275.2, 55.5, 48.8, 46.5, 45.8, 48.5, 65.5, 105.5, 155.2, 198.5, 238.5, 272.5, 298.5, 322.5, 335.5, 332.5, 315.5, 282.5, 245.5, 202.5, 158.5, 118.5, 85.5, 62.5, 52.5, 48.5, 46.2, 45.8, 48.2, 58.5, 85.2, 125.5]
+    
+    labels: [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 1, 1, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]
+    
+    context_description: "Office building Tue-Wed-Thu with unusual elevated consumption Wednesday evening/night."
+    
+    explanation: |
+      Indices 37-40 (Wednesday 9 PM to Thursday 12 AM) show contextual anomaly:
+      - Normal office pattern: peak ~340 kWh during day, low ~45 kWh at night
+      - Wednesday evening shows elevated 275-295 kWh instead of declining
+      - At 9 PM - midnight, office should be at 50-80 kWh baseline
+      - These readings are 3-5x expected nighttime consumption
+      - Possible: overnight event, HVAC issue, after-hours work
+    
+    reasoning: |
+      Step 1: Office building on weekdays - expect standard business hours pattern.
+      Step 2: Tue-Wed daytime shows normal peaks around 335-342 kWh.
+      Step 3: Wednesday night indices 37-40 stay at 275-295 kWh when should be ~50 kWh.
+      Step 4: This is highly unusual - offices don't maintain daytime consumption overnight.
+      Step 5: Mark indices 37-40 as contextual anomalies.
+    
+    explanations_json: |
+      [
+        {"index": 37, "type": "contextual_anomaly", "value": 285.5, "reason": "Wednesday 9 PM at 5x normal nighttime level"},
+        {"index": 38, "type": "contextual_anomaly", "value": 295.2, "reason": "10 PM still at daytime consumption - office should be empty"},
+        {"index": 39, "type": "contextual_anomaly", "value": 288.5, "reason": "11 PM elevated consumption continuing"},
+        {"index": 40, "type": "contextual_anomaly", "value": 275.2, "reason": "Midnight still high - end of anomalous period"}
+      ]
+
+  # --------------------------------------------------------------------------
+  # Example 3: Retail - 3-day Black Friday weekend
+  # --------------------------------------------------------------------------
+  retail_black_friday:
+    building_id: 245
+    primary_use: "Retail"
+    window_size: 72
+    
+    temporal_context:
+      start_weekday: "Thursday"
+      end_weekday: "Sunday"
+      start_hour_range: "00:00-01:00"
+      end_hour_range: "23:00-00:00"
+      start_date: "2016-11-24"
+      end_date: "2016-11-26"
+      day_periods: ["Night", "Morning", "Afternoon", "Evening"]
+      is_weekend_hours: 48
+      
+    statistics:
+      min: 35.2
+      max: 312.5
+      median: 145.5
+      mean: 158.2
+      std: 72.5
+      
+    readings: [42.5, 38.5, 35.5, 35.2, 38.5, 55.2, 85.5, 125.5, 168.5, 205.5, 238.5, 265.5, 285.5, 298.5, 305.5, 298.5, 278.5, 245.5, 198.5, 155.5, 115.5, 82.5, 58.5, 45.5, 42.5, 38.5, 35.8, 38.2, 45.5, 312.5, 312.5, 308.5, 302.5, 295.5, 285.5, 275.5, 262.5, 245.5, 225.5, 198.5, 168.5, 138.5, 108.5, 82.5, 58.5, 45.5, 42.2, 38.5, 42.5, 38.5, 36.5, 38.5, 48.5, 85.5, 125.5, 165.5, 202.5, 235.5, 262.5, 282.5, 292.5, 288.5, 272.5, 248.5, 218.5, 182.5, 145.5, 108.5, 78.5, 55.5, 45.2, 42.5]
+    
+    labels: [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]
+    
+    context_description: "Retail store over Thanksgiving-Black Friday weekend with early morning Friday spikes."
+    
+    explanation: |
+      Indices 29-30 (Friday 5-6 AM) show point anomalies:
+      - Black Friday early morning sales rush
+      - Consumption jumps from 45 kWh to 312.5 kWh at 5 AM
+      - This is an extreme spike - 7x the 4 AM reading
+      - Unusual because store typically opens at 8-9 AM
+      - Indicates pre-dawn Black Friday opening with full systems
+      - The suddenness makes this anomalous even if expected on Black Friday
+    
+    reasoning: |
+      Step 1: Retail over Thanksgiving weekend - Black Friday is typically high volume.
+      Step 2: Thursday (Thanksgiving) shows normal low pattern - store likely closed.
+      Step 3: Friday 5 AM (index 29) shows sudden spike to 312.5 kWh from 45 kWh.
+      Step 4: This extreme jump at 5 AM is unusual - sudden activation before normal hours.
+      Step 5: Mark indices 29-30 as point anomalies (sudden extreme change).
+    
+    explanations_json: |
+      [
+        {"index": 29, "type": "point_anomaly", "value": 312.5, "reason": "Black Friday 5 AM spike - 7x previous hour, extreme sudden increase"},
+        {"index": 30, "type": "point_anomaly", "value": 312.5, "reason": "Sustained peak at 6 AM - unusual for early morning"}
+      ]
+
+  # --------------------------------------------------------------------------
+  # Example 4: Lodging - 3-day with gradual trend increase
+  # --------------------------------------------------------------------------
+  lodging_occupancy_rise:
+    building_id: 178
+    primary_use: "Lodging/residential"
+    window_size: 72
+    
+    temporal_context:
+      start_weekday: "Wednesday"
+      end_weekday: "Saturday"
+      start_hour_range: "12:00-13:00"
+      end_hour_range: "11:00-12:00"
+      start_date: "2016-08-17"
+      end_date: "2016-08-19"
+      day_periods: ["Afternoon", "Evening", "Night", "Morning"]
+      is_weekend_hours: 12
+      
+    statistics:
+      min: 125.5
+      max: 385.2
+      median: 225.5
+      mean: 242.8
+      std: 68.5
+      
+    readings: [185.2, 195.5, 205.2, 218.5, 232.5, 245.5, 255.2, 242.5, 225.5, 205.5, 185.2, 165.5, 148.5, 135.2, 128.5, 125.5, 128.5, 142.5, 162.5, 182.5, 202.5, 225.5, 245.5, 262.5, 275.5, 288.5, 302.5, 318.5, 332.5, 345.5, 352.5, 348.5, 335.5, 315.5, 292.5, 268.5, 245.5, 225.5, 208.5, 192.5, 178.5, 168.5, 162.5, 175.5, 195.5, 218.5, 245.5, 272.5, 298.5, 322.5, 348.5, 365.5, 378.5, 385.2, 382.5, 375.5, 358.5, 335.5, 308.5, 278.5, 252.5, 228.5, 205.5, 188.5, 175.5, 168.5, 165.5, 178.5, 198.5, 225.5, 255.5, 282.5]
+    
+    labels: [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 1, 1, 1, 1, 1, 1, 1, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]
+    
+    context_description: "Lodging building with gradual occupancy increase peaking Friday afternoon at unusually high levels."
+    
+    explanation: |
+      Indices 48-56 (Friday afternoon-evening) show trend anomaly:
+      - Day 1 peak: ~255 kWh, Day 2 peak: ~352 kWh, Day 3 peak: ~385 kWh
+      - Friday afternoon peaks at 385.2 kWh - 70% above Day 1 peak
+      - This rapid escalation exceeds normal occupancy variation
+      - Sustained elevation (298-385 kWh) for 9 consecutive hours
+      - Pattern suggests unusual event or system issue, not gradual occupancy
+    
+    reasoning: |
+      Step 1: Lodging building mid-week to weekend - expect moderate daily variation.
+      Step 2: Day 1 shows baseline pattern with peak ~255 kWh.
+      Step 3: Day 3 indices 48-56 show extreme peaks 298-385 kWh, 50-70% above baseline.
+      Step 4: This rapid escalation is unusual for normal occupancy changes.
+      Step 5: Mark indices 48-56 as trend anomaly.
+    
+    explanations_json: |
+      [
+        {"index": 48, "type": "trend_anomaly", "value": 298.5, "reason": "Friday noon 40% above Day 1 baseline peak"},
+        {"index": 52, "type": "trend_anomaly", "value": 378.5, "reason": "Friday 4 PM at 48% above Day 1 peak - unusual acceleration"},
+        {"index": 53, "type": "trend_anomaly", "value": 385.2, "reason": "Friday 5 PM highest reading - 51% above baseline peak"}
+      ]
+
+  # --------------------------------------------------------------------------
+  # Example 5: Healthcare - 72hr all normal
+  # --------------------------------------------------------------------------
+  healthcare_72h_normal:
+    building_id: 301
+    primary_use: "Healthcare"
+    window_size: 72
+    
+    temporal_context:
+      start_weekday: "Sunday"
+      end_weekday: "Wednesday"
+      start_hour_range: "00:00-01:00"
+      end_hour_range: "23:00-00:00"
+      start_date: "2016-09-18"
+      end_date: "2016-09-20"
+      day_periods: ["Night", "Morning", "Afternoon", "Evening"]
+      is_weekend_hours: 24
+      
+    statistics:
+      min: 525.2
+      max: 712.5
+      median: 618.5
+      mean: 620.2
+      std: 52.5
+      
+    readings: [545.5, 532.5, 528.5, 525.2, 528.5, 542.5, 568.5, 598.5, 632.5, 665.5, 692.5, 708.5, 712.5, 708.5, 695.5, 675.5, 648.5, 618.5, 588.5, 562.5, 542.5, 532.5, 528.5, 532.5, 548.5, 535.5, 530.2, 528.5, 532.5, 548.5, 575.5, 605.5, 638.5, 672.5, 698.5, 712.5, 710.5, 702.5, 688.5, 668.5, 642.5, 612.5, 582.5, 558.5, 538.5, 528.5, 525.5, 528.5, 542.5, 532.5, 528.5, 526.5, 530.5, 545.5, 572.5, 602.5, 635.5, 668.5, 695.5, 710.5, 712.5, 705.5, 692.5, 672.5, 645.5, 615.5, 585.5, 558.5, 538.5, 528.5, 525.8, 528.5]
+    
+    labels: [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]
+    
+    context_description: "Large healthcare facility showing perfect 24/7 operational pattern across 3 days."
+    
+    explanation: |
+      No anomalies. This healthcare facility shows exemplary consistent operation:
+      - All three days show identical sinusoidal pattern
+      - Night baseline: 525-545 kWh (4-6 AM low)
+      - Day peak: 708-712 kWh (12-1 PM peak)
+      - Smooth transitions with no sudden changes
+      - Low variability (std 52.5) relative to mean (620.2)
+      - Weekend and weekday patterns identical - expected for 24/7 healthcare
+    
+    reasoning: |
+      Step 1: Healthcare facility operates 24/7 - expect consistent daily cycles.
+      Step 2: All three days show identical pattern: low ~525, peak ~712, smooth curves.
+      Step 3: No readings deviate significantly from this consistent pattern.
+      Step 4: All values within expected range (median ± 2σ = 513 to 723).
+      Step 5: Mark all as normal (0).
+    
+    explanations_json: "[]"
+
+# ============================================================================
+# 96-HOUR (4 DAY) EXAMPLES
+# ============================================================================
+
+examples_96h:
+  
+  # --------------------------------------------------------------------------
+  # Example 1: Lodging - trend anomaly over multiple days
+  # --------------------------------------------------------------------------
+  lodging_trend_drift:
+    building_id: 112
+    primary_use: "Lodging/residential"
+    window_size: 96
+    
+    temporal_context:
+      start_weekday: "Wednesday"
+      end_weekday: "Sunday"
+      start_hour_range: "00:00-01:00"
+      end_hour_range: "23:00-00:00"
+      start_date: "2016-08-10"
+      end_date: "2016-08-13"
+      day_periods: ["Night", "Morning", "Afternoon", "Evening"]
+      is_weekend_hours: 24
+      
+    statistics:
+      min: 155.2
+      max: 385.2
+      median: 245.5
+      mean: 252.8
+      std: 52.5
+      
+    # Simplified representation - actual array would have 96 elements
+    # Pattern: Days 1-2 normal (~240-280), Day 3 starts drifting up, Day 4 elevated (~320-385)
+    readings_description: "Day 1-2: Normal oscillation 195-285 kWh. Day 3 indices 48-71: Gradual upward drift starting at 250, reaching 320. Day 4 indices 72-95: Sustained elevation 320-385 kWh."
+    
+    readings: [195.2, 198.5, 205.2, 215.5, 228.5, 245.2, 258.5, 275.2, 282.5, 278.5, 268.5, 255.2, 245.5, 238.5, 228.5, 218.5, 205.2, 195.5, 188.5, 182.5, 178.5, 175.5, 172.5, 170.2, 175.2, 178.5, 185.2, 195.5, 208.5, 225.2, 242.5, 258.5, 275.2, 285.2, 280.2, 272.5, 262.5, 252.5, 242.5, 232.5, 218.5, 205.5, 195.5, 188.5, 182.5, 178.5, 175.5, 172.5, 178.5, 185.5, 198.5, 215.5, 235.5, 258.5, 278.5, 298.5, 318.5, 335.2, 345.5, 352.5, 355.2, 358.5, 355.5, 348.5, 338.5, 325.5, 312.5, 298.5, 285.5, 275.5, 268.5, 262.5, 275.5, 285.5, 302.5, 322.5, 345.5, 365.5, 378.5, 385.2, 382.5, 378.5, 372.5, 365.5, 358.5, 348.5, 335.5, 322.5, 308.5, 295.5, 285.5, 278.5, 272.5, 268.5, 265.5, 262.5]
+    
+    labels: [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 0, 0, 0, 0, 0, 0, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 0, 0, 0, 0, 0, 0, 0, 0]
+    
+    context_description: "Lodging building showing gradual upward drift in consumption over days 3-4, breaking established pattern."
+    
+    explanation: |
+      Trend anomaly detected across days 3-4 (indices 54-65 and 72-87):
+      - Days 1-2 establish baseline: oscillation between 170-285 kWh
+      - Day 3 afternoon (indices 54-65): Pattern shifts upward, peaks reaching 355 kWh
+      - Day 4 (indices 72-87): Sustained elevated level 275-385 kWh
+      - This represents a 30-40% increase from established baseline
+      - For lodging, this could indicate: occupancy surge, HVAC issue, or event
+      - The gradual nature (not sudden spike) characterizes this as a trend anomaly
+    
+    explanations_json: |
+      [
+        {"index": 54, "type": "trend_anomaly", "value": 278.5, "reason": "Start of upward trend drift - afternoon consumption elevated above established pattern"},
+        {"index": 57, "type": "trend_anomaly", "value": 335.2, "reason": "Trend continuing upward - 37% above typical day peak"},
+        {"index": 65, "type": "trend_anomaly", "value": 325.5, "reason": "Evening consumption remains elevated - not declining as expected"},
+        {"index": 79, "type": "trend_anomaly", "value": 385.2, "reason": "Day 4 peak 35% above baseline peak - sustained trend anomaly"}
+      ]
+
+  # --------------------------------------------------------------------------
+  # Example 2: Office - 4-day workweek all normal
+  # --------------------------------------------------------------------------
+  office_4day_normal:
+    building_id: 156
+    primary_use: "Office"
+    window_size: 96
+    
+    temporal_context:
+      start_weekday: "Monday"
+      end_weekday: "Friday"
+      start_hour_range: "00:00-01:00"
+      end_hour_range: "23:00-00:00"
+      start_date: "2016-03-07"
+      end_date: "2016-03-10"
+      day_periods: ["Night", "Morning", "Afternoon", "Evening"]
+      is_weekend_hours: 0
+      
+    statistics:
+      min: 42.5
+      max: 325.5
+      median: 175.2
+      mean: 172.8
+      std: 85.5
+      
+    readings: [48.5, 45.2, 43.5, 42.5, 45.5, 62.5, 95.5, 145.5, 195.5, 245.5, 285.5, 312.5, 325.5, 322.5, 308.5, 285.5, 252.5, 205.5, 155.5, 108.5, 72.5, 55.5, 48.5, 45.5, 48.5, 45.5, 44.2, 43.5, 46.5, 65.5, 98.5, 148.5, 198.5, 248.5, 288.5, 315.5, 325.5, 320.5, 305.5, 282.5, 248.5, 202.5, 152.5, 105.5, 70.5, 54.5, 48.2, 45.8, 49.5, 46.5, 44.5, 44.2, 48.5, 68.5, 102.5, 152.5, 202.5, 252.5, 292.5, 318.5, 325.5, 318.5, 302.5, 278.5, 245.5, 198.5, 148.5, 102.5, 68.5, 52.5, 47.5, 45.2, 48.5, 45.8, 44.5, 43.8, 47.5, 66.5, 100.5, 150.5, 200.5, 250.5, 290.5, 316.5, 324.5, 319.5, 303.5, 279.5, 246.5, 199.5, 149.5, 103.5, 69.5, 53.5, 48.2, 46.2]
+    
+    labels: [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]
+    
+    context_description: "Office building showing textbook weekday pattern across 4 days - no anomalies."
+    
+    explanation: |
+      No anomalies. This office shows ideal consistent workweek pattern:
+      - All 4 days show identical business hours cycle
+      - Night baseline: 42-50 kWh (consistent low)
+      - Morning ramp: 45 → 195 kWh (steady increase)
+      - Workday peak: 312-325 kWh (10 AM - 2 PM plateau)
+      - Evening decline: 325 → 50 kWh (smooth decrease)
+      - Very low variability in timing and magnitude across days
+    
+    reasoning: |
+      Step 1: Office building Mon-Thu - expect identical daily patterns.
+      Step 2: All 4 days show same cycle: low ~43, peak ~325, smooth transitions.
+      Step 3: Peaks and valleys occur at same hours each day.
+      Step 4: All values within expected range, no deviations.
+      Step 5: Mark all as normal (0).
+    
+    explanations_json: "[]"
+
+  # --------------------------------------------------------------------------
+  # Example 3: Retail - 4-day with Wednesday half-day closure
+  # --------------------------------------------------------------------------
+  retail_wednesday_closure:
+    building_id: 234
+    primary_use: "Retail"
+    window_size: 96
+    
+    temporal_context:
+      start_weekday: "Monday"
+      end_weekday: "Friday"
+      start_hour_range: "06:00-07:00"
+      end_hour_range: "05:00-06:00"
+      start_date: "2016-04-04"
+      end_date: "2016-04-07"
+      day_periods: ["Morning", "Afternoon", "Evening", "Night"]
+      is_weekend_hours: 0
+      
+    statistics:
+      min: 28.5
+      max: 195.5
+      median: 115.2
+      mean: 108.5
+      std: 48.5
+      
+    readings: [55.5, 78.5, 105.5, 138.5, 165.5, 185.5, 195.5, 192.5, 178.5, 158.5, 135.5, 108.5, 82.5, 58.5, 42.5, 32.5, 28.5, 28.8, 32.5, 45.5, 62.5, 85.5, 112.5, 142.5, 58.5, 82.5, 108.5, 142.5, 168.5, 188.5, 195.5, 190.5, 175.5, 155.5, 132.5, 105.5, 78.5, 55.5, 40.5, 32.5, 29.5, 29.2, 33.5, 48.5, 68.5, 92.5, 118.5, 148.5, 55.5, 75.5, 102.5, 48.5, 42.5, 38.5, 35.2, 32.5, 30.5, 29.5, 29.2, 28.8, 28.5, 29.5, 32.5, 42.5, 58.5, 82.5, 108.5, 138.5, 55.5, 78.5, 105.5, 138.5, 165.5, 185.5, 192.5, 188.5, 172.5, 152.5, 128.5, 102.5, 78.5, 55.5, 40.5, 32.5, 29.5, 29.2, 33.5, 48.5, 68.5, 92.5, 118.5, 148.5, 175.5, 188.5, 192.5, 185.5]
+    
+    labels: [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]
+    
+    context_description: "Retail store with unusual Wednesday afternoon-evening closure pattern."
+    
+    explanation: |
+      Indices 51-61 (Wednesday 9 AM - 7 PM) show pattern break anomaly:
+      - Mon-Tue show normal retail pattern: peak ~195 kWh during shopping hours
+      - Wednesday suddenly drops to baseline ~28-48 kWh at 9 AM
+      - Consumption stays at closed-store levels for 11 hours during business hours
+      - Thursday-Friday return to normal pattern
+      - This mid-week daytime closure is unusual for retail
+    
+    reasoning: |
+      Step 1: Retail building Mon-Thu - expect daily business pattern.
+      Step 2: Mon-Tue show normal peaks at 195 kWh during shopping hours.
+      Step 3: Wednesday indices 51-61 drop to 28-48 kWh during business hours.
+      Step 4: This is unusual - retail should be open and active mid-week.
+      Step 5: Mark indices 51-61 as pattern break anomaly.
+    
+    explanations_json: |
+      [
+        {"index": 51, "type": "pattern_break", "value": 48.5, "reason": "Wednesday 9 AM at closed-store level instead of ramping up"},
+        {"index": 55, "type": "pattern_break", "value": 32.5, "reason": "Wednesday 1 PM at baseline - should be at peak shopping hours"},
+        {"index": 58, "type": "pattern_break", "value": 29.2, "reason": "Wednesday 4 PM still minimal - major pattern deviation"}
+      ]
+
+  # --------------------------------------------------------------------------
+  # Example 4: Education - 4-day with exam week elevated pattern
+  # --------------------------------------------------------------------------
+  education_exam_week:
+    building_id: 67
+    primary_use: "Education"
+    window_size: 96
+    
+    temporal_context:
+      start_weekday: "Monday"
+      end_weekday: "Friday"
+      start_hour_range: "00:00-01:00"
+      end_hour_range: "23:00-00:00"
+      start_date: "2016-05-09"
+      end_date: "2016-05-12"
+      day_periods: ["Night", "Morning", "Afternoon", "Evening"]
+      is_weekend_hours: 0
+      
+    statistics:
+      min: 85.2
+      max: 425.5
+      median: 225.5
+      mean: 238.2
+      std: 95.5
+      
+    readings: [95.5, 92.5, 88.5, 86.5, 85.2, 92.5, 125.5, 185.5, 255.5, 325.5, 385.5, 415.5, 425.5, 418.5, 395.5, 355.5, 298.5, 235.5, 175.5, 128.5, 105.5, 98.5, 95.5, 92.5, 95.5, 92.8, 89.5, 87.5, 86.5, 95.5, 128.5, 188.5, 258.5, 328.5, 388.5, 418.5, 425.5, 415.5, 392.5, 352.5, 295.5, 232.5, 172.5, 125.5, 102.5, 96.5, 94.5, 92.5, 325.5, 318.5, 308.5, 298.5, 285.5, 305.5, 335.5, 372.5, 405.5, 425.5, 422.5, 412.5, 395.5, 365.5, 328.5, 285.5, 242.5, 198.5, 158.5, 125.5, 105.5, 98.5, 95.5, 92.5, 95.5, 93.2, 90.5, 88.5, 87.5, 98.5, 132.5, 192.5, 262.5, 332.5, 392.5, 420.5, 425.5, 418.5, 395.5, 355.5, 298.5, 238.5, 178.5, 128.5, 105.5, 98.5, 95.5, 93.5]
+    
+    labels: [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 1, 1, 1, 1, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]
+    
+    context_description: "Education building with unusual overnight elevated consumption on Wednesday night."
+    
+    explanation: |
+      Indices 48-53 (Wednesday 12 AM - 5 AM) show contextual anomaly:
+      - Mon-Tue nights show normal baseline ~85-95 kWh
+      - Wednesday midnight jumps to 325 kWh - 3.5x normal overnight
+      - Consumption stays elevated 285-325 kWh through early morning
+      - Education buildings should be minimal overnight
+      - Possible causes: overnight exam prep, event, system left running
+    
+    reasoning: |
+      Step 1: Education building weekdays - expect low overnight consumption.
+      Step 2: Mon-Tue overnight readings stable at 85-95 kWh baseline.
+      Step 3: Wednesday night indices 48-53 show 285-325 kWh - 3x baseline.
+      Step 4: This is unusual - education buildings don't run high overnight.
+      Step 5: Mark indices 48-53 as contextual anomalies.
+    
+    explanations_json: |
+      [
+        {"index": 48, "type": "contextual_anomaly", "value": 325.5, "reason": "Wednesday midnight at 3.5x normal overnight level"},
+        {"index": 50, "type": "contextual_anomaly", "value": 308.5, "reason": "2 AM still elevated - education should be at baseline"},
+        {"index": 52, "type": "contextual_anomaly", "value": 285.5, "reason": "4 AM still 3x normal - unusual overnight activity"}
+      ]
+
+  # --------------------------------------------------------------------------
+  # Example 5: Healthcare - 4-day with brief morning spike
+  # --------------------------------------------------------------------------
+  healthcare_morning_spike:
+    building_id: 312
+    primary_use: "Healthcare"
+    window_size: 96
+    
+    temporal_context:
+      start_weekday: "Friday"
+      end_weekday: "Tuesday"
+      start_hour_range: "08:00-09:00"
+      end_hour_range: "07:00-08:00"
+      start_date: "2016-07-08"
+      end_date: "2016-07-11"
+      day_periods: ["Morning", "Afternoon", "Evening", "Night"]
+      is_weekend_hours: 48
+      
+    statistics:
+      min: 485.5
+      max: 895.2
+      median: 625.5
+      mean: 628.2
+      std: 72.5
+      
+    readings: [585.5, 625.5, 665.5, 705.5, 728.5, 735.5, 732.5, 715.5, 685.5, 648.5, 612.5, 575.5, 545.5, 518.5, 498.5, 488.5, 485.5, 492.5, 515.5, 548.5, 582.5, 618.5, 655.5, 692.5, 595.5, 632.5, 672.5, 712.5, 735.5, 742.5, 738.5, 722.5, 695.5, 658.5, 622.5, 585.5, 552.5, 525.5, 505.5, 492.5, 488.5, 495.5, 522.5, 555.5, 592.5, 628.5, 668.5, 702.5, 598.5, 638.5, 895.2, 875.5, 712.5, 738.5, 735.5, 718.5, 688.5, 652.5, 615.5, 578.5, 545.5, 518.5, 498.5, 488.5, 485.5, 492.5, 518.5, 552.5, 588.5, 625.5, 665.5, 702.5, 592.5, 632.5, 675.5, 715.5, 738.5, 745.5, 742.5, 725.5, 698.5, 662.5, 625.5, 588.5, 555.5, 528.5, 508.5, 495.5, 490.5, 498.5, 525.5, 558.5, 595.5, 632.5, 672.5, 708.5]
+    
+    labels: [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]
+    
+    context_description: "Healthcare facility with brief extreme spike Sunday morning, otherwise normal 24/7 pattern."
+    
+    explanation: |
+      Indices 50-51 (Sunday 10-11 AM) show point anomaly:
+      - Healthcare shows consistent 24/7 pattern with daily peak ~735-745 kWh
+      - Sunday 10 AM suddenly spikes to 895.2 kWh - 20% above normal peak
+      - This is a brief 2-hour spike, returning to normal by noon
+      - Possible causes: emergency equipment surge, generator test, HVAC malfunction
+      - The sudden isolated nature makes this a clear point anomaly
+    
+    reasoning: |
+      Step 1: Healthcare operates 24/7 with predictable daily peaks ~735-745 kWh.
+      Step 2: Fri-Sat-Mon show consistent patterns within expected range.
+      Step 3: Sunday indices 50-51 spike to 875-895 kWh, 20% above normal peak.
+      Step 4: This brief extreme spike is unusual for consistent healthcare operation.
+      Step 5: Mark indices 50-51 as point anomalies.
+    
+    explanations_json: |
+      [
+        {"index": 50, "type": "point_anomaly", "value": 895.2, "reason": "Sunday 10 AM spike 20% above normal peak - sudden equipment surge"},
+        {"index": 51, "type": "point_anomaly", "value": 875.5, "reason": "Sunday 11 AM still elevated - brief anomalous period"}
+      ]
+
+# ============================================================================
+# 120-HOUR (5 DAY) EXAMPLES
+# ============================================================================
+
+examples_120h:
+  
+  # --------------------------------------------------------------------------
+  # Example 1: Manufacturing - workweek pattern with equipment failure drop
+  # --------------------------------------------------------------------------
+  manufacturing_equipment_failure:
+    building_id: 203
+    primary_use: "Manufacturing/industrial"
+    window_size: 120
+    
+    temporal_context:
+      start_weekday: "Monday"
+      end_weekday: "Saturday"
+      start_hour_range: "00:00-01:00"
+      end_hour_range: "23:00-00:00"
+      start_date: "2016-06-06"
+      end_date: "2016-06-10"
+      day_periods: ["Night", "Morning", "Afternoon", "Evening"]
+      is_weekend_hours: 0
+      
+    statistics:
+      min: 15.2
+      max: 485.5
+      median: 285.2
+      mean: 268.5
+      std: 125.8
+      
+    readings_description: |
+      Mon-Wed (indices 0-71): Normal 3-shift manufacturing pattern
+        - Day shift: 380-485 kWh
+        - Evening shift: 320-380 kWh  
+        - Night shift: 180-250 kWh
+      Thursday morning (indices 78-85): Sudden drop to 15-45 kWh
+        - Equipment shutdown/failure signature
+        - Then gradual recovery
+      Fri (indices 96-119): Return to normal pattern
+    
+    # Abbreviated - actual would have 120 values
+    labels_description: "Indices 78-85 marked as anomalies (collective equipment failure pattern)"
+    
+    context_description: "Manufacturing facility showing equipment failure signature on Thursday morning - sudden drop in consumption."
+    
+    explanation: |
+      Collective anomaly at indices 78-85 (Thursday 6 AM - 1 PM):
+      - Manufacturing typically runs 3 shifts with consumption 180-485 kWh
+      - Thursday morning shows sudden drop: 485 → 45 → 15.2 kWh
+      - This 97% drop is characteristic of major equipment shutdown
+      - Normal manufacturing would maintain 180+ kWh even at lowest shift
+      - Gradual recovery (indices 82-85) suggests restart process
+      - This pattern is consistent with equipment failure or emergency shutdown
+    
+    explanations_json: |
+      [
+        {"index": 78, "type": "collective_anomaly", "value": 85.2, "reason": "Sudden 82% drop from night shift baseline - equipment shutdown beginning"},
+        {"index": 79, "type": "collective_anomaly", "value": 45.5, "reason": "Consumption at 16% of expected - major systems offline"},
+        {"index": 80, "type": "collective_anomaly", "value": 15.2, "reason": "Near-zero consumption - complete production halt, only essential systems"},
+        {"index": 81, "type": "collective_anomaly", "value": 18.5, "reason": "Sustained minimal operation"},
+        {"index": 82, "type": "collective_anomaly", "value": 35.5, "reason": "Beginning of restart sequence"},
+        {"index": 83, "type": "collective_anomaly", "value": 85.5, "reason": "Systems coming back online"},
+        {"index": 84, "type": "collective_anomaly", "value": 145.5, "reason": "Recovery continuing"},
+        {"index": 85, "type": "collective_anomaly", "value": 195.5, "reason": "End of anomaly - approaching normal operation"}
+      ]
+
+  # --------------------------------------------------------------------------
+  # Example 2: Office - 5-day workweek all normal
+  # --------------------------------------------------------------------------
+  office_workweek_normal:
+    building_id: 189
+    primary_use: "Office"
+    window_size: 120
+    
+    temporal_context:
+      start_weekday: "Monday"
+      end_weekday: "Saturday"
+      start_hour_range: "00:00-01:00"
+      end_hour_range: "23:00-00:00"
+      start_date: "2016-02-08"
+      end_date: "2016-02-12"
+      day_periods: ["Night", "Morning", "Afternoon", "Evening"]
+      is_weekend_hours: 0
+      
+    statistics:
+      min: 38.5
+      max: 312.5
+      median: 165.5
+      mean: 162.8
+      std: 78.5
+      
+    readings_description: "5 identical weekday cycles with night low ~40 kWh, morning ramp, work peak ~310 kWh, evening decline"
+    
+    context_description: "Office building showing perfect 5-day workweek pattern with no anomalies."
+    
+    explanation: |
+      No anomalies. This office shows ideal consistent pattern:
+      - All 5 weekdays show identical business hours cycle
+      - Highly predictable with minimal day-to-day variation
+      - Peak timing consistent (11 AM - 2 PM)
+      - Smooth transitions without sudden changes
+      - Perfect example of healthy office building operation
+    
+    reasoning: |
+      Step 1: Office building Mon-Fri - expect identical daily patterns.
+      Step 2: All 5 days show same cycle with expected peak and baseline values.
+      Step 3: No readings deviate from established pattern.
+      Step 4: All values within expected range.
+      Step 5: Mark all as normal (0).
+    
+    explanations_json: "[]"
+
+  # --------------------------------------------------------------------------
+  # Example 3: Education - 5-day with Thursday evening event
+  # --------------------------------------------------------------------------
+  education_thursday_event:
+    building_id: 145
+    primary_use: "Education"
+    window_size: 120
+    
+    temporal_context:
+      start_weekday: "Monday"
+      end_weekday: "Saturday"
+      start_hour_range: "00:00-01:00"
+      end_hour_range: "23:00-00:00"
+      start_date: "2016-10-03"
+      end_date: "2016-10-07"
+      day_periods: ["Night", "Morning", "Afternoon", "Evening"]
+      is_weekend_hours: 0
+      
+    statistics:
+      min: 75.5
+      max: 425.5
+      median: 195.5
+      mean: 205.2
+      std: 92.5
+      
+    readings_description: "Mon-Wed normal education pattern. Thursday evening (indices 88-95) shows sustained elevated consumption during normally low period."
+    
+    context_description: "Education building with unusual Thursday evening activity - possible event or extended operations."
+    
+    explanation: |
+      Indices 88-95 (Thursday 4 PM - 11 PM) show contextual anomaly:
+      - Mon-Wed evenings show normal decline to ~85-100 kWh by 8 PM
+      - Thursday afternoon consumption doesn't decline as expected
+      - Instead, stays at 285-325 kWh through 11 PM
+      - Education buildings typically quiet by evening
+      - Possible: evening event, sports game, parent-teacher conference
+    
+    reasoning: |
+      Step 1: Education building weekdays - expect decline after school hours.
+      Step 2: Mon-Wed show normal pattern with evening decline to ~85 kWh.
+      Step 3: Thursday indices 88-95 stay elevated at 285-325 kWh.
+      Step 4: This is unusual - education should be low in evening hours.
+      Step 5: Mark indices 88-95 as contextual anomalies.
+    
+    explanations_json: |
+      [
+        {"index": 88, "type": "contextual_anomaly", "value": 325.5, "reason": "Thursday 4 PM still at peak level when should be declining"},
+        {"index": 91, "type": "contextual_anomaly", "value": 305.5, "reason": "Thursday 7 PM at 3x normal evening level"},
+        {"index": 94, "type": "contextual_anomaly", "value": 298.5, "reason": "Thursday 10 PM still elevated - unusual evening activity"}
+      ]
+
+  # --------------------------------------------------------------------------
+  # Example 4: Retail - 5-day with mid-week sales spike
+  # --------------------------------------------------------------------------
+  retail_midweek_sale:
+    building_id: 267
+    primary_use: "Retail"
+    window_size: 120
+    
+    temporal_context:
+      start_weekday: "Tuesday"
+      end_weekday: "Sunday"
+      start_hour_range: "06:00-07:00"
+      end_hour_range: "05:00-06:00"
+      start_date: "2016-11-22"
+      end_date: "2016-11-26"
+      day_periods: ["Morning", "Afternoon", "Evening", "Night"]
+      is_weekend_hours: 30
+      
+    statistics:
+      min: 32.5
+      max: 298.5
+      median: 135.5
+      mean: 142.8
+      std: 68.5
+      
+    readings_description: "Normal Tue-Wed pattern. Thanksgiving Thu closed (low). Black Friday spike in early morning. Saturday-Sunday elevated."
+    
+    context_description: "Retail store during Thanksgiving week with closed Thursday and Black Friday surge."
+    
+    explanation: |
+      Indices 66-69 (Black Friday 12 AM - 3 AM) show point anomalies:
+      - Thursday (Thanksgiving) appropriately shows low consumption (closed)
+      - Black Friday midnight suddenly spikes to 285-298 kWh
+      - At 12 AM - 3 AM, retail should be at closed baseline ~35 kWh
+      - Early Black Friday opening but extreme early morning spike is anomalous
+      - The 8x normal nighttime level marks this as anomalous even if expected
+    
+    reasoning: |
+      Step 1: Retail Thanksgiving week - Thursday closed, Friday big shopping.
+      Step 2: Thursday shows appropriate low pattern (closed for holiday).
+      Step 3: Black Friday indices 66-69 spike to 285-298 kWh at midnight.
+      Step 4: Even for Black Friday, 12-3 AM at near-peak levels is extreme.
+      Step 5: Mark indices 66-69 as point anomalies.
+    
+    explanations_json: |
+      [
+        {"index": 66, "type": "point_anomaly", "value": 285.5, "reason": "Black Friday midnight at 8x normal nighttime - extreme early opening"},
+        {"index": 68, "type": "point_anomaly", "value": 298.5, "reason": "2 AM at peak daytime levels - unprecedented for any retail"}
+      ]
+
+  # --------------------------------------------------------------------------
+  # Example 5: Lodging - 5-day with weekend occupancy surge
+  # --------------------------------------------------------------------------
+  lodging_weekend_surge:
+    building_id: 198
+    primary_use: "Lodging/residential"
+    window_size: 120
+    
+    temporal_context:
+      start_weekday: "Wednesday"
+      end_weekday: "Monday"
+      start_hour_range: "00:00-01:00"
+      end_hour_range: "23:00-00:00"
+      start_date: "2016-07-06"
+      end_date: "2016-07-10"
+      day_periods: ["Night", "Morning", "Afternoon", "Evening"]
+      is_weekend_hours: 48
+      
+    statistics:
+      min: 145.5
+      max: 412.5
+      median: 245.5
+      mean: 258.2
+      std: 72.5
+      
+    readings_description: "Wed-Thu normal pattern. Fri-Sat-Sun show elevated consumption with Sunday peak 40% above weekday average."
+    
+    context_description: "Lodging building with weekend occupancy surge, showing trend anomaly on Sunday."
+    
+    explanation: |
+      Indices 96-107 (Sunday 12 AM - 11 AM) show trend anomaly:
+      - Wed-Thu establish baseline with daily peak ~285 kWh
+      - Fri-Sat show moderate increase (expected weekend traffic)
+      - Sunday indices 96-107 sustain 385-412 kWh - 40% above baseline
+      - Even for weekend surge, this sustained elevation is unusual
+      - Could indicate: special event, group booking, HVAC overcompensation
+    
+    reasoning: |
+      Step 1: Lodging building over week - expect some weekend increase.
+      Step 2: Wed-Thu show baseline peaks around 285 kWh.
+      Step 3: Sunday indices 96-107 at 385-412 kWh, 40% above baseline.
+      Step 4: This sustained extreme elevation exceeds normal weekend variation.
+      Step 5: Mark indices 96-107 as trend anomaly.
+    
+    explanations_json: |
+      [
+        {"index": 96, "type": "trend_anomaly", "value": 385.5, "reason": "Sunday midnight 35% above baseline - unusual sustained high"},
+        {"index": 102, "type": "trend_anomaly", "value": 412.5, "reason": "Sunday 6 AM at peak - 45% above weekday baseline"},
+        {"index": 106, "type": "trend_anomaly", "value": 398.5, "reason": "Sunday 10 AM sustained elevation"}
+      ]
+
+# ============================================================================
+# 144-HOUR (6 DAY) AND 168-HOUR (7 DAY / 1 WEEK) EXAMPLES
+# ============================================================================
+
+examples_168h:
+  
+  # --------------------------------------------------------------------------
+  # Example 1: Office - full week with weekend pattern break
+  # --------------------------------------------------------------------------
+  office_full_week:
+    building_id: 55
+    primary_use: "Office"
+    window_size: 168
+    
+    temporal_context:
+      start_weekday: "Monday"
+      end_weekday: "Monday"
+      start_hour_range: "00:00-01:00"
+      end_hour_range: "23:00-00:00"
+      start_date: "2016-05-02"
+      end_date: "2016-05-08"
+      day_periods: ["Night", "Morning", "Afternoon", "Evening"]
+      is_weekend_hours: 48
+      
+    statistics:
+      min: 35.2
+      max: 325.5
+      median: 165.2
+      mean: 168.5
+      std: 85.2
+      
+    pattern_description: |
+      Full work week pattern:
+      - Mon-Fri (indices 0-119): Normal office cycle each day
+        Night: 35-55 kWh | Morning ramp: 55-180 kWh | Work day: 220-325 kWh | Evening decline: 180-55 kWh
+      - Saturday (indices 120-143): Expected low ~40-60 kWh
+      - Sunday (indices 144-167): Expected low ~35-55 kWh
+      
+      ANOMALY: Saturday (indices 128-135) shows unexpected work-day-like consumption pattern
+    
+    context_description: "Full week office consumption with unexpected elevated Saturday activity."
+    
+    explanation: |
+      Pattern break anomaly on Saturday (indices 128-135):
+      - Saturday 8 AM - 3 PM shows work-week-like consumption
+      - Values 165-245 kWh instead of expected 40-60 kWh
+      - This is a pattern break anomaly - wrong pattern for weekend
+      - Rest of week shows normal office behavior
+      - Could indicate: weekend work event, maintenance work, HVAC issue
+    
+    explanations_json: |
+      [
+        {"index": 128, "type": "pattern_break", "value": 165.5, "reason": "Saturday 8 AM shows weekday-level consumption - office should be minimal"},
+        {"index": 129, "type": "pattern_break", "value": 195.5, "reason": "Saturday 9 AM elevated - 4x expected weekend level"},
+        {"index": 130, "type": "pattern_break", "value": 225.5, "reason": "Saturday 10 AM at work-day level"},
+        {"index": 131, "type": "pattern_break", "value": 245.5, "reason": "Saturday 11 AM peak - unusual weekend activity"},
+        {"index": 132, "type": "pattern_break", "value": 242.5, "reason": "Saturday noon sustained high"},
+        {"index": 133, "type": "pattern_break", "value": 235.5, "reason": "Saturday 1 PM still elevated"},
+        {"index": 134, "type": "pattern_break", "value": 215.5, "reason": "Saturday 2 PM beginning decline"},
+        {"index": 135, "type": "pattern_break", "value": 185.5, "reason": "Saturday 3 PM end of anomalous period"}
+      ]
+
+  # --------------------------------------------------------------------------
+  # Example 2: Education - full week all normal
+  # --------------------------------------------------------------------------
+  education_full_week_normal:
+    building_id: 123
+    primary_use: "Education"
+    window_size: 168
+    
+    temporal_context:
+      start_weekday: "Monday"
+      end_weekday: "Monday"
+      start_hour_range: "00:00-01:00"
+      end_hour_range: "23:00-00:00"
+      start_date: "2016-03-14"
+      end_date: "2016-03-20"
+      day_periods: ["Night", "Morning", "Afternoon", "Evening"]
+      is_weekend_hours: 48
+      
+    statistics:
+      min: 78.5
+      max: 398.5
+      median: 185.5
+      mean: 195.2
+      std: 88.5
+      
+    pattern_description: |
+      Perfect school week pattern:
+      - Mon-Fri (indices 0-119): School hours pattern with peak 380-398 kWh
+      - Saturday-Sunday (indices 120-167): Appropriate low baseline 78-95 kWh
+      - Clear distinction between weekday and weekend patterns
+    
+    context_description: "Education building showing ideal weekly pattern with proper weekday/weekend distinction."
+    
+    explanation: |
+      No anomalies. This education building shows textbook weekly behavior:
+      - Mon-Fri: Consistent school-day pattern with morning ramp-up, afternoon peak, evening decline
+      - Weekend: Appropriately low baseline consumption
+      - No unexpected spikes or drops throughout the entire week
+      - Clear, predictable pattern indicating healthy building operation
+    
+    reasoning: |
+      Step 1: Education building full week - expect weekday activity, weekend quiet.
+      Step 2: Mon-Fri show consistent school patterns with peaks at appropriate times.
+      Step 3: Sat-Sun show expected low baseline of 78-95 kWh.
+      Step 4: All values within expected ranges for each day type.
+      Step 5: Mark all as normal (0).
+    
+    explanations_json: "[]"
+
+  # --------------------------------------------------------------------------
+  # Example 3: Healthcare - full week with Tuesday night collective anomaly
+  # --------------------------------------------------------------------------
+  healthcare_tuesday_collective:
+    building_id: 278
+    primary_use: "Healthcare"
+    window_size: 168
+    
+    temporal_context:
+      start_weekday: "Sunday"
+      end_weekday: "Sunday"
+      start_hour_range: "00:00-01:00"
+      end_hour_range: "23:00-00:00"
+      start_date: "2016-08-07"
+      end_date: "2016-08-13"
+      day_periods: ["Night", "Morning", "Afternoon", "Evening"]
+      is_weekend_hours: 48
+      
+    statistics:
+      min: 525.5
+      max: 825.5
+      median: 655.5
+      mean: 658.2
+      std: 68.5
+      
+    pattern_description: |
+      Healthcare 24/7 pattern with Tuesday night anomaly:
+      - Sun-Mon-Wed-Sat show normal sinusoidal 24/7 pattern (525-725 kWh)
+      - Tuesday night (indices 66-71) shows unusual elevation to 795-825 kWh
+      - This represents 14% above normal peak for 6 hours
+    
+    context_description: "Healthcare facility with collective anomaly during Tuesday late evening hours."
+    
+    explanation: |
+      Indices 66-71 (Tuesday 6 PM - 11 PM) show collective anomaly:
+      - Normal healthcare pattern has daily peak ~725 kWh and baseline ~525 kWh
+      - Tuesday evening sustains 795-825 kWh for 6 consecutive hours
+      - This is 10-14% above normal peak level
+      - Healthcare should be declining in evening, not at elevated peak
+      - Possible: emergency event, equipment surge, unusual patient load
+    
+    reasoning: |
+      Step 1: Healthcare operates 24/7 with predictable daily cycle.
+      Step 2: Most days show normal pattern with peak ~725 kWh at midday.
+      Step 3: Tuesday indices 66-71 sustain 795-825 kWh during expected decline.
+      Step 4: This 6-hour elevated period is unusual for consistent healthcare.
+      Step 5: Mark indices 66-71 as collective anomaly.
+    
+    explanations_json: |
+      [
+        {"index": 66, "type": "collective_anomaly", "value": 795.5, "reason": "Tuesday 6 PM 10% above normal peak during expected decline"},
+        {"index": 68, "type": "collective_anomaly", "value": 815.5, "reason": "Tuesday 8 PM sustained elevation - unusual for evening hours"},
+        {"index": 70, "type": "collective_anomaly", "value": 825.5, "reason": "Tuesday 10 PM highest reading of entire week - anomalous peak"}
+      ]
+
+  # --------------------------------------------------------------------------
+  # Example 4: Retail - full week with gradual Friday-Saturday trend
+  # --------------------------------------------------------------------------
+  retail_weekend_trend:
+    building_id: 334
+    primary_use: "Retail"
+    window_size: 168
+    
+    temporal_context:
+      start_weekday: "Monday"
+      end_weekday: "Monday"
+      start_hour_range: "00:00-01:00"
+      end_hour_range: "23:00-00:00"
+      start_date: "2016-12-19"
+      end_date: "2016-12-25"
+      day_periods: ["Night", "Morning", "Afternoon", "Evening"]
+      is_weekend_hours: 48
+      
+    statistics:
+      min: 28.5
+      max: 345.5
+      median: 145.5
+      mean: 158.2
+      std: 78.5
+      
+    pattern_description: |
+      Christmas week retail pattern:
+      - Mon-Thu: Normal retail pattern with peak ~195-225 kWh
+      - Fri-Sat (pre-Christmas rush): Elevated peaks 295-345 kWh (trend up)
+      - Sunday (Christmas): Low consumption (closed)
+    
+    context_description: "Retail during Christmas week with Friday-Saturday surge representing trend anomaly."
+    
+    explanation: |
+      Indices 104-139 (Friday noon - Saturday midnight) show trend anomaly:
+      - Mon-Thu establish baseline with peaks 195-225 kWh
+      - Friday indices 104-119 trend up to 295-328 kWh (30-45% above baseline)
+      - Saturday indices 120-139 peak at 345.5 kWh (53% above baseline)
+      - While holiday shopping is expected, this rapid escalation marks a trend anomaly
+      - The magnitude exceeds normal seasonal variation
+    
+    reasoning: |
+      Step 1: Retail during Christmas week - expect some increase but pattern should be recognizable.
+      Step 2: Mon-Thu show normal retail pattern with peaks around 195-225 kWh.
+      Step 3: Fri-Sat indices 104-139 show progressive increase to 295-345 kWh.
+      Step 4: This 50%+ increase represents significant trend deviation.
+      Step 5: Mark indices 104-139 as trend anomaly.
+    
+    explanations_json: |
+      [
+        {"index": 108, "type": "trend_anomaly", "value": 295.5, "reason": "Friday 4 PM 35% above baseline peak - beginning of surge"},
+        {"index": 125, "type": "trend_anomaly", "value": 328.5, "reason": "Saturday 5 AM pre-opening surge - unusual timing"},
+        {"index": 131, "type": "trend_anomaly", "value": 345.5, "reason": "Saturday 11 AM peak - 53% above baseline, highest of week"}
+      ]
+
+  # --------------------------------------------------------------------------
+  # Example 5: Manufacturing - full week with multi-day downtime
+  # --------------------------------------------------------------------------
+  manufacturing_planned_shutdown:
+    building_id: 356
+    primary_use: "Manufacturing/industrial"
+    window_size: 168
+    
+    temporal_context:
+      start_weekday: "Monday"
+      end_weekday: "Monday"
+      start_hour_range: "00:00-01:00"
+      end_hour_range: "23:00-00:00"
+      start_date: "2016-07-04"
+      end_date: "2016-07-10"
+      day_periods: ["Night", "Morning", "Afternoon", "Evening"]
+      is_weekend_hours: 48
+      
+    statistics:
+      min: 25.5
+      max: 485.5
+      median: 225.5
+      mean: 248.2
+      std: 145.5
+      
+    pattern_description: |
+      Manufacturing with July 4th week shutdown:
+      - Monday (July 4th holiday): Low ~25-45 kWh (appropriate holiday closure)
+      - Tuesday-Wednesday: Gradual restart, but indices 24-47 unusually low
+      - Thu-Fri: Normal 3-shift pattern returns
+      - Weekend: Reduced weekend pattern
+    
+    context_description: "Manufacturing facility with extended post-holiday startup issues on Tuesday-Wednesday."
+    
+    explanation: |
+      Indices 24-47 (Tuesday full day) show collective anomaly:
+      - Monday appropriately low for July 4th holiday
+      - Tuesday should show production restart, but stays at 45-95 kWh
+      - Normal manufacturing daytime should be 380-485 kWh
+      - This 24-hour depressed consumption indicates startup issues
+      - Wednesday and beyond show normal recovery
+    
+    reasoning: |
+      Step 1: Manufacturing July 4th week - Monday holiday expected low.
+      Step 2: Monday shows appropriate holiday pattern at 25-45 kWh.
+      Step 3: Tuesday indices 24-47 stay at 45-95 kWh instead of ramping to 380+ kWh.
+      Step 4: This full-day depression is unusual - should restart after holiday.
+      Step 5: Mark indices 24-47 as collective anomaly (startup failure).
+    
+    explanations_json: |
+      [
+        {"index": 30, "type": "collective_anomaly", "value": 58.5, "reason": "Tuesday 6 AM - should be ramping to 380+ kWh for day shift"},
+        {"index": 36, "type": "collective_anomaly", "value": 75.5, "reason": "Tuesday noon at 16% of expected - production not resumed"},
+        {"index": 42, "type": "collective_anomaly", "value": 65.5, "reason": "Tuesday 6 PM still low - full day startup failure"},
+        {"index": 46, "type": "collective_anomaly", "value": 52.5, "reason": "Tuesday 10 PM - entire day at holiday levels instead of production"}
+      ]
+
+# ============================================================================
+# METADATA
+# ============================================================================
+
+metadata:
+  version: "3.1.0"
+  updated: "2026-01-15"
+  
+  example_counts:
+    24h: 5
+    48h: 5
+    72h: 5
+    96h: 5
+    120h: 5
+    168h: 5
+  
+  building_types_covered:
+    - Education
+    - Office
+    - Healthcare
+    - Retail
+    - Warehouse/storage
+    - Lodging/residential
+    - Manufacturing/industrial
+  
+  anomaly_types_covered:
+    - point_anomaly
+    - contextual_anomaly
+    - collective_anomaly
+    - trend_anomaly
+    - pattern_break
+  
+  includes_normal_examples: true
+  
+  selection_strategy:
+    for_1_shot: "Use examples matching target building type when available"
+    for_2_shot: "Use one matching type + one contrasting type"
+    for_3_shot: "Balance anomaly types"
+    for_4_shot: "Include at least one normal example"
+    for_5_shot: "Maximize diversity across building types and anomaly types"

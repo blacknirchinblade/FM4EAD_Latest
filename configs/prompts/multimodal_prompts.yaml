@@ -1,0 +1,410 @@
+# ================================================================================
+# MULTIMODAL PROMPT TEMPLATES
+# ================================================================================
+# Prompts designed for multimodal analysis - combining numerical data with
+# visual/pattern descriptions. Based on techniques from:
+#   - "Can LLMs Serve as Time Series Anomaly Detectors?" (arXiv 2408.03475)
+#   - "Delving into Large Language Models for Effective TSAD" (NeurIPS 2025)
+#
+# Key Principles:
+#   1. Describe visual patterns in text (for text-only models)
+#   2. Provide both numerical and descriptive representations
+#   3. Guide pattern recognition through visual vocabulary
+#   4. Support actual multimodal models when available
+#
+# Version: 3.0.0
+# Updated: 2026-01-15
+# ================================================================================
+
+# ============================================================================
+# ZERO-SHOT MULTIMODAL PROMPT
+# ============================================================================
+
+multimodal_zero_shot:
+  name: "Multimodal Zero-Shot Prompt"
+  description: "Prompt combining numerical data with pattern descriptions"
+  technique: "multimodal"
+  shot_type: "zero_shot"
+  
+  role: |
+    You are an expert building energy analyst capable of analyzing both numerical data and visual consumption patterns. You can interpret time series both mathematically and visually.
+
+  task: |
+    Analyze the electricity consumption data using both numerical analysis and pattern recognition:
+    
+    1. NUMERICAL ANALYSIS: Examine the actual kWh values, statistics, and deviations
+    2. PATTERN ANALYSIS: Consider the visual shape, trends, cycles, and irregularities
+    
+    Combine both perspectives to identify anomalies.
+
+  # Visual pattern description template (for text-only models)
+  pattern_description_template: |
+    === VISUAL PATTERN DESCRIPTION ===
+    The consumption pattern over this {window_size}-hour window shows:
+    
+    Shape Analysis:
+    - Overall trend: {trend_description}
+    - Variability: {variability_description}
+    - Pattern type: {pattern_type}
+    
+    Notable Visual Features:
+    {visual_features}
+    
+    Potential Anomaly Indicators:
+    {anomaly_indicators}
+
+  input_template: |
+    === INPUT DATA ===
+    Building ID: {building_id} | Type: {primary_use}
+    Window: {window_size} hours
+    Period: {start_weekday_name} {start_hour_range} to {end_weekday_name} {end_hour_range}
+    
+    {feature_context}
+    
+    === NUMERICAL DATA ===
+    Statistics:
+    - Range: {min_reading:.1f} to {max_reading:.1f} kWh
+    - Median: {median_reading:.1f} kWh | Mean: {mean_reading:.1f} kWh
+    - Std Dev: {std_reading:.1f} kWh
+    - Coefficient of Variation: {cv:.2f}
+    
+    Indexed Readings (index: kWh):
+    {indexed_readings}
+    
+    {pattern_description}
+
+  output_format: |
+    === OUTPUT (JSON ONLY) ===
+    Combining numerical and visual analysis, classify each reading:
+    {{"building_{building_id}_status": [exactly {window_size} integers (0 or 1)]}}
+    
+    0 = normal (fits expected pattern)
+    1 = anomaly (breaks pattern visually or statistically)
+
+  template: |
+    {role}
+    
+    === TASK ===
+    {task}
+    
+    {input_template}
+    
+    {output_format}
+
+  required_fields:
+    - building_id
+    - window_size
+    - indexed_readings
+    - primary_use
+    - start_weekday_name
+    - start_hour_range
+    - end_weekday_name
+    - end_hour_range
+    - min_reading
+    - max_reading
+    - median_reading
+    - mean_reading
+    - std_reading
+    - cv
+    - pattern_description
+    
+  optional_fields:
+    - feature_context
+
+# ============================================================================
+# PATTERN DESCRIPTION GENERATOR
+# ============================================================================
+# Templates for generating visual pattern descriptions
+
+pattern_descriptions:
+  
+  # Trend descriptions
+  trends:
+    increasing: "Generally increasing trend with consumption rising over the window"
+    decreasing: "Generally decreasing trend with consumption falling over the window"
+    stable: "Relatively stable/flat pattern with minor fluctuations"
+    cyclical: "Clear cyclical pattern with regular peaks and troughs"
+    irregular: "Irregular pattern with no clear trend"
+    u_shaped: "U-shaped pattern - starts high, drops, then rises again"
+    inverted_u: "Inverted U-shape - rises to a peak then falls"
+  
+  # Variability descriptions
+  variability:
+    very_low: "Very low variability - nearly constant consumption"
+    low: "Low variability - smooth, gradual changes"
+    moderate: "Moderate variability - noticeable but expected fluctuations"
+    high: "High variability - significant swings in consumption"
+    extreme: "Extreme variability - dramatic spikes and drops"
+  
+  # Pattern types (for building types)
+  pattern_types:
+    office_weekday: "Typical office pattern - low overnight, ramp-up morning, plateau during work hours, decline evening"
+    office_weekend: "Weekend office pattern - consistently low with minimal variation"
+    education_class: "Education pattern - moderate baseline with peaks during class hours"
+    education_break: "Education off-hours - low baseline, minimal activity"
+    retail_open: "Retail open hours - elevated consumption during business hours"
+    retail_closed: "Retail closed - low baseline overnight"
+    healthcare_24_7: "Healthcare 24/7 pattern - relatively constant with minor fluctuations"
+    residential_typical: "Residential pattern - morning and evening peaks, lower midday"
+  
+  # Visual feature descriptions
+  visual_features:
+    spike_detected: "Sharp spike visible at index {indices} - consumption jumps significantly above the trend"
+    drop_detected: "Sharp drop visible at index {indices} - consumption falls significantly below the trend"
+    plateau_break: "Pattern break at index {indices} - previously stable consumption changes abruptly"
+    cycle_break: "Expected cycle disrupted at index {indices} - peak/trough occurs at unexpected time"
+    flatline: "Flatline segment at indices {indices} - unusually constant values suggest potential meter issue"
+    recovery_pattern: "Recovery pattern after anomaly - values returning to normal at indices {indices}"
+
+# ============================================================================
+# MULTIMODAL WITH VISUAL EMPHASIS
+# ============================================================================
+
+multimodal_visual_emphasis:
+  name: "Multimodal Visual Emphasis Prompt"
+  description: "Emphasizes visual pattern analysis"
+  technique: "multimodal"
+  shot_type: "zero_shot"
+  variant: "visual_emphasis"
+  
+  template: |
+    You are an expert at visually analyzing energy consumption patterns.
+    
+    === TASK ===
+    Look at this consumption data as if viewing a line graph. Identify visual anomalies.
+    
+    === DATA ===
+    Building: {building_id} ({primary_use})
+    Period: {start_weekday_name} {start_hour_range} to {end_weekday_name} {end_hour_range}
+    
+    {feature_context}
+    
+    === IMAGINE THE GRAPH ===
+    If you plotted these readings on a chart:
+    - X-axis: Hour index (0 to {last_index})
+    - Y-axis: Consumption in kWh
+    - Range: {min_reading:.1f} to {max_reading:.1f}
+    - Median line would be at: {median_reading:.1f}
+    
+    === READINGS (imagine as points on the graph) ===
+    {indexed_readings}
+    
+    === VISUAL PATTERN ANALYSIS ===
+    {pattern_description}
+    
+    === VISUAL ANOMALY DETECTION ===
+    Mark as anomaly (1) if the point would visually stand out:
+    - Extreme spikes above the trend line
+    - Sudden drops below the pattern
+    - Points that break the visual rhythm
+    - Obvious outliers
+    
+    Mark as normal (0) if the point fits the visual pattern.
+    
+    === OUTPUT ===
+    {{"building_{building_id}_status": [{window_size} integers]}}
+
+  required_fields:
+    - building_id
+    - window_size
+    - indexed_readings
+    - primary_use
+    - start_weekday_name
+    - start_hour_range
+    - end_weekday_name
+    - end_hour_range
+    - min_reading
+    - max_reading
+    - median_reading
+    - last_index
+    - pattern_description
+    
+  optional_fields:
+    - feature_context
+
+# ============================================================================
+# FEW-SHOT MULTIMODAL PROMPT
+# ============================================================================
+
+multimodal_few_shot:
+  name: "Multimodal Few-Shot Prompt"
+  description: "Few-shot prompt with pattern descriptions in examples"
+  technique: "multimodal"
+  shot_type: "few_shot"
+  
+  role: |
+    You are an expert at analyzing energy consumption visually and numerically. Study the examples below.
+
+  example_template: |
+    --- Example {example_num}: {example_primary_use} Building ---
+    Period: {example_start_weekday} to {example_end_weekday}
+    Statistics: Range [{example_min:.1f}, {example_max:.1f}], Median: {example_median:.1f}
+    
+    Pattern Description:
+    {example_pattern_description}
+    
+    Readings: {example_readings}
+    
+    Classification: {example_labels}
+    
+    Visual Reasoning: {example_visual_reasoning}
+
+  new_data_template: |
+    === NEW DATA ===
+    Building: {building_id} ({primary_use})
+    Period: {start_weekday_name} {start_hour_range} to {end_weekday_name} {end_hour_range}
+    Statistics: Range [{min_reading:.1f}, {max_reading:.1f}], Median: {median_reading:.1f}
+    
+    {feature_context}
+    
+    Pattern Description:
+    {pattern_description}
+    
+    Readings: {indexed_readings}
+
+  output_format: |
+    === CLASSIFICATION ===
+    {{"building_{building_id}_status": [{window_size} integers (0 or 1)]}}
+
+  template: |
+    {role}
+    
+    === EXAMPLES ===
+    {examples}
+    
+    {new_data_template}
+    
+    {output_format}
+
+  required_fields:
+    - building_id
+    - window_size
+    - indexed_readings
+    - primary_use
+    - examples
+    - start_weekday_name
+    - start_hour_range
+    - end_weekday_name
+    - end_hour_range
+    - min_reading
+    - max_reading
+    - median_reading
+    - pattern_description
+    
+  optional_fields:
+    - feature_context
+
+# ============================================================================
+# COMBINED NUMERICAL-VISUAL ANALYSIS
+# ============================================================================
+
+multimodal_combined:
+  name: "Combined Numerical-Visual Analysis"
+  description: "Equal emphasis on numerical statistics and visual patterns"
+  technique: "multimodal"
+  shot_type: "zero_shot"
+  variant: "combined"
+  
+  template: |
+    You are an energy analyst combining statistical and visual analysis.
+    
+    === BUILDING CONTEXT ===
+    Building: {building_id} | Type: {primary_use}
+    Period: {start_weekday_name} {start_hour_range} to {end_weekday_name} {end_hour_range}
+    Day periods: {day_periods_covered}
+    
+    {feature_context}
+    
+    === STATISTICAL ANALYSIS ===
+    Window Size: {window_size} hours
+    Range: {min_reading:.1f} to {max_reading:.1f} kWh
+    Median: {median_reading:.1f} kWh
+    Mean: {mean_reading:.1f} kWh
+    Std Dev: {std_reading:.1f} kWh
+    
+    Statistical Anomaly Thresholds:
+    - Upper (median + 2σ): {upper_threshold:.1f} kWh
+    - Lower (median - 2σ): {lower_threshold:.1f} kWh
+    
+    === VISUAL PATTERN ANALYSIS ===
+    {pattern_description}
+    
+    === DATA ===
+    {indexed_readings}
+    
+    === DETECTION APPROACH ===
+    Combine both analyses:
+    1. Statistical: Flag readings outside [lower_threshold, upper_threshold]
+    2. Visual: Flag readings that break the visual pattern
+    3. Contextual: Consider if deviations are explainable
+    
+    Mark as anomaly (1) if BOTH statistical AND visual analysis suggest abnormality
+    OR if deviation is extreme in either dimension.
+    
+    === OUTPUT ===
+    {{"building_{building_id}_status": [exactly {window_size} integers]}}
+
+  required_fields:
+    - building_id
+    - window_size
+    - indexed_readings
+    - primary_use
+    - start_weekday_name
+    - start_hour_range
+    - end_weekday_name
+    - end_hour_range
+    - day_periods_covered
+    - min_reading
+    - max_reading
+    - median_reading
+    - mean_reading
+    - std_reading
+    - upper_threshold
+    - lower_threshold
+    - pattern_description
+    
+  optional_fields:
+    - feature_context
+
+# ============================================================================
+# METADATA
+# ============================================================================
+
+metadata:
+  version: "3.0.0"
+  updated: "2026-01-15"
+  
+  available_variants:
+    - multimodal_zero_shot
+    - multimodal_visual_emphasis
+    - multimodal_few_shot
+    - multimodal_combined
+  
+  default_variant: "multimodal_zero_shot"
+  
+  # Note on actual multimodal models
+  notes: |
+    These prompts are designed primarily for text-based LLMs, using rich
+    textual descriptions of visual patterns. When actual multimodal models
+    (e.g., GPT-4V, Gemini Vision) are available, these prompts can be
+    extended to include actual time series plot images.
+  
+  recommended_temperature: 0.2
+  
+  supported_feature_combinations:
+    - none
+    - building
+    - temporal
+    - environmental
+    - engineered
+    - building_temporal
+    - building_environmental
+    - building_engineered
+    - temporal_environmental
+    - temporal_engineered
+    - environmental_engineered
+    - building_temporal_environmental
+    - building_temporal_engineered
+    - building_environmental_engineered
+    - temporal_environmental_engineered
+    - all

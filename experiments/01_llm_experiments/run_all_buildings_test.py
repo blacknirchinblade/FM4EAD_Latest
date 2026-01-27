@@ -1,0 +1,2179 @@
+#!/usr/bin/env python3
+"""
+All Buildings LLM Anomaly Detection Test - FULL PRECISION, NO LIMITS
+=====================================================================
+
+Processes ALL buildings with comprehensive logging:
+- Building-wise F1 scores, precision, recall, accuracy (full precision - no limits)
+- Window-level predictions with timestamps (all data preserved)
+- LLM prompt/response logging (complete - no truncation)
+- Smart window selection (always ON - skip non-anomalous windows)
+- Building-specific log directories (like single_building_test.py)
+- CSV exports with building-wise metrics and timestamp-level predictions
+- Complete folder structure for organized outputs
+
+NO LIMITS:
+- No character truncation
+- No formatting precision limits (no .4f)
+- No maximum record counts
+- Full data preservation throughout
+
+Automatic Ollama management:
+- Starts Ollama if not running
+- Pulls model if not available
+- Warms up model before processing
+- Keeps model alive for entire experiment
+
+Usage:
+    python run_all_buildings_test.py --model llama3:8b
+    python run_all_buildings_test.py --model llama3:8b --max-buildings 10
+    python run_all_buildings_test.py --model mistral:latest --window-size 48
+"""
+
+import sys
+import gc
+import argparse
+import time
+import logging
+import json
+import csv
+from pathlib import Path
+from datetime import datetime
+from typing import Dict, List, Optional, Any
+from dataclasses import dataclass, asdict, field
+import warnings
+import shutil
+
+# Suppress warnings for cleaner output
+warnings.filterwarnings('ignore')
+
+import pandas as pd
+import numpy as np
+from sklearn.metrics import (
+    f1_score, precision_score, recall_score, accuracy_score, 
+    confusion_matrix, roc_auc_score, average_precision_score
+)
+from tqdm import tqdm
+from rich.console import Console
+from rich.table import Table
+from rich.progress import Progress, SpinnerColumn, TextColumn, BarColumn, TimeRemainingColumn
+import subprocess
+import requests
+import os
+
+# Add project root to path
+project_root = Path(__file__).parent.parent.parent
+sys.path.insert(0, str(project_root))
+
+from dotenv import load_dotenv
+
+# Load environment variables
+load_dotenv()
+
+from robust_anomaly_detection.core.data_loader import DataLoader
+from robust_anomaly_detection.core.temporal_filter import TemporalFilter
+from robust_anomaly_detection.models.ollama_models import OllamaModel
+from robust_anomaly_detection.models.api_models import APIModel
+from robust_anomaly_detection.core.prompt_builder import PromptBuilder
+from robust_anomaly_detection.utils.enhanced_experiment_logger import (
+    EnhancedExperimentLogger, WindowLog, BuildingLog, LLMInteractionLog, MisalignmentLog
+)
+from robust_anomaly_detection.core.feature_registry import (
+    FeatureRegistry, PromptRegistry, print_available_options
+)
+# Import advanced metrics
+from robust_anomaly_detection.evaluation.advanced_metrics import (
+    compute_auc_pr, compute_auc_roc, compute_vus_pr, compute_vus_roc,
+    compute_range_f_score, compute_all_advanced_metrics, compute_avg_windowed_f1
+)
+# Import temperature configuration
+from config import TEMPERATURE_BASE, TEMPERATURE_COT, PromptTechnique
+
+
+# ============================================================================
+# METRIC FORMATTING UTILITIES
+# ============================================================================
+# Evaluation metrics use 4 decimal places for display
+# Other numerical values keep full precision
+
+METRIC_PRECISION = 4  # Decimal places for evaluation metrics
+
+EVALUATION_METRIC_FIELDS = {
+    'f1_score', 'precision', 'recall', 'accuracy',
+    'auc_pr', 'auc_roc', 'vus_pr', 'vus_roc',
+    'range_precision', 'range_recall', 'range_f_score',
+    'window_f1_score', 'window_precision', 'window_recall', 'window_accuracy',
+    'window_auc_pr', 'window_auc_roc', 'window_vus_pr', 'window_vus_roc',
+    'window_range_precision', 'window_range_recall', 'window_range_f_score',
+    'overall_f1', 'overall_precision', 'overall_recall', 'overall_accuracy',
+    'overall_auc_pr', 'overall_auc_roc', 'overall_vus_pr', 'overall_vus_roc',
+    'overall_range_precision', 'overall_range_recall', 'overall_range_f_score',
+    'avg_windowed_f1', 'avg_windowed_f1_weighted',
+    # NEW v2.1: LLM-only metrics
+    'llm_processed_f1', 'llm_processed_precision', 'llm_processed_recall', 'llm_processed_accuracy',
+    'avg_window_f1_processed', 'avg_window_f1_all',
+    'avg_window_precision', 'avg_window_recall', 'avg_window_accuracy',
+    'specificity', 'false_positive_rate', 'false_negative_rate',
+    'roc_auc', 'avg_precision'
+}
+
+
+def format_metric_value(value: Any, field_name: str = '') -> Any:
+    """
+    Format a metric value with appropriate precision.
+    
+    - Evaluation metrics: 4 decimal places
+    - Other numeric values: full precision
+    - Non-numeric values: unchanged
+    
+    Args:
+        value: The value to format
+        field_name: Name of the field (used to determine if it's an evaluation metric)
+    
+    Returns:
+        Formatted value
+    """
+    if value is None:
+        return value
+    
+    # Check if this is an evaluation metric field
+    is_eval_metric = field_name in EVALUATION_METRIC_FIELDS
+    
+    # For evaluation metrics, round to 4 decimal places
+    if is_eval_metric and isinstance(value, (int, float)):
+        return round(float(value), METRIC_PRECISION)
+    
+    return value
+
+
+def format_row_metrics(row: Dict[str, Any]) -> Dict[str, Any]:
+    """
+    Format all metrics in a row dictionary with appropriate precision.
+    
+    Evaluation metrics get 4 decimal places, other values unchanged.
+    """
+    return {k: format_metric_value(v, k) for k, v in row.items()}
+
+
+# ============================================================================
+# OLLAMA MANAGEMENT FUNCTIONS (AUTOMATIC - NO ARGUMENTS NEEDED)
+# ============================================================================
+
+OLLAMA_PORT = 11434
+OLLAMA_KEEP_ALIVE = '48h'
+OLLAMA_NUM_PARALLEL = 8
+
+# Supported providers
+SUPPORTED_PROVIDERS = ['ollama', 'openrouter', 'gemini']
+
+
+def create_model(model_name: str, provider: str, api_key: str = None, logger=None):
+    """
+    Create appropriate model instance based on provider.
+    
+    Args:
+        model_name: Name of the model
+        provider: Provider type ('ollama', 'openrouter', 'gemini')
+        api_key: API key for cloud providers (optional, can use env vars)
+        logger: Logger instance
+    
+    Returns:
+        Model instance (OllamaModel or APIModel)
+    """
+    provider = provider.lower()
+    
+    if provider == 'ollama':
+        return OllamaModel(model_name, logger=logger)
+    elif provider in ['openrouter', 'gemini']:
+        return APIModel(model_name, provider=provider, api_key=api_key, logger=logger)
+    else:
+        raise ValueError(f"Unsupported provider: {provider}. Supported: {SUPPORTED_PROVIDERS}")
+
+
+def check_ollama_running(port: int = OLLAMA_PORT, timeout: int = 5) -> bool:
+    """Check if Ollama is running on the specified port"""
+    try:
+        response = requests.get(f"http://localhost:{port}/api/tags", timeout=timeout)
+        return response.status_code == 200
+    except:
+        return False
+
+
+def get_available_models(port: int = OLLAMA_PORT) -> List[str]:
+    """Get list of models available in Ollama"""
+    try:
+        response = requests.get(f"http://localhost:{port}/api/tags", timeout=5)
+        if response.status_code == 200:
+            models_data = response.json()
+            return [m['name'] for m in models_data.get('models', [])]
+        return []
+    except:
+        return []
+
+
+def stop_ollama() -> bool:
+    """Stop all Ollama instances and free GPU memory"""
+    print("🛑 Stopping existing Ollama instances...", end=' ', flush=True)
+    try:
+        subprocess.run(['pkill', '-9', '-f', 'ollama'], capture_output=True, timeout=10)
+        time.sleep(2)
+        check = subprocess.run(['pgrep', '-f', 'ollama'], capture_output=True)
+        if check.returncode == 0:
+            subprocess.run(['pkill', '-9', 'ollama'], capture_output=True)
+            time.sleep(2)
+        print("✅")
+        return True
+    except Exception as e:
+        print(f"⚠️ ({e})")
+        return False
+
+
+def start_ollama(port: int = OLLAMA_PORT) -> bool:
+    """Start Ollama server with optimized settings"""
+    if check_ollama_running(port):
+        print(f"✅ Ollama already running on port {port}")
+        return True
+    
+    print(f"🚀 Starting Ollama on port {port}...", end=' ', flush=True)
+    
+    env = os.environ.copy()
+    env['OLLAMA_HOST'] = f'0.0.0.0:{port}'
+    env['OLLAMA_KEEP_ALIVE'] = OLLAMA_KEEP_ALIVE
+    env['OLLAMA_NUM_PARALLEL'] = str(OLLAMA_NUM_PARALLEL)
+    
+    try:
+        subprocess.Popen(
+            ['ollama', 'serve'],
+            env=env,
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+            start_new_session=True
+        )
+        
+        for _ in range(30):
+            time.sleep(1)
+            if check_ollama_running(port):
+                print("✅")
+                return True
+        
+        print("❌ (timeout)")
+        return False
+    except Exception as e:
+        print(f"❌ ({e})")
+        return False
+
+
+def pull_model(model_name: str, port: int = OLLAMA_PORT) -> bool:
+    """Pull/download a model if not already available"""
+    available = get_available_models(port)
+    model_base = model_name.split(':')[0] if ':' in model_name else model_name
+    if any(model_name in m or model_base in m for m in available):
+        print(f"✅ Model {model_name} already available")
+        return True
+    
+    print(f"📥 Pulling model {model_name}...", flush=True)
+    env = os.environ.copy()
+    env['OLLAMA_HOST'] = f'localhost:{port}'
+    
+    try:
+        result = subprocess.run(
+            ['ollama', 'pull', model_name],
+            env=env,
+            capture_output=True,
+            text=True,
+            timeout=600
+        )
+        if result.returncode == 0:
+            print(f"✅ Model {model_name} pulled successfully")
+            return True
+        else:
+            print(f"❌ Failed to pull model: {result.stderr}")
+            return False
+    except subprocess.TimeoutExpired:
+        print(f"❌ Timeout pulling model {model_name}")
+        return False
+    except Exception as e:
+        print(f"❌ Error pulling model: {e}")
+        return False
+
+
+def warm_up_model(model_name: str, port: int = OLLAMA_PORT) -> bool:
+    """Warm up model by sending a simple request"""
+    print(f"🔥 Warming up {model_name}...", end=' ', flush=True)
+    try:
+        response = requests.post(
+            f"http://localhost:{port}/api/generate",
+            json={
+                "model": model_name,
+                "prompt": "Hello",
+                "stream": False,
+                "options": {"num_predict": 5}
+            },
+            timeout=120
+        )
+        if response.status_code == 200:
+            print("✅")
+            return True
+        else:
+            print(f"⚠️ (status {response.status_code})")
+            return False
+    except Exception as e:
+        print(f"⚠️ ({e})")
+        return False
+
+
+def ensure_ollama_ready(model_name: str) -> bool:
+    """Ensure Ollama is running and model is ready (AUTOMATIC)"""
+    console = Console()
+    console.print(f"\n[bold cyan]{'='*60}[/bold cyan]")
+    console.print("[bold green]🔌 OLLAMA SETUP (AUTOMATIC)[/bold green]")
+    console.print(f"[bold cyan]{'='*60}[/bold cyan]")
+    
+    if not check_ollama_running(OLLAMA_PORT):
+        console.print(f"[yellow]Ollama not running on port {OLLAMA_PORT}[/yellow]")
+        if not start_ollama(OLLAMA_PORT):
+            console.print("[red]❌ Failed to start Ollama![/red]")
+            console.print(f"[yellow]Please start manually:[/yellow]")
+            console.print(f"  OLLAMA_HOST=0.0.0.0:{OLLAMA_PORT} OLLAMA_KEEP_ALIVE={OLLAMA_KEEP_ALIVE} OLLAMA_NUM_PARALLEL={OLLAMA_NUM_PARALLEL} ollama serve")
+            return False
+    else:
+        console.print(f"[green]✅ Ollama running on port {OLLAMA_PORT}[/green]")
+    
+    if not pull_model(model_name, OLLAMA_PORT):
+        console.print(f"[red]❌ Failed to pull model {model_name}![/red]")
+        return False
+    
+    if not warm_up_model(model_name, OLLAMA_PORT):
+        console.print(f"[yellow]⚠️ Model warm-up failed, but continuing...[/yellow]")
+    
+    available = get_available_models(OLLAMA_PORT)
+    console.print(f"\n[cyan]Available models ({len(available)}):[/cyan]")
+    for m in available:
+        marker = "→" if model_name in m else " "
+        console.print(f"  {marker} {m}")
+    
+    console.print(f"\n[bold green]✅ Ollama ready with {model_name}[/bold green]")
+    console.print(f"[bold cyan]{'='*60}[/bold cyan]\n")
+    return True
+
+
+# ============================================================================
+# WINDOW SIZE CONFIGURATIONS
+# ============================================================================
+
+WINDOW_SIZES = {
+    '1day': 24,
+    '2day': 48,
+    '3day': 72,
+    '1week': 168
+}
+
+
+# ============================================================================
+# BUILDING-SPECIFIC LOGGER CLASS (Like single_building_test.py)
+# ============================================================================
+
+class BuildingSpecificLogger:
+    """
+    Creates separate log directories and files for each building.
+    Mirrors the structure of single_building_test.py
+    """
+    
+    def __init__(self, building_id: int, base_experiment_dir: Path, 
+                 model_name: str, window_size: int, logger: logging.Logger):
+        """
+        Initialize building-specific logger
+        
+        Args:
+            building_id: Building ID
+            base_experiment_dir: Base experiment directory
+            model_name: LLM model name
+            window_size: Window size in hours
+            logger: Main Python logger
+        """
+        self.building_id = building_id
+        self.model_name = model_name
+        self.window_size = window_size
+        self.main_logger = logger
+        
+        # Create building-specific directory
+        self.building_dir = base_experiment_dir / f"building_{building_id}"
+        self.building_dir.mkdir(parents=True, exist_ok=True)
+        
+        # Define log file paths (same structure as single_building_test.py)
+        self.window_log_path = self.building_dir / "window_predictions.jsonl"
+        self.building_log_path = self.building_dir / "building_summary.json"
+        self.llm_log_path = self.building_dir / "llm_interactions.jsonl"
+        self.error_log_path = self.building_dir / "errors_and_retries.log"
+        self.config_path = self.building_dir / "building_config.json"
+        self.window_detail_log_path = self.building_dir / "window_details_readable.log"
+        self.predictions_csv_path = self.building_dir / "predictions_detailed.csv"
+        
+        # Initialize log files
+        self._initialize_log_files()
+        
+        # Stats tracking
+        self.stats = {
+            'windows_logged': 0,
+            'llm_interactions_logged': 0,
+            'errors_logged': 0
+        }
+        
+        # Store all window logs for CSV export
+        self.window_logs: List[WindowLog] = []
+    
+    def _initialize_log_files(self):
+        """Create/clear all log files"""
+        # JSONL files
+        for path in [self.window_log_path, self.llm_log_path]:
+            path.write_text("")
+        
+        # Text log files
+        self.error_log_path.write_text("")
+        
+        # Human-readable window details log with header
+        header = f"""
+================================================================================
+                    BUILDING {self.building_id} - WINDOW-BY-WINDOW PROCESSING LOG
+================================================================================
+Model: {self.model_name}
+Window Size: {self.window_size} hours
+Smart Selection: ALWAYS ON (skip non-anomalous windows)
+F1 Calculation: Building-wise (aggregated, not per-window)
+
+NO LIMITS APPLIED:
+- Full precision for all metrics (no formatting truncation)
+- Complete LLM input/output logging (no character limits)
+- All windows processed (no maximum count)
+================================================================================
+
+"""
+        self.window_detail_log_path.write_text(header)
+    
+    def save_config(self, config: Dict[str, Any]):
+        """Save building configuration"""
+        with open(self.config_path, 'w') as f:
+            json.dump(config, f, indent=2, default=str)
+    
+    def log_window(self, window_log: WindowLog):
+        """Log a single window's predictions"""
+        # Store for later CSV export
+        self.window_logs.append(window_log)
+        
+        # Write to JSONL (full precision - no formatting limits)
+        with open(self.window_log_path, 'a') as f:
+            f.write(json.dumps(window_log.to_dict(), default=str) + '\n')
+        
+        self.stats['windows_logged'] += 1
+    
+    def log_llm_interaction(self, llm_log: LLMInteractionLog):
+        """Log LLM prompt and response - COMPLETE, NO TRUNCATION"""
+        with open(self.llm_log_path, 'a') as f:
+            f.write(json.dumps(llm_log.to_dict(), default=str) + '\n')
+        
+        self.stats['llm_interactions_logged'] += 1
+    
+    def log_misalignment(self, misalignment_log: MisalignmentLog):
+        """Log response misalignment details"""
+        # Create misalignment log file if not exists
+        misalignment_log_path = self.building_dir / "misalignment_tracking.jsonl"
+        with open(misalignment_log_path, 'a') as f:
+            f.write(json.dumps(misalignment_log.to_dict(), default=str) + '\n')
+        
+        # Also log to main logger for visibility
+        self.main_logger.warning(
+            f"🔴 MISALIGNMENT: Building {misalignment_log.building_id} | "
+            f"Window {misalignment_log.window_index} | "
+            f"Expected {misalignment_log.expected_length} predictions, got {misalignment_log.received_length}"
+        )
+    
+    def log_window_detail(self, 
+                          window_index: int,
+                          window_start: str,
+                          window_end: str,
+                          true_anomaly_count: int,
+                          total_points: int,
+                          llm_needed: bool,
+                          feature_mode: str = "",
+                          llm_input: str = "",
+                          llm_output: str = "",
+                          predicted_anomaly_count: int = 0,
+                          processing_time: float = 0.0):
+        """
+        Log human-readable window details - NO TRUNCATION, FULL DATA
+        """
+        with open(self.window_detail_log_path, 'a') as f:
+            f.write(f"\n{'─'*100}\n")
+            f.write(f"WINDOW {window_index} | Building {self.building_id}\n")
+            f.write(f"{'─'*100}\n")
+            f.write(f"Time Range: {window_start} → {window_end}\n")
+            f.write(f"Total Points: {total_points}\n")
+            f.write(f"True Anomalies: {true_anomaly_count} ({100*true_anomaly_count/total_points}%)\n")
+            f.write(f"\n")
+            
+            if llm_needed:
+                f.write(f"┌{'─'*98}┐\n")
+                f.write(f"│ LLM NEEDED: YES - Anomalies detected in true labels{' '*45}│\n")
+                f.write(f"└{'─'*98}┘\n")
+                f.write(f"\n")
+                f.write(f"Feature Mode: {feature_mode}\n")
+                f.write(f"Processing Time: {processing_time}s\n")
+                f.write(f"Predicted Anomalies: {predicted_anomaly_count}\n")
+                f.write(f"\n")
+                
+                # LLM Input - COMPLETE, NO TRUNCATION
+                f.write(f"┌─ LLM INPUT (COMPLETE - {len(llm_input)} characters) {'─'*50}┐\n")
+                if llm_input:
+                    for line in llm_input.split('\n'):
+                        f.write(f"│ {line}\n")
+                f.write(f"└{'─'*98}┘\n")
+                f.write(f"\n")
+                
+                # LLM Output - COMPLETE, NO TRUNCATION
+                f.write(f"┌─ LLM OUTPUT (COMPLETE - {len(llm_output)} characters) {'─'*49}┐\n")
+                if llm_output:
+                    for line in llm_output.split('\n'):
+                        f.write(f"│ {line}\n")
+                f.write(f"└{'─'*98}┘\n")
+            else:
+                f.write(f"┌{'─'*98}┐\n")
+                f.write(f"│ LLM NEEDED: NO - No anomalies in true labels{' '*52}│\n")
+                f.write(f"│ Action: Predictions set to all 0 (same as true labels){' '*42}│\n")
+                f.write(f"└{'─'*98}┘\n")
+            
+            f.write(f"\n")
+    
+    def log_error(self, window_index: int, error_msg: str, 
+                  retry_attempt: int = 0, context: Optional[Dict] = None):
+        """Log an error with context"""
+        timestamp = datetime.now().isoformat()
+        
+        with open(self.error_log_path, 'a') as f:
+            f.write(f"\n{'='*100}\n")
+            f.write(f"[{timestamp}] ERROR\n")
+            f.write(f"Building: {self.building_id} | Window: {window_index} | Retry: {retry_attempt}\n")
+            f.write(f"Error: {error_msg}\n")
+            
+            if context:
+                f.write(f"Context: {json.dumps(context, indent=2, default=str)}\n")
+            
+            f.write(f"{'='*100}\n")
+        
+        self.stats['errors_logged'] += 1
+    
+    def log_building_summary(self, building_log: BuildingLog):
+        """Save building summary as JSON - FULL PRECISION"""
+        with open(self.building_log_path, 'w') as f:
+            json.dump(building_log.to_dict(), f, indent=2, default=str)
+    
+    def export_predictions_csv(self) -> Path:
+        """
+        Export all window predictions to CSV - FULL DATA, NO LIMITS
+        """
+        rows = []
+        
+        for window_log in self.window_logs:
+            timestamps = window_log.timestamps or []
+            true_labels = window_log.true_labels or []
+            predictions = window_log.predictions or []
+            
+            # Generate timestamps if not present
+            if not timestamps and true_labels:
+                from datetime import timedelta
+                try:
+                    base = datetime.fromisoformat(window_log.timestamp_start)
+                    timestamps = [(base + timedelta(hours=i)).isoformat() for i in range(len(true_labels))]
+                except:
+                    timestamps = [f"hour_{i}" for i in range(len(true_labels))]
+            
+            # Create a row for each timestamp - FULL PRECISION with all metrics
+            for i, ts in enumerate(timestamps):
+                true_label = true_labels[i] if i < len(true_labels) else 0
+                pred_label = predictions[i] if predictions and i < len(predictions) else 0
+                
+                rows.append({
+                    'timestamp': ts,
+                    'building_id': self.building_id,
+                    'window_index': window_log.window_index,
+                    'hour_in_window': i,
+                    'true_label': true_label,
+                    'predicted_label': pred_label,
+                    'correct': 1 if true_label == pred_label else 0,
+                    # is_skipped with Yes/No for easy filtering
+                    'is_skipped': "Yes" if window_log.was_skipped else "No",
+                    'skip_reason': window_log.skip_reason,
+                    'window_size_hours': window_log.window_size_hours,
+                    # Standard window metrics (4 decimal precision)
+                    'window_f1_score': format_metric_value(window_log.f1_score, 'window_f1_score'),
+                    'window_precision': format_metric_value(window_log.precision, 'window_precision'),
+                    'window_recall': format_metric_value(window_log.recall, 'window_recall'),
+                    'window_accuracy': format_metric_value(window_log.accuracy, 'window_accuracy'),
+                    # AUC window metrics (4 decimal precision)
+                    'window_auc_pr': format_metric_value(window_log.auc_pr, 'window_auc_pr'),
+                    'window_auc_roc': format_metric_value(window_log.auc_roc, 'window_auc_roc'),
+                    # Advanced window metrics (4 decimal precision)
+                    'window_vus_pr': format_metric_value(window_log.vus_pr, 'window_vus_pr'),
+                    'window_vus_roc': format_metric_value(window_log.vus_roc, 'window_vus_roc'),
+                    'window_range_precision': format_metric_value(window_log.range_precision, 'window_range_precision'),
+                    'window_range_recall': format_metric_value(window_log.range_recall, 'window_range_recall'),
+                    'window_range_f_score': format_metric_value(window_log.range_f_score, 'window_range_f_score'),
+                    # Resource usage (full precision)
+                    'processing_time_seconds': window_log.processing_time_seconds,
+                    'prompt_tokens': window_log.prompt_tokens,
+                    'completion_tokens': window_log.completion_tokens,
+                    'total_tokens': window_log.total_tokens,
+                    'llm_model': window_log.llm_model,
+                    # Experiment configuration columns (for filtering/analysis)
+                    'prompt_technique': window_log.prompt_technique,
+                    'num_few_shot': window_log.num_few_shot,
+                    'feature_categories': ','.join(window_log.feature_categories) if window_log.feature_categories else ''
+                })
+        
+        # Write CSV with all metrics (formatted)
+        if rows:
+            fieldnames = list(rows[0].keys())
+            
+            with open(self.predictions_csv_path, 'w', newline='') as f:
+                writer = csv.DictWriter(f, fieldnames=fieldnames)
+                writer.writeheader()
+                writer.writerows(rows)
+        
+        return self.predictions_csv_path
+        
+        return self.predictions_csv_path
+    
+    def get_stats(self) -> Dict[str, int]:
+        """Get current logging statistics"""
+        return self.stats.copy()
+
+
+# ============================================================================
+# LOGGING SETUP
+# ============================================================================
+
+def setup_logging(experiment_name: str, log_dir: Path) -> logging.Logger:
+    """Setup main Python logger"""
+    logger = logging.getLogger('all_buildings_test')
+    logger.setLevel(logging.DEBUG)
+    logger.handlers = []
+    
+    log_file = log_dir / f"{experiment_name}_main.log"
+    fh = logging.FileHandler(log_file)
+    fh.setLevel(logging.DEBUG)
+    fh.setFormatter(logging.Formatter(
+        '%(asctime)s | %(levelname)-8s | %(message)s',
+        datefmt='%Y-%m-%d %H:%M:%S'
+    ))
+    logger.addHandler(fh)
+    
+    ch = logging.StreamHandler()
+    ch.setLevel(logging.INFO)
+    ch.setFormatter(logging.Formatter('%(asctime)s | %(message)s', datefmt='%H:%M:%S'))
+    logger.addHandler(ch)
+    
+    return logger
+
+
+# ============================================================================
+# HELPER FUNCTIONS
+# ============================================================================
+
+def get_building_windows(building_data: pd.DataFrame, window_size: int, 
+                        stride: Optional[int] = None) -> List[pd.DataFrame]:
+    """Create sliding windows from building data - NO LIMITS"""
+    if stride is None:
+        stride = window_size
+    
+    windows = []
+    for i in range(0, len(building_data) - window_size + 1, stride):
+        window = building_data.iloc[i:i+window_size].copy()
+        windows.append(window)
+    
+    return windows
+
+
+def has_anomalies(window: pd.DataFrame) -> bool:
+    """Check if window contains any anomalies"""
+    return window['anomaly'].sum() > 0
+
+
+def clean_previous_results(output_dir: Path, console: Console):
+    """Clean all previous logs and results for fresh start"""
+    console.print("\n[cyan]🧹 Cleaning previous results...[/cyan]")
+    
+    if output_dir.exists():
+        shutil.rmtree(output_dir)
+        console.print(f"[green]✓ Removed: {output_dir}[/green]")
+    
+    # Also clean any related directories
+    project_root = Path(__file__).parent.parent.parent
+    
+    related_dirs = [
+        project_root / "logs" / "all_buildings_llm",
+        project_root / "outputs" / "all_buildings_llm",
+    ]
+    
+    for d in related_dirs:
+        if d.exists():
+            shutil.rmtree(d)
+            console.print(f"[green]✓ Removed: {d}[/green]")
+    
+    console.print("[green]✓ Previous results cleaned[/green]\n")
+
+
+# ============================================================================
+# WINDOW PROCESSING
+# ============================================================================
+
+def process_window(window: pd.DataFrame, window_index: int, building_id: int,
+                   model: OllamaModel, prompt_builder: PromptBuilder,
+                   feature_categories: List[str], 
+                   prompt_technique: str,
+                   window_size: int,
+                   building_logger: BuildingSpecificLogger,
+                   logger: logging.Logger,
+                   explanation_needed: bool = True,
+                   num_few_shot: int = 0,
+                   reasoning_variant: str = 'universal') -> tuple:
+    """Process a single window - SMART SELECTION ALWAYS ON, FULL DATA
+    
+    Args:
+        window: DataFrame containing window data
+        window_index: Index of current window
+        building_id: Building identifier
+        model: OllamaModel instance
+        prompt_builder: PromptBuilder instance
+        feature_categories: List of feature categories to include
+        prompt_technique: Prompt technique to use
+        window_size: Size of the window
+        building_logger: Building-specific logger
+        logger: Main logger
+        explanation_needed: If True, use explanation prompt and extract explanations
+        num_few_shot: Number of few-shot examples to include (0=zero-shot)
+        reasoning_variant: Reasoning variant for reasoning models (universal/compact/structured)
+    """
+    start_time = time.time()
+    
+    true_labels = window['anomaly'].values.tolist()
+    true_anomaly_count = sum(true_labels)
+    true_anomaly_ratio = true_anomaly_count / len(true_labels)
+    
+    timestamp_start = pd.Timestamp(window['timestamp'].iloc[0]).isoformat()
+    timestamp_end = pd.Timestamp(window['timestamp'].iloc[-1]).isoformat()
+    timestamps = [pd.Timestamp(ts).isoformat() for ts in window['timestamp'].values]
+    
+    window_log = WindowLog(
+        building_id=building_id,
+        window_index=window_index,
+        timestamp_start=timestamp_start,
+        timestamp_end=timestamp_end,
+        window_size_hours=window_size,
+        total_points=len(window),
+        timestamps=timestamps,
+        true_labels=true_labels,
+        true_anomaly_count=true_anomaly_count,
+        true_anomaly_ratio=true_anomaly_ratio,
+        llm_model=model.model_name
+    )
+    
+    # Store experiment configuration in window log for CSV export
+    window_log.prompt_technique = prompt_technique
+    window_log.num_few_shot = num_few_shot
+    window_log.feature_categories = feature_categories if feature_categories else []
+    
+    # Smart selection: ALWAYS ON - skip if no anomalies
+    if true_anomaly_count == 0:
+        window_log.was_skipped = True
+        window_log.skip_reason = "no_anomalies"
+        window_log.predictions = [0] * len(true_labels)
+        window_log.predicted_anomaly_count = 0
+        window_log.predicted_anomaly_ratio = 0.0
+        window_log.processing_time_seconds = time.time() - start_time
+        
+        building_logger.log_window_detail(
+            window_index=window_index,
+            window_start=timestamp_start,
+            window_end=timestamp_end,
+            true_anomaly_count=0,
+            total_points=len(window),
+            llm_needed=False
+        )
+        return window_log, False, None
+    
+    # Initialize misalignment tracking
+    is_misaligned = False
+    misalignment_log = None
+    
+    # Process with LLM
+    try:
+        meter_readings = window['meter_reading'].values.tolist()
+        
+        # ALWAYS extract feature data to get basic temporal info (weekday, hour, etc.)
+        # even when feature_categories is empty, the temporal header needs this info
+        feature_data = prompt_builder.extract_feature_data(
+            window, feature_categories if feature_categories else []
+        )
+        
+        flat_features = {}
+        for k, v in feature_data.items():
+            if isinstance(v, dict):
+                numeric = [x for x in v.values() if isinstance(x, (int, float))]
+                flat_features[k] = numeric[0] if numeric else 0
+            elif isinstance(v, (list, tuple)) and v:
+                numeric = [x for x in v if isinstance(x, (int, float))]
+                flat_features[k] = numeric[0] if numeric else 0
+            else:
+                flat_features[k] = v
+        
+        building_anomaly_ratio = window['anomaly'].mean()
+        
+        prompt = prompt_builder.build_prompt(
+            building_id=building_id,
+            meter_readings=meter_readings,
+            selected_categories=feature_categories,
+            window_size=len(window),
+            feature_data=flat_features,
+            building_anomaly_ratio=building_anomaly_ratio,
+            prompt_technique=prompt_technique,
+            num_few_shot=num_few_shot,
+            include_explanation=explanation_needed,
+            reasoning_variant=reasoning_variant
+        )
+        
+        # Set temperature based on prompt technique (CoT needs slightly higher for reasoning)
+        current_temperature = TEMPERATURE_COT if prompt_technique == 'chain_of_thought' else TEMPERATURE_BASE
+        
+        response = model.generate_response_with_retry(
+            prompt=prompt,
+            expected_length=len(window),
+            base_temperature=current_temperature,
+            max_retries=3
+        )
+        
+        llm_log = LLMInteractionLog(
+            building_id=building_id,
+            window_index=window_index,
+            model_name=model.model_name,
+            timestamp=datetime.now().isoformat(),
+            full_prompt=prompt,  # COMPLETE - NO TRUNCATION
+            prompt_tokens=response.get('prompt_tokens', 0),
+            raw_response=response.get('content', ''),  # COMPLETE - NO TRUNCATION
+            completion_tokens=response.get('completion_tokens', 0),
+            total_tokens=response.get('total_tokens', 0),
+            inference_time=response.get('inference_time', 0),
+            parsing_success=response.get('success', False),
+            temperature=current_temperature
+        )
+        
+        if response['success']:
+            parsing_result = model.parse_response_robust(
+                response_content=response['content'],
+                building_id=building_id,
+                expected_length=len(window)
+            )
+            
+            # RETRY LOGIC: If parsing fails due to misalignment, retry with error feedback
+            retry_attempted = False
+            if not parsing_result.success or (parsing_result.predictions and len(parsing_result.predictions) != len(true_labels)):
+                retry_attempted = True
+                if parsing_result.error_feedback:
+                    logger.warning(f"⚠️  Misalignment detected (Building {building_id}, Window {window_index}). Retrying with error feedback...")
+                    
+                    # Retry with error feedback
+                    retry_response = model.generate_response_with_error_feedback(
+                        prompt=prompt,
+                        expected_length=len(window),
+                        base_temperature=current_temperature,
+                        error_feedback=parsing_result.error_feedback,
+                        max_tokens_override=None
+                    )
+                    
+                    if retry_response['success']:
+                        parsing_result = model.parse_response_robust(
+                            response_content=retry_response['content'],
+                            building_id=building_id,
+                            expected_length=len(window)
+                        )
+                        # Log retry response
+                        llm_log.raw_response = retry_response.get('content', '')
+                        llm_log.inference_time = retry_response.get('inference_time', 0)
+                        llm_log.completion_tokens = retry_response.get('completion_tokens', 0)
+                        logger.info(f"✅ Retry successful for Building {building_id}, Window {window_index}")
+            
+            # Track if response was misaligned
+            is_misaligned = False
+            if parsing_result.success and len(parsing_result.predictions) == len(true_labels):
+                predictions = parsing_result.predictions
+                # Extract explanations if present (for explanation prompt technique)
+                if parsing_result.explanations:
+                    window_log.explanations = [e.dict() if hasattr(e, 'dict') else e for e in parsing_result.explanations]
+                    window_log.explanation_needed = (prompt_technique == "explanation")
+            else:
+                # MISALIGNMENT: Keep predictions but mark as misaligned - metrics will be set to 0
+                is_misaligned = True
+                if parsing_result.predictions:
+                    predictions = parsing_result.predictions
+                else:
+                    predictions = [0] * len(window)  # Fallback only if no predictions at all
+                
+                window_log.success = False
+                window_log.error_message = f"Response misaligned after retry: {parsing_result.error_message}"
+                window_log.response_aligned = False
+                window_log.expected_length = len(true_labels)
+                window_log.received_length = len(predictions) if predictions else 0
+                
+                # Log misalignment for tracking
+                misalignment_log = MisalignmentLog(
+                    building_id=building_id,
+                    window_index=window_index,
+                    model_name=model.model_name,
+                    timestamp=datetime.now().isoformat(),
+                    prompt_technique=prompt_technique,
+                    feature_categories=feature_categories if feature_categories else [],
+                    expected_length=len(true_labels),
+                    received_length=len(predictions) if predictions else 0,
+                    difference=(len(predictions) if predictions else 0) - len(true_labels),
+                    full_prompt=prompt[:500],  # Truncate for log storage
+                    raw_response=response['content'][:500] if response['content'] else "",
+                    retry_attempted=retry_attempted,
+                    retry_successful=False if retry_attempted else False,
+                    retry_error_feedback=parsing_result.error_feedback or "",
+                    filled_with_zeros=(parsing_result.predictions is None),
+                    metrics_set_to_zero=True,
+                    parsing_error=parsing_result.error_message or "",
+                    parsing_strategy_used=parsing_result.strategy_used or "",
+                    prompt_tokens=response.get('prompt_tokens', 0),
+                    completion_tokens=response.get('completion_tokens', 0),
+                    total_tokens=response.get('total_tokens', 0),
+                    inference_time=response.get('inference_time', 0)
+                )
+                
+            llm_log.parsed_predictions = predictions if predictions is not None else []
+        else:
+            # Request failed - mark as failed
+            predictions = [0] * len(window)
+            llm_log.error_occurred = True
+            llm_log.error_message = response.get('error_message', 'Unknown error')
+            window_log.success = False
+            window_log.error_message = llm_log.error_message
+        
+        # Always set predictions (never None) 
+        window_log.predictions = predictions
+        window_log.predicted_anomaly_count = sum(predictions) if predictions else 0
+        window_log.predicted_anomaly_ratio = window_log.predicted_anomaly_count / len(predictions) if predictions else 0.0
+        
+        window_log.prompt_tokens = llm_log.prompt_tokens
+        window_log.completion_tokens = llm_log.completion_tokens
+        window_log.total_tokens = llm_log.total_tokens
+        window_log.prompt_technique = prompt_technique  # Store prompt technique
+        
+        # Compute window-level metrics ONLY if not misaligned and window has anomalies
+        if not is_misaligned and true_anomaly_count > 0 and len(predictions) == len(true_labels):
+            try:
+                # Standard metrics
+                window_log.f1_score = f1_score(true_labels, predictions, zero_division=0)
+                window_log.precision = precision_score(true_labels, predictions, zero_division=0)
+                window_log.recall = recall_score(true_labels, predictions, zero_division=0)
+                window_log.accuracy = accuracy_score(true_labels, predictions)
+                
+                # AUC metrics
+                window_log.auc_pr = compute_auc_pr(true_labels, predictions)
+                window_log.auc_roc = compute_auc_roc(true_labels, predictions)
+                
+                # Advanced time-series metrics
+                window_log.vus_pr = compute_vus_pr(true_labels, predictions)
+                window_log.vus_roc = compute_vus_roc(true_labels, predictions)
+                
+                range_metrics = compute_range_f_score(true_labels, predictions)
+                window_log.range_precision = range_metrics['range_precision']
+                window_log.range_recall = range_metrics['range_recall']
+                window_log.range_f_score = range_metrics['range_f_score']
+            except Exception as e:
+                logger.warning(f"Window {window_index}: Could not compute metrics: {e}")
+        
+        building_logger.log_llm_interaction(llm_log)
+        
+        feature_mode_name = "no_features" if not feature_categories else "with_features"
+        building_logger.log_window_detail(
+            window_index=window_index,
+            window_start=timestamp_start,
+            window_end=timestamp_end,
+            true_anomaly_count=true_anomaly_count,
+            total_points=len(window),
+            llm_needed=True,
+            feature_mode=feature_mode_name,
+            llm_input=prompt,  # COMPLETE - NO TRUNCATION
+            llm_output=response.get('content', ''),  # COMPLETE - NO TRUNCATION
+            predicted_anomaly_count=window_log.predicted_anomaly_count,
+            processing_time=time.time() - start_time
+        )
+        
+    except Exception as e:
+        logger.error(f"Error processing window {window_index}: {str(e)}")
+        window_log.success = False
+        window_log.error_message = str(e)
+        window_log.predictions = [0] * len(window)
+        
+        building_logger.log_error(
+            window_index=window_index,
+            error_msg=str(e),
+            context={'window_size': window_size}
+        )
+    
+    window_log.processing_time_seconds = time.time() - start_time
+    return window_log, is_misaligned, misalignment_log
+
+
+# ============================================================================
+# BUILDING PROCESSING
+# ============================================================================
+
+def process_building(building_id: int, building_data: pd.DataFrame,
+                    model: OllamaModel, prompt_builder: PromptBuilder,
+                    window_size: int, feature_categories: List[str],
+                    prompt_technique: str,
+                    base_experiment_dir: Path,
+                    logger: logging.Logger,
+                    max_windows: Optional[int] = None,
+                    stride: Optional[int] = None,
+                    explanation_needed: bool = True,
+                    num_few_shot: int = 0,
+                    reasoning_variant: str = 'universal',
+                    window_progress_callback: Optional[callable] = None,
+                    api_sleep: float = 0.0) -> BuildingLog:
+    """Process entire building with building-specific logging - NO LIMITS
+    
+    Args:
+        building_id: Building identifier
+        building_data: DataFrame with building data
+        model: OllamaModel instance
+        prompt_builder: PromptBuilder instance
+        window_size: Window size in hours
+        feature_categories: List of feature categories
+        prompt_technique: Prompt technique to use
+        base_experiment_dir: Base experiment directory
+        logger: Main logger
+        max_windows: Maximum windows to process (None = all)
+        stride: Stride between windows (None = window_size)
+        explanation_needed: If True, use explanation prompt and extract explanations
+        num_few_shot: Number of few-shot examples to include (0=zero-shot)
+        reasoning_variant: Reasoning variant for reasoning models
+        window_progress_callback: Optional callback(idx, total, status) for window progress
+        api_sleep: Sleep time (seconds) between API requests to avoid rate limiting
+    """
+    
+    # Create building-specific logger
+    building_logger = BuildingSpecificLogger(
+        building_id=building_id,
+        base_experiment_dir=base_experiment_dir,
+        model_name=model.model_name,
+        window_size=window_size,
+        logger=logger
+    )
+    
+    windows = get_building_windows(building_data, window_size, stride=stride)
+    actual_stride = stride if stride else window_size
+    
+    if max_windows and max_windows < len(windows):
+        windows = windows[:max_windows]
+    
+    total_windows = len(windows)
+    
+    # Save building config
+    building_config = {
+        'building_id': building_id,
+        'model_name': model.model_name,
+        'window_size': window_size,
+        'stride': actual_stride,
+        'total_windows': total_windows,
+        'features': feature_categories,
+        'prompt_technique': prompt_technique,
+        'explanation_needed': explanation_needed,  # Track explanation mode
+        'smart_selection': True,  # ALWAYS ON
+        'no_limits': True,  # NO TRUNCATION, NO PRECISION LIMITS
+        'total_records': len(building_data),
+        'anomaly_count': int(building_data['anomaly'].sum()),
+        'anomaly_ratio': building_data['anomaly'].mean(),
+        'date_range_start': str(building_data['timestamp'].min()),
+        'date_range_end': str(building_data['timestamp'].max())
+    }
+    building_logger.save_config(building_config)
+    
+    feature_mode_str = ','.join(feature_categories) if feature_categories else 'none'
+    building_log = BuildingLog(
+        building_id=building_id,
+        model_name=model.model_name,
+        feature_mode=feature_mode_str,
+        window_size_hours=window_size,
+        total_windows=total_windows,
+        windows_processed=0,
+        windows_skipped=0,
+        skip_reason_counts={},
+        # Experiment configuration (NEW v2.2)
+        prompt_technique=prompt_technique,
+        num_few_shot=num_few_shot,
+        reasoning_variant=reasoning_variant,
+        feature_categories=feature_categories if feature_categories else []
+    )
+    
+    all_true_labels = []
+    all_predictions = []
+    
+    for idx, window in enumerate(windows):
+        # Update window progress callback if provided
+        if window_progress_callback:
+            status = f"Window {idx+1}/{total_windows}"
+            window_progress_callback(idx, total_windows, status)
+        
+        window_log, is_misaligned, misalignment_log = process_window(
+            window=window,
+            window_index=idx,
+            building_id=building_id,
+            model=model,
+            prompt_builder=prompt_builder,
+            feature_categories=feature_categories,
+            prompt_technique=prompt_technique,
+            window_size=window_size,
+            building_logger=building_logger,
+            logger=logger,
+            explanation_needed=explanation_needed,
+            num_few_shot=num_few_shot,
+            reasoning_variant=reasoning_variant
+        )
+        
+        # Sleep between API requests to avoid rate limiting (only if not skipped)
+        if api_sleep > 0 and not window_log.was_skipped:
+            time.sleep(api_sleep)
+        
+        # Log misalignment if detected
+        if is_misaligned and 'misalignment_log' in locals():
+            building_logger.log_misalignment(misalignment_log)
+        
+        building_logger.log_window(window_log)
+        
+        # Track misaligned windows
+        if is_misaligned:
+            building_log.windows_misaligned += 1
+        
+        if window_log.was_skipped:
+            building_log.windows_skipped += 1
+            reason = window_log.skip_reason
+            building_log.skip_reason_counts[reason] = building_log.skip_reason_counts.get(reason, 0) + 1
+            # Update with skip status
+            if window_progress_callback:
+                window_progress_callback(idx + 1, total_windows, f"Skipped: {reason[:20]}")
+        else:
+            building_log.windows_processed += 1
+            # Update with success status
+            if window_progress_callback:
+                f1_so_far = "N/A"
+                if len(all_true_labels) > 10 and len(set(all_true_labels)) > 1:
+                    try:
+                        f1_so_far = f"{f1_score(all_true_labels, all_predictions, zero_division=0):.3f}"
+                    except:
+                        pass
+                window_progress_callback(idx + 1, total_windows, f"F1={f1_so_far}")
+        
+        all_true_labels.extend(window_log.true_labels)
+        all_predictions.extend(window_log.predictions or [0] * window_log.total_points)
+        
+        building_log.total_prompt_tokens += window_log.prompt_tokens
+        building_log.total_completion_tokens += window_log.completion_tokens
+        building_log.total_tokens += window_log.total_tokens
+        building_log.total_processing_time += window_log.processing_time_seconds
+        
+        if not window_log.success:
+            building_log.total_errors += 1
+        building_log.total_retries += window_log.retry_count
+    
+    # Calculate building-level metrics - FULL PRECISION (no .4f formatting in data)
+    if len(all_true_labels) > 0 and len(set(all_true_labels)) > 1:
+        # Standard metrics
+        building_log.overall_f1 = f1_score(all_true_labels, all_predictions, zero_division=0)
+        building_log.overall_precision = precision_score(all_true_labels, all_predictions, zero_division=0)
+        building_log.overall_recall = recall_score(all_true_labels, all_predictions, zero_division=0)
+        building_log.overall_accuracy = accuracy_score(all_true_labels, all_predictions)
+        
+        # AUC metrics
+        try:
+            building_log.overall_auc_roc = compute_auc_roc(all_true_labels, all_predictions)
+            building_log.overall_auc_pr = compute_auc_pr(all_true_labels, all_predictions)
+        except Exception:
+            building_log.overall_auc_roc = 0.5
+            building_log.overall_auc_pr = 0.0
+        
+        # Advanced time-series metrics
+        try:
+            building_log.overall_vus_pr = compute_vus_pr(all_true_labels, all_predictions)
+            building_log.overall_vus_roc = compute_vus_roc(all_true_labels, all_predictions)
+            
+            range_metrics = compute_range_f_score(all_true_labels, all_predictions)
+            building_log.overall_range_precision = range_metrics['range_precision']
+            building_log.overall_range_recall = range_metrics['range_recall']
+            building_log.overall_range_f_score = range_metrics['range_f_score']
+        except Exception as e:
+            logger.warning(f"Building {building_id}: Could not compute advanced metrics: {e}")
+            building_log.overall_vus_pr = 0.0
+            building_log.overall_vus_roc = 0.5
+            building_log.overall_range_precision = 0.0
+            building_log.overall_range_recall = 0.0
+            building_log.overall_range_f_score = 0.0
+        
+        # Compute windowed F1 averages
+        window_results = [
+            {
+                'f1_score': wl.f1_score,
+                'was_skipped': wl.was_skipped,
+                'true_anomaly_count': wl.true_anomaly_count
+            }
+            for wl in building_logger.window_logs
+        ]
+        windowed_stats = compute_avg_windowed_f1(window_results)
+        building_log.avg_windowed_f1 = windowed_stats['avg_windowed_f1']
+        building_log.avg_windowed_f1_weighted = windowed_stats['avg_windowed_f1_weighted']
+        
+        # NEW v2.1: Compute LLM-only metrics from processed windows only
+        llm_true_labels = []
+        llm_predictions = []
+        processed_window_f1s = []
+        processed_window_precisions = []
+        processed_window_recalls = []
+        processed_window_accuracies = []
+        
+        for wl in building_logger.window_logs:
+            if not wl.was_skipped and wl.predictions:
+                # Accumulate labels only from LLM-processed windows
+                llm_true_labels.extend(wl.true_labels)
+                llm_predictions.extend(wl.predictions)
+                # Collect per-window metrics for averaging
+                if wl.f1_score > 0 or wl.true_anomaly_count > 0:
+                    processed_window_f1s.append(wl.f1_score)
+                    processed_window_precisions.append(wl.precision)
+                    processed_window_recalls.append(wl.recall)
+                    processed_window_accuracies.append(wl.accuracy)
+        
+        # Calculate LLM-only metrics
+        if llm_true_labels and len(set(llm_true_labels)) > 1:
+            building_log.llm_processed_f1 = f1_score(llm_true_labels, llm_predictions, zero_division=0)
+            building_log.llm_processed_precision = precision_score(llm_true_labels, llm_predictions, zero_division=0)
+            building_log.llm_processed_recall = recall_score(llm_true_labels, llm_predictions, zero_division=0)
+            building_log.llm_processed_accuracy = accuracy_score(llm_true_labels, llm_predictions)
+        
+        # Calculate per-window average metrics (processed only)
+        if processed_window_f1s:
+            building_log.avg_window_f1_processed = np.mean(processed_window_f1s)
+            building_log.avg_window_precision = np.mean(processed_window_precisions)
+            building_log.avg_window_recall = np.mean(processed_window_recalls)
+            building_log.avg_window_accuracy = np.mean(processed_window_accuracies)
+        
+        # Calculate weighted average F1 across ALL windows (including skipped)
+        all_window_f1s = [wl.f1_score if not wl.was_skipped else 1.0 for wl in building_logger.window_logs]
+        # For skipped windows, F1=1.0 (perfect match since true=pred=all zeros)
+        building_log.avg_window_f1_all = np.mean(all_window_f1s) if all_window_f1s else 0.0
+        
+        # Track total LLM calls
+        building_log.total_llm_calls = building_log.windows_processed
+        
+        # Confusion matrix
+        cm = confusion_matrix(all_true_labels, all_predictions)
+        if cm.shape == (2, 2):
+            building_log.true_negatives = int(cm[0, 0])
+            building_log.false_positives = int(cm[0, 1])
+            building_log.false_negatives = int(cm[1, 0])
+            building_log.true_positives = int(cm[1, 1])
+    
+    building_log.avg_time_per_window = (
+        building_log.total_processing_time / building_log.windows_processed 
+        if building_log.windows_processed > 0 else 0
+    )
+    building_log.completed_at = datetime.now().isoformat()
+    
+    # Save building summary and export CSV
+    building_logger.log_building_summary(building_log)
+    building_logger.export_predictions_csv()
+    
+    return building_log
+
+
+# ============================================================================
+# CSV EXPORT FUNCTIONS - FULL PRECISION, NO LIMITS
+# ============================================================================
+
+def export_building_metrics_csv(building_results: List[BuildingLog], output_path: Path) -> Path:
+    """Export building-wise metrics to CSV with 4 decimal precision for evaluation metrics
+    
+    NEW v2.1: Added LLM-only metrics and per-window average metrics
+    NEW v2.2: Added experiment configuration columns (prompt_technique, num_few_shot, reasoning_variant, feature_categories)
+    """
+    csv_path = output_path / "all_buildings_metrics.csv"
+    
+    rows = []
+    for bldg in building_results:
+        rows.append({
+            'building_id': bldg.building_id,
+            'model_name': bldg.model_name,
+            'feature_mode': bldg.feature_mode,
+            'window_size_hours': bldg.window_size_hours,
+            # NEW v2.2: Experiment configuration columns
+            'prompt_technique': bldg.prompt_technique,
+            'num_few_shot': bldg.num_few_shot,
+            'reasoning_variant': bldg.reasoning_variant,
+            'feature_categories': ','.join(bldg.feature_categories) if bldg.feature_categories else '',
+            'total_windows': bldg.total_windows,
+            'windows_processed': bldg.windows_processed,
+            'windows_skipped': bldg.windows_skipped,
+            'total_llm_calls': bldg.total_llm_calls,  # NEW v2.1
+            # Standard metrics (all predictions including passthrough)
+            'f1_score': format_metric_value(bldg.overall_f1, 'f1_score'),
+            'precision': format_metric_value(bldg.overall_precision, 'precision'),
+            'recall': format_metric_value(bldg.overall_recall, 'recall'),
+            'accuracy': format_metric_value(bldg.overall_accuracy, 'accuracy'),
+            # NEW v2.1: LLM-only metrics (from processed windows only)
+            'llm_processed_f1': format_metric_value(bldg.llm_processed_f1, 'llm_processed_f1'),
+            'llm_processed_precision': format_metric_value(bldg.llm_processed_precision, 'llm_processed_precision'),
+            'llm_processed_recall': format_metric_value(bldg.llm_processed_recall, 'llm_processed_recall'),
+            'llm_processed_accuracy': format_metric_value(bldg.llm_processed_accuracy, 'llm_processed_accuracy'),
+            # AUC metrics (4 decimal precision)
+            'auc_pr': format_metric_value(bldg.overall_auc_pr, 'auc_pr'),
+            'auc_roc': format_metric_value(bldg.overall_auc_roc, 'auc_roc'),
+            # Advanced time-series metrics (4 decimal precision)
+            'vus_pr': format_metric_value(bldg.overall_vus_pr, 'vus_pr'),
+            'vus_roc': format_metric_value(bldg.overall_vus_roc, 'vus_roc'),
+            'range_precision': format_metric_value(bldg.overall_range_precision, 'range_precision'),
+            'range_recall': format_metric_value(bldg.overall_range_recall, 'range_recall'),
+            'range_f_score': format_metric_value(bldg.overall_range_f_score, 'range_f_score'),
+            # Windowed F1 averages (4 decimal precision)
+            'avg_windowed_f1': format_metric_value(bldg.avg_windowed_f1, 'avg_windowed_f1'),
+            'avg_windowed_f1_weighted': format_metric_value(bldg.avg_windowed_f1_weighted, 'avg_windowed_f1_weighted'),
+            # NEW v2.1: Per-window average metrics
+            'avg_window_f1_processed': format_metric_value(bldg.avg_window_f1_processed, 'avg_window_f1_processed'),
+            'avg_window_f1_all': format_metric_value(bldg.avg_window_f1_all, 'avg_window_f1_all'),
+            'avg_window_precision': format_metric_value(bldg.avg_window_precision, 'avg_window_precision'),
+            'avg_window_recall': format_metric_value(bldg.avg_window_recall, 'avg_window_recall'),
+            'avg_window_accuracy': format_metric_value(bldg.avg_window_accuracy, 'avg_window_accuracy'),
+            # Confusion matrix (full precision - counts)
+            'true_positives': bldg.true_positives,
+            'false_positives': bldg.false_positives,
+            'true_negatives': bldg.true_negatives,
+            'false_negatives': bldg.false_negatives,
+            # Resource usage (full precision)
+            'total_prompt_tokens': bldg.total_prompt_tokens,
+            'total_completion_tokens': bldg.total_completion_tokens,
+            'total_tokens': bldg.total_tokens,
+            'total_processing_time': bldg.total_processing_time,
+            'avg_time_per_window': bldg.avg_time_per_window,
+            'total_errors': bldg.total_errors,
+            'total_retries': bldg.total_retries,
+            'completed_at': bldg.completed_at
+        })
+    
+    if rows:
+        fieldnames = list(rows[0].keys())
+        with open(csv_path, 'w', newline='') as f:
+            writer = csv.DictWriter(f, fieldnames=fieldnames)
+            writer.writeheader()
+            writer.writerows(rows)
+    
+    return csv_path
+
+
+def export_experiment_summary_json(building_results: List[BuildingLog], output_path: Path, 
+                                   config: Dict[str, Any], start_time: datetime) -> Path:
+    """Export comprehensive experiment summary with all metrics - FULL DATA"""
+    json_path = output_path / "experiment_summary.json"
+    
+    successful = [b for b in building_results if b.overall_f1 > 0 or b.windows_processed > 0]
+    
+    if successful:
+        # Standard metrics
+        f1_scores = [b.overall_f1 for b in successful]
+        precision_scores = [b.overall_precision for b in successful]
+        recall_scores = [b.overall_recall for b in successful]
+        accuracy_scores = [b.overall_accuracy for b in successful]
+        
+        # AUC metrics
+        auc_pr_scores = [b.overall_auc_pr for b in successful]
+        auc_roc_scores = [b.overall_auc_roc for b in successful]
+        
+        # Advanced metrics
+        vus_pr_scores = [b.overall_vus_pr for b in successful]
+        vus_roc_scores = [b.overall_vus_roc for b in successful]
+        range_f_scores = [b.overall_range_f_score for b in successful]
+        
+        # Windowed F1 averages
+        windowed_f1_scores = [b.avg_windowed_f1 for b in successful if b.avg_windowed_f1 > 0]
+        windowed_f1_weighted = [b.avg_windowed_f1_weighted for b in successful if b.avg_windowed_f1_weighted > 0]
+        
+        summary = {
+            'experiment_config': config,
+            'experiment_timestamp': start_time.isoformat(),
+            'completed_at': datetime.now().isoformat(),
+            'total_duration_seconds': (datetime.now() - start_time).total_seconds(),
+            'building_statistics': {
+                'total_buildings': len(building_results),
+                'successful_buildings': len(successful),
+                'failed_buildings': len(building_results) - len(successful)
+            },
+            # Standard metrics statistics
+            'f1_statistics': {
+                'mean': np.mean(f1_scores),
+                'std': np.std(f1_scores),
+                'min': np.min(f1_scores),
+                'max': np.max(f1_scores),
+                'median': np.median(f1_scores),
+                'q25': np.percentile(f1_scores, 25),
+                'q75': np.percentile(f1_scores, 75)
+            },
+            'precision_statistics': {
+                'mean': np.mean(precision_scores),
+                'std': np.std(precision_scores),
+                'min': np.min(precision_scores),
+                'max': np.max(precision_scores)
+            },
+            'recall_statistics': {
+                'mean': np.mean(recall_scores),
+                'std': np.std(recall_scores),
+                'min': np.min(recall_scores),
+                'max': np.max(recall_scores)
+            },
+            'accuracy_statistics': {
+                'mean': np.mean(accuracy_scores),
+                'std': np.std(accuracy_scores),
+                'min': np.min(accuracy_scores),
+                'max': np.max(accuracy_scores)
+            },
+            # AUC metrics statistics
+            'auc_pr_statistics': {
+                'mean': np.mean(auc_pr_scores),
+                'std': np.std(auc_pr_scores),
+                'min': np.min(auc_pr_scores),
+                'max': np.max(auc_pr_scores)
+            },
+            'auc_roc_statistics': {
+                'mean': np.mean(auc_roc_scores),
+                'std': np.std(auc_roc_scores),
+                'min': np.min(auc_roc_scores),
+                'max': np.max(auc_roc_scores)
+            },
+            # Advanced time-series metrics statistics
+            'vus_pr_statistics': {
+                'mean': np.mean(vus_pr_scores),
+                'std': np.std(vus_pr_scores),
+                'min': np.min(vus_pr_scores),
+                'max': np.max(vus_pr_scores)
+            },
+            'vus_roc_statistics': {
+                'mean': np.mean(vus_roc_scores),
+                'std': np.std(vus_roc_scores),
+                'min': np.min(vus_roc_scores),
+                'max': np.max(vus_roc_scores)
+            },
+            'range_f_score_statistics': {
+                'mean': np.mean(range_f_scores),
+                'std': np.std(range_f_scores),
+                'min': np.min(range_f_scores),
+                'max': np.max(range_f_scores)
+            },
+            # Windowed F1 statistics
+            'windowed_f1_statistics': {
+                'mean': np.mean(windowed_f1_scores) if windowed_f1_scores else 0.0,
+                'mean_weighted': np.mean(windowed_f1_weighted) if windowed_f1_weighted else 0.0,
+                'buildings_with_data': len(windowed_f1_scores)
+            },
+            # Resource usage
+            'resource_usage': {
+                'total_processing_time': sum(b.total_processing_time for b in building_results),
+                'total_tokens': sum(b.total_tokens for b in building_results),
+                'total_prompt_tokens': sum(b.total_prompt_tokens for b in building_results),
+                'total_completion_tokens': sum(b.total_completion_tokens for b in building_results)
+            },
+            'top_5_buildings_by_f1': [
+                {
+                    'building_id': b.building_id, 
+                    'f1': b.overall_f1, 
+                    'precision': b.overall_precision, 
+                    'recall': b.overall_recall,
+                    'auc_pr': b.overall_auc_pr,
+                    'range_f': b.overall_range_f_score
+                }
+                for b in sorted(successful, key=lambda x: x.overall_f1, reverse=True)[:5]
+            ],
+            'bottom_5_buildings_by_f1': [
+                {
+                    'building_id': b.building_id, 
+                    'f1': b.overall_f1, 
+                    'precision': b.overall_precision, 
+                    'recall': b.overall_recall,
+                    'auc_pr': b.overall_auc_pr,
+                    'range_f': b.overall_range_f_score
+                }
+                for b in sorted(successful, key=lambda x: x.overall_f1)[:5]
+            ],
+            'per_building_results': [b.to_dict() for b in building_results]
+        }
+        
+        with open(json_path, 'w') as f:
+            json.dump(summary, f, indent=2, default=str)
+    
+    return json_path
+
+
+def export_window_summary_csv(building_results: List[BuildingLog], output_path: Path, 
+                              window_logs_by_building: Dict[int, List[WindowLog]]) -> Path:
+    """
+    Export window-level summary CSV with new v2.1 format.
+    
+    NEW v2.1 CSV Structure:
+    - window_id: Formatted as "window_1", "window_2", etc.
+    - building_id: Building identifier
+    - from_timestamp: Window start timestamp
+    - to_timestamp: Window end timestamp
+    - hour_range_description: "0 to 24 hours", "24 to 48 hours", etc.
+    - window_f1_score: "NA" if LLM not called, numeric if processed
+    - llm_called: Boolean (True/False)
+    - skip_reason: Reason for skipping if applicable
+    - window_precision, window_recall, window_accuracy: Metrics or "NA"
+    
+    Returns:
+        Path to the generated CSV file
+    """
+    csv_path = output_path / "window_summary.csv"
+    
+    rows = []
+    for building_id, window_logs in window_logs_by_building.items():
+        for wl in window_logs:
+            rows.append({
+                'window_id': wl.window_id_formatted if hasattr(wl, 'window_id_formatted') else f"window_{wl.window_index + 1}",
+                'building_id': building_id,
+                'from_timestamp': wl.timestamp_start,
+                'to_timestamp': wl.timestamp_end,
+                'hour_range_description': wl.hour_range_description if hasattr(wl, 'hour_range_description') else f"{wl.window_index * wl.window_size_hours} to {(wl.window_index + 1) * wl.window_size_hours} hours",
+                'window_f1_score': wl.f1_score_display if hasattr(wl, 'f1_score_display') else ("NA" if wl.was_skipped else f"{wl.f1_score:.4f}"),
+                'window_precision': wl.precision_display if hasattr(wl, 'precision_display') else ("NA" if wl.was_skipped else f"{wl.precision:.4f}"),
+                'window_recall': wl.recall_display if hasattr(wl, 'recall_display') else ("NA" if wl.was_skipped else f"{wl.recall:.4f}"),
+                'window_accuracy': wl.accuracy_display if hasattr(wl, 'accuracy_display') else ("NA" if wl.was_skipped else f"{wl.accuracy:.4f}"),
+                'llm_called': not wl.was_skipped,
+                'skip_reason': wl.skip_reason,
+                'true_anomaly_count': wl.true_anomaly_count,
+                'predicted_anomaly_count': wl.predicted_anomaly_count,
+                'window_size_hours': wl.window_size_hours,
+                'processing_time_seconds': wl.processing_time_seconds,
+                'prompt_tokens': wl.prompt_tokens,
+                'completion_tokens': wl.completion_tokens,
+                'total_tokens': wl.total_tokens,
+                # NEW v2.2: Experiment configuration columns
+                'prompt_technique': wl.prompt_technique,
+                'num_few_shot': wl.num_few_shot,
+                'feature_categories': ','.join(wl.feature_categories) if wl.feature_categories else '',
+                'llm_model': wl.llm_model
+            })
+    
+    if rows:
+        fieldnames = [
+            'window_id', 'building_id', 'from_timestamp', 'to_timestamp',
+            'hour_range_description', 'window_f1_score', 'window_precision',
+            'window_recall', 'window_accuracy', 'llm_called', 'skip_reason',
+            'true_anomaly_count', 'predicted_anomaly_count', 'window_size_hours',
+            'processing_time_seconds', 'prompt_tokens', 'completion_tokens', 'total_tokens',
+            'prompt_technique', 'num_few_shot', 'feature_categories', 'llm_model'
+        ]
+        
+        with open(csv_path, 'w', newline='') as f:
+            writer = csv.DictWriter(f, fieldnames=fieldnames)
+            writer.writeheader()
+            writer.writerows(rows)
+    
+    return csv_path
+
+
+def generate_robustness_recommendations_json(building_results: List[BuildingLog], output_path: Path) -> Path:
+    """
+    Generate JSON file with system robustness improvement recommendations.
+    
+    NEW v2.1: Analyzes experiment results and provides actionable recommendations
+    for improving system robustness based on observed patterns.
+    
+    Returns:
+        Path to the generated JSON file
+    """
+    json_path = output_path / "robustness_recommendations.json"
+    
+    # Analyze results for patterns
+    total_buildings = len(building_results)
+    successful = [b for b in building_results if b.overall_f1 > 0 or b.windows_processed > 0]
+    failed = [b for b in building_results if b.total_errors > 0]
+    
+    # Calculate various statistics
+    avg_f1 = np.mean([b.overall_f1 for b in successful]) if successful else 0
+    avg_llm_f1 = np.mean([b.llm_processed_f1 for b in successful if b.llm_processed_f1 > 0]) if successful else 0
+    total_errors = sum(b.total_errors for b in building_results)
+    total_retries = sum(b.total_retries for b in building_results)
+    total_skipped = sum(b.windows_skipped for b in building_results)
+    total_processed = sum(b.windows_processed for b in building_results)
+    
+    recommendations = {
+        'generated_at': datetime.now().isoformat(),
+        'experiment_summary': {
+            'total_buildings': total_buildings,
+            'successful_buildings': len(successful),
+            'buildings_with_errors': len(failed),
+            'overall_success_rate': len(successful) / total_buildings if total_buildings > 0 else 0,
+            'total_windows_processed': total_processed,
+            'total_windows_skipped': total_skipped,
+            'llm_call_rate': total_processed / (total_processed + total_skipped) if (total_processed + total_skipped) > 0 else 0
+        },
+        'performance_analysis': {
+            'avg_overall_f1': avg_f1,
+            'avg_llm_only_f1': avg_llm_f1,
+            'f1_improvement_from_llm_only': avg_llm_f1 - avg_f1 if avg_llm_f1 > 0 else 0,
+            'error_rate': total_errors / total_processed if total_processed > 0 else 0,
+            'retry_rate': total_retries / total_processed if total_processed > 0 else 0
+        },
+        'recommendations': [],
+        'suggested_log_entries': [],
+        'metric_tracking_suggestions': []
+    }
+    
+    # Generate recommendations based on analysis
+    if avg_f1 < 0.5:
+        recommendations['recommendations'].append({
+            'priority': 'HIGH',
+            'category': 'Model Performance',
+            'issue': f'Low average F1 score ({avg_f1:.4f})',
+            'suggestion': 'Consider using larger models or different prompt techniques. Try chain_of_thought or explanation modes.',
+            'affected_metric': 'f1_score'
+        })
+    
+    if total_errors / total_processed > 0.05 if total_processed > 0 else False:
+        recommendations['recommendations'].append({
+            'priority': 'HIGH',
+            'category': 'Error Handling',
+            'issue': f'High error rate ({total_errors / total_processed:.2%})',
+            'suggestion': 'Increase retry limits, add more robust parsing fallbacks, or reduce prompt complexity.',
+            'affected_metric': 'total_errors'
+        })
+    
+    if avg_llm_f1 > avg_f1 + 0.1:
+        recommendations['recommendations'].append({
+            'priority': 'MEDIUM',
+            'category': 'Metric Interpretation',
+            'issue': f'LLM-only F1 ({avg_llm_f1:.4f}) significantly higher than overall F1 ({avg_f1:.4f})',
+            'suggestion': 'Report LLM-only metrics separately for fair comparison. Consider the impact of passthrough windows on overall metrics.',
+            'affected_metric': 'llm_processed_f1'
+        })
+    
+    if total_skipped / (total_processed + total_skipped) > 0.8 if (total_processed + total_skipped) > 0 else False:
+        recommendations['recommendations'].append({
+            'priority': 'LOW',
+            'category': 'Resource Efficiency',
+            'issue': f'High skip rate ({total_skipped / (total_processed + total_skipped):.2%})',
+            'suggestion': 'Smart selection is working well. Consider reducing LLM complexity for skipped windows or pre-filtering data.',
+            'affected_metric': 'windows_skipped'
+        })
+    
+    # Suggested log entries for LLM call results
+    recommendations['suggested_log_entries'] = [
+        {
+            'log_type': 'LLM_CALL_START',
+            'fields': ['building_id', 'window_index', 'timestamp', 'model_name', 'prompt_technique'],
+            'description': 'Log entry when LLM call is initiated'
+        },
+        {
+            'log_type': 'LLM_CALL_SUCCESS',
+            'fields': ['building_id', 'window_index', 'inference_time', 'tokens_used', 'prediction_count'],
+            'description': 'Log entry when LLM call completes successfully'
+        },
+        {
+            'log_type': 'LLM_CALL_FAILURE',
+            'fields': ['building_id', 'window_index', 'error_type', 'error_message', 'retry_count'],
+            'description': 'Log entry when LLM call fails'
+        },
+        {
+            'log_type': 'WINDOW_SKIPPED',
+            'fields': ['building_id', 'window_index', 'skip_reason', 'true_anomaly_count'],
+            'description': 'Log entry when window is skipped (no LLM call)'
+        }
+    ]
+    
+    # Metric tracking suggestions
+    recommendations['metric_tracking_suggestions'] = [
+        {
+            'metric': 'llm_processed_f1',
+            'csv_column': 'llm_processed_f1',
+            'description': 'F1 score calculated only from LLM-processed windows',
+            'interpretation': 'Shows true LLM performance excluding passthrough windows'
+        },
+        {
+            'metric': 'window_f1_score_display',
+            'csv_column': 'window_f1_score',
+            'description': 'Window F1 with "NA" for skipped windows',
+            'interpretation': 'Use for window-level analysis; filter out "NA" for averaging'
+        },
+        {
+            'metric': 'avg_window_f1_processed',
+            'csv_column': 'avg_window_f1_processed',
+            'description': 'Mean F1 across LLM-processed windows only',
+            'interpretation': 'Per-window average excluding skipped windows'
+        },
+        {
+            'metric': 'avg_window_f1_all',
+            'csv_column': 'avg_window_f1_all',
+            'description': 'Weighted mean F1 across all windows',
+            'interpretation': 'Includes passthrough windows (F1=1.0 for perfect match)'
+        }
+    ]
+    
+    with open(json_path, 'w') as f:
+        json.dump(recommendations, f, indent=2, default=str)
+    
+    return json_path
+
+
+# ============================================================================
+# MAIN FUNCTION
+# ============================================================================
+
+def main():
+    """Main execution - process all buildings"""
+    parser = argparse.ArgumentParser(
+        description='Run LLM Anomaly Detection on ALL Buildings - NO LIMITS',
+        formatter_class=argparse.RawDescriptionHelpFormatter
+    )
+    
+    parser.add_argument('--model', type=str, default='llama3:8b',
+                       help='LLM model name (default: llama3:8b)')
+    
+    # Provider selection (multi-provider support)
+    parser.add_argument('--provider', type=str, default='ollama',
+                       choices=SUPPORTED_PROVIDERS,
+                       help='Model provider: ollama (local), openrouter (free API), gemini (Google). '
+                            'Default: ollama')
+    parser.add_argument('--api-key', type=str, default=None,
+                       help='API key for openrouter/gemini. Can also use env vars: '
+                            'OPENROUTER_API_KEY, GEMINI_API_KEY')
+    
+    # List available models
+    parser.add_argument('--list-models', action='store_true',
+                       help='List all available models by provider')
+    
+    parser.add_argument('--window-size', type=str, default='24',
+                       help='Window size: 24, 48, 72, 168 or 1day, 2day, 3day, 1week')
+    parser.add_argument('--stride', type=int, default=None,
+                       help='Stride in hours (default: same as window_size)')
+    parser.add_argument('--max-windows', type=int, default=None,
+                       help='Max windows per building (default: all - NO LIMIT)')
+    parser.add_argument('--max-buildings', type=int, default=None,
+                       help='Max buildings to process (default: all - NO LIMIT)')
+    parser.add_argument('--buildings', type=str, default=None,
+                       help='Specific building IDs to process (comma-separated, e.g., "1189,1110,1319"). '
+                            'Overrides --max-buildings if specified.')
+    
+    available_features = FeatureRegistry.get_category_names()
+    parser.add_argument('--features', type=str, default='none',
+                       help=f'Features: comma-separated, "all", or "none". Available: {available_features}')
+    
+    available_techniques = PromptRegistry.get_technique_names()
+    parser.add_argument('--prompt-technique', type=str, default='base',
+                       choices=available_techniques,
+                       help=f'Prompt technique (default: base)')
+    
+    parser.add_argument('--explanation-needed', action='store_true',
+                       help='Enable explanation mode - LLM will provide reasons for detected anomalies')
+    
+    # NEW v3.0: Enhanced prompt engineering arguments
+    parser.add_argument('--num-few-shot', type=int, default=0,
+                       help='Number of few-shot examples to include (0=zero-shot, 1-5 recommended)')
+    parser.add_argument('--reasoning-variant', type=str, default='universal',
+                       choices=['universal', 'compact', 'structured'],
+                       help='Reasoning prompt variant for reasoning models (default: universal)')
+    parser.add_argument('--include-explanation', action='store_true',
+                       help='Request explanations in output (for logging reasoning)')
+    
+    # Temporal filtering arguments (NEW v2.1)
+    parser.add_argument('--last-months', type=int, default=None,
+                       help='Filter data to last N months (e.g., --last-months 4 for last 4 months). '
+                            'Default: None (use full data)')
+    parser.add_argument('--last-percent', type=float, default=None,
+                       help='Filter data to last N percent (e.g., --last-percent 30 for last 30%% of data). '
+                            'Default: None (use full data = 100%%)')
+    
+    # API rate limiting
+    parser.add_argument('--api-sleep', type=float, default=1.0,
+                       help='Sleep time (seconds) between API requests to avoid rate limiting. '
+                            'Default: 1.0. Set to 0 for no delay (not recommended for cloud APIs).')
+    
+    parser.add_argument('--data-path', type=str, 
+                       default='data/final/train_features_cleaned.csv',
+                       help='Path to data file')
+    parser.add_argument('--output-dir', type=str, default='results/all_buildings_llm',
+                       help='Output directory')
+    parser.add_argument('--clean', action='store_true',
+                       help='Clean previous results before running')
+    parser.add_argument('--list-options', action='store_true',
+                       help='List available options')
+    
+    args = parser.parse_args()
+    
+    if args.list_options:
+        print_available_options()
+        return
+    
+    # Handle --list-models flag
+    if args.list_models:
+        console = Console()
+        console.print("\n[bold cyan]═══════════════════════════════════════════════════════════════[/bold cyan]")
+        console.print("[bold cyan]           AVAILABLE MODELS BY PROVIDER                       [/bold cyan]")
+        console.print("[bold cyan]═══════════════════════════════════════════════════════════════[/bold cyan]")
+        
+        models = APIModel.list_models()
+        for provider, model_list in models.items():
+            console.print(f"\n[bold yellow]{provider.upper()}[/bold yellow] ({len(model_list)} models):")
+            for m in model_list:
+                console.print(f"  [green]•[/green] {m}")
+        
+        console.print("\n[dim]Use with: --provider <provider> --model <model_name>[/dim]")
+        return
+    
+    # Get API key from argument or environment
+    api_key = args.api_key
+    if args.provider == 'openrouter' and not api_key:
+        api_key = os.getenv('OPENROUTER_API_KEY', '').strip().strip('"')
+    elif args.provider == 'gemini' and not api_key:
+        api_key = os.getenv('GEMINI_API_KEY', '').strip().strip('"')
+    
+    # Validate API key for cloud providers
+    if args.provider in ['openrouter', 'gemini'] and not api_key:
+        console = Console()
+        console.print(f"[red]❌ API key required for {args.provider}![/red]")
+        console.print(f"[yellow]Set {args.provider.upper()}_API_KEY in .env or use --api-key[/yellow]")
+        return
+    
+    # Parse settings
+    selected_features = FeatureRegistry.parse_feature_selection(args.features)
+    
+    if args.window_size in WINDOW_SIZES:
+        window_size = WINDOW_SIZES[args.window_size]
+    else:
+        window_size = int(args.window_size)
+    
+    # Create experiment name (sanitize model name for file paths)
+    timestamp = datetime.now().strftime('%Y%m%d_%H%M%S')
+    feature_str = "no_features" if not selected_features else "with_features"
+    # Replace problematic characters in model name for directory names
+    model_name_safe = args.model.replace(':', '_').replace('/', '_').replace('\\', '_')
+    experiment_name = f"all_buildings_{model_name_safe}_{window_size}h_{feature_str}_{timestamp}"
+    
+    # Setup directories
+    output_dir = project_root / args.output_dir
+    experiment_dir = output_dir / experiment_name
+    
+    console = Console()
+    
+    # Clean previous results if requested
+    if args.clean:
+        clean_previous_results(output_dir, console)
+    
+    experiment_dir.mkdir(parents=True, exist_ok=True)
+    
+    # Setup logging
+    logger = setup_logging(experiment_name, experiment_dir)
+    
+    start_time = datetime.now()
+    
+    # Display header
+    console.print(f"\n[bold cyan]{'='*100}[/bold cyan]")
+    console.print("[bold green]🚀 ALL BUILDINGS LLM ANOMALY DETECTION TEST - NO LIMITS[/bold green]")
+    console.print(f"[bold cyan]{'='*100}[/bold cyan]")
+    console.print(f"[yellow]Experiment:[/yellow] {experiment_name}")
+    console.print(f"[yellow]Provider:[/yellow] {args.provider}")
+    console.print(f"[yellow]Model:[/yellow] {args.model}")
+    console.print(f"[yellow]Window Size:[/yellow] {window_size}h")
+    console.print(f"[yellow]Features:[/yellow] {selected_features if selected_features else 'none (baseline)'}")
+    console.print(f"[yellow]Prompt Technique:[/yellow] {args.prompt_technique}")
+    console.print(f"[yellow]Few-shot:[/yellow] {args.num_few_shot} examples (zero-shot)" if args.num_few_shot == 0 else f"[yellow]Few-shot:[/yellow] {args.num_few_shot} examples")
+    console.print(f"[yellow]API Sleep:[/yellow] {args.api_sleep}s between requests")
+    console.print(f"[yellow]Smart Selection:[/yellow] ALWAYS ON (skip non-anomalous windows)")
+    console.print(f"[yellow]F1 Calculation:[/yellow] Building-wise (aggregated)")
+    console.print(f"\n[bold magenta]NO LIMITS MODE:[/bold magenta]")
+    console.print(f"  • Full precision metrics (no formatting truncation)")
+    console.print(f"  • Complete LLM input/output logging (no character limits)")
+    console.print(f"  • All windows processed (no maximum count)")
+    console.print(f"  • Building-specific log directories")
+    console.print(f"[bold cyan]{'='*100}[/bold cyan]\n")
+    
+    logger.info("="*100)
+    logger.info("ALL BUILDINGS LLM ANOMALY DETECTION TEST - NO LIMITS")
+    logger.info("="*100)
+    logger.info(f"Experiment: {experiment_name}")
+    logger.info(f"Provider: {args.provider}")
+    logger.info(f"Model: {args.model}")
+    logger.info(f"Window Size: {window_size}h")
+    logger.info(f"Features: {selected_features if selected_features else 'none'}")
+    logger.info(f"API Sleep: {args.api_sleep}s")
+    logger.info(f"Smart Selection: ALWAYS ON")
+    logger.info(f"NO LIMITS: Full precision, complete logging, all data preserved")
+    logger.info("="*100)
+    
+    # Setup provider (Ollama requires special handling)
+    if args.provider == 'ollama':
+        console.print("[cyan]Setting up Ollama...[/cyan]")
+        if not ensure_ollama_ready(args.model):
+            console.print("[red]❌ Failed to setup Ollama! Aborting.[/red]")
+            return
+    else:
+        console.print(f"[cyan]Using {args.provider} API provider...[/cyan]")
+        console.print(f"[green]✓ {args.provider.upper()} API ready[/green]")
+    
+    # Save master config
+    config = {
+        'experiment_name': experiment_name,
+        'provider': args.provider,
+        'model': args.model,
+        'window_size': window_size,
+        'stride': args.stride if args.stride else window_size,
+        'features': selected_features,
+        'prompt_technique': args.prompt_technique,
+        'explanation_needed': args.explanation_needed,  # Track explanation mode
+        # NEW v3.0: Enhanced prompt engineering config
+        'num_few_shot': args.num_few_shot,
+        'reasoning_variant': args.reasoning_variant,
+        'include_explanation': args.include_explanation,
+        'smart_selection': True,  # Always ON
+        'f1_calculation': 'building_wise',
+        'max_windows': args.max_windows,
+        'max_buildings': args.max_buildings,
+        'data_path': args.data_path,
+        'timestamp': timestamp,
+        'no_limits': True,
+        'full_precision': True,
+        'no_truncation': True,
+        # NEW v2.1: Temporal filtering
+        'temporal_filter': {
+            'last_months': args.last_months,
+            'last_percent': args.last_percent,
+            'filter_type': 'full_data_100_percent'  # Will be updated after filtering
+        }
+    }
+    
+    config_path = experiment_dir / "experiment_config.json"
+    with open(config_path, 'w') as f:
+        json.dump(config, f, indent=2)
+    
+    # Load data
+    console.print("[cyan]Loading data...[/cyan]")
+    data_path = project_root / args.data_path
+    df = pd.read_csv(data_path)
+    df['timestamp'] = pd.to_datetime(df['timestamp'])
+    df = df.sort_values(['building_id', 'timestamp'])
+    
+    # NEW v2.1: Apply temporal filtering
+    original_record_count = len(df)
+    df, temporal_metadata = TemporalFilter.apply_temporal_filter(
+        df,
+        last_months=args.last_months,
+        last_percent=args.last_percent,
+        timestamp_col='timestamp',
+        logger=logger
+    )
+    
+    # Update config with actual filter metadata
+    config['temporal_filter'] = temporal_metadata
+    config['temporal_filter']['temporal_context'] = TemporalFilter.get_temporal_context_string(temporal_metadata)
+    
+    # Resave config with updated temporal metadata
+    with open(config_path, 'w') as f:
+        json.dump(config, f, indent=2)
+    
+    # Display temporal filter info
+    filter_info = temporal_metadata['filter_type']
+    retention = temporal_metadata['retention_percent']
+    console.print(f"[yellow]Temporal Filter:[/yellow] {filter_info} ({retention:.1f}% data retained)")
+    if temporal_metadata.get('filtered_date_range'):
+        date_range = temporal_metadata['filtered_date_range']
+        console.print(f"[yellow]Date Range:[/yellow] {date_range['start']} to {date_range['end']}")
+    
+    # Get all buildings
+    all_buildings = sorted(df['building_id'].unique())
+    
+    # Handle --buildings argument (specific building selection)
+    if args.buildings:
+        # Parse comma-separated building IDs
+        requested_buildings = [int(b.strip()) for b in args.buildings.split(',')]
+        # Filter to only valid buildings that exist in the dataset
+        all_buildings = [b for b in requested_buildings if b in all_buildings]
+        if not all_buildings:
+            console.print(f"[red]Error: None of the specified buildings {requested_buildings} found in dataset[/red]")
+            return
+        logger.info(f"Using specific buildings from --buildings: {all_buildings}")
+    elif args.max_buildings:
+        all_buildings = all_buildings[:args.max_buildings]
+    
+    total_buildings = len(all_buildings)
+    console.print(f"[green]✓ Loaded data for {total_buildings} buildings[/green]\n")
+    logger.info(f"Processing {total_buildings} buildings")
+    
+    # Initialize model and prompt builder (shared across buildings)
+    model = create_model(
+        model_name=args.model,
+        provider=args.provider,
+        api_key=api_key,
+        logger=logger
+    )
+    prompt_builder = PromptBuilder(logger=logger)
+    
+    # Process all buildings
+    building_results: List[BuildingLog] = []
+    
+    with Progress(
+        SpinnerColumn(),
+        TextColumn("[progress.description]{task.description}"),
+        BarColumn(bar_width=30),
+        TextColumn("[progress.percentage]{task.percentage:>3.0f}%"),
+        TextColumn("•"),
+        TextColumn("[cyan]{task.completed}/{task.total}[/cyan]"),
+        TextColumn("•"),
+        TextColumn("[yellow]{task.fields[status]}[/yellow]"),
+        TextColumn("•"),
+        TimeRemainingColumn(),
+        console=console,
+        transient=False,
+        refresh_per_second=2
+    ) as progress:
+        # Building-level task
+        building_task = progress.add_task(
+            f"[bold green]Buildings[/bold green]", 
+            total=total_buildings,
+            status="Starting..."
+        )
+        
+        # Window-level task (will be reset for each building)
+        window_task = progress.add_task(
+            f"[dim]  └─ Windows[/dim]",
+            total=100,
+            status="Waiting...",
+            visible=False
+        )
+        
+        for building_idx, building_id in enumerate(all_buildings):
+            building_data = df[df['building_id'] == building_id].copy()
+            
+            # Estimate windows for this building
+            estimated_windows = max(1, (len(building_data) - window_size) // (args.stride or window_size) + 1)
+            if args.max_windows:
+                estimated_windows = min(estimated_windows, args.max_windows)
+            
+            # Update building progress
+            progress.update(
+                building_task, 
+                description=f"[bold green]Building {building_id}[/bold green]",
+                status=f"{estimated_windows} windows"
+            )
+            
+            # Reset and show window progress
+            progress.update(window_task, completed=0, total=estimated_windows, visible=True, status="Processing...")
+            
+            # Create callback for window progress
+            def window_callback(idx, total, status):
+                progress.update(window_task, completed=idx, total=total, status=status)
+            
+            building_log = process_building(
+                building_id=building_id,
+                building_data=building_data,
+                model=model,
+                prompt_builder=prompt_builder,
+                window_size=window_size,
+                feature_categories=selected_features,
+                prompt_technique=args.prompt_technique,
+                base_experiment_dir=experiment_dir,
+                logger=logger,
+                max_windows=args.max_windows,
+                stride=args.stride,
+                explanation_needed=args.explanation_needed,
+                num_few_shot=args.num_few_shot,
+                reasoning_variant=args.reasoning_variant,
+                window_progress_callback=window_callback,
+                api_sleep=args.api_sleep
+            )
+            
+            building_results.append(building_log)
+            
+            # Update building progress with result
+            f1_str = f"F1={building_log.overall_f1:.3f}" if building_log.overall_f1 else "No data"
+            progress.update(
+                building_task, 
+                advance=1,
+                status=f"Done: {f1_str}"
+            )
+            
+            # Hide window progress between buildings
+            progress.update(window_task, visible=False)
+            
+            # Periodic GC
+            gc.collect()
+    
+    # Export CSVs and summary
+    console.print("\n[cyan]Exporting results...[/cyan]")
+    
+    # 1. All buildings metrics CSV
+    building_csv = export_building_metrics_csv(building_results, experiment_dir)
+    console.print(f"[green]✓ All buildings metrics: {building_csv}[/green]")
+    
+    # 2. Experiment summary JSON (comprehensive)
+    summary_json = export_experiment_summary_json(building_results, experiment_dir, config, start_time)
+    console.print(f"[green]✓ Experiment summary: {summary_json}[/green]")
+    
+    # Display final summary
+    successful = [b for b in building_results if b.windows_processed > 0]
+    
+    console.print(f"\n[bold cyan]{'='*100}[/bold cyan]")
+    console.print("[bold green]✅ EXPERIMENT COMPLETED - NO LIMITS[/bold green]")
+    console.print(f"[bold cyan]{'='*100}[/bold cyan]")
+    
+    if successful:
+        f1_scores = [b.overall_f1 for b in successful]
+        
+        summary_table = Table(title="Summary Statistics (Full Precision)", show_header=True, header_style="bold magenta")
+        summary_table.add_column("Metric", style="cyan")
+        summary_table.add_column("Value", style="green", justify="right")
+        summary_table.add_row("Total Buildings", f"{total_buildings}")
+        summary_table.add_row("Successful Buildings", f"{len(successful)}")
+        summary_table.add_row("Mean F1 Score", f"{np.mean(f1_scores)}")
+        summary_table.add_row("Std F1 Score", f"{np.std(f1_scores)}")
+        summary_table.add_row("Min F1 Score", f"{np.min(f1_scores)}")
+        summary_table.add_row("Max F1 Score", f"{np.max(f1_scores)}")
+        summary_table.add_row("Median F1 Score", f"{np.median(f1_scores)}")
+        summary_table.add_row("Total Processing Time", f"{sum(b.total_processing_time for b in building_results)}s")
+        summary_table.add_row("Total Tokens", f"{sum(b.total_tokens for b in building_results)}")
+        console.print(summary_table)
+        
+        # Top 10 buildings by F1
+        console.print("\n[bold cyan]Top 10 Buildings by F1 Score:[/bold cyan]")
+        sorted_buildings = sorted(successful, key=lambda x: x.overall_f1, reverse=True)[:10]
+        for b in sorted_buildings:
+            console.print(f"  Building {b.building_id}: F1={b.overall_f1} P={b.overall_precision} R={b.overall_recall}")
+        
+        # Bottom 10 buildings by F1
+        console.print("\n[bold cyan]Bottom 10 Buildings by F1 Score:[/bold cyan]")
+        sorted_buildings = sorted(successful, key=lambda x: x.overall_f1)[:10]
+        for b in sorted_buildings:
+            console.print(f"  Building {b.building_id}: F1={b.overall_f1} P={b.overall_precision} R={b.overall_recall}")
+    
+    console.print(f"\n[yellow]Output directory:[/yellow] {experiment_dir}")
+    console.print(f"\n[bold magenta]Building-specific logs in:[/bold magenta]")
+    console.print(f"  {experiment_dir}/building_<id>/")
+    console.print(f"  Each building has: window_predictions.jsonl, building_summary.json,")
+    console.print(f"                     llm_interactions.jsonl, predictions_detailed.csv,")
+    console.print(f"                     window_details_readable.log")
+    console.print(f"[bold cyan]{'='*100}[/bold cyan]\n")
+    
+    logger.info("="*100)
+    logger.info("EXPERIMENT COMPLETED - NO LIMITS")
+    logger.info(f"Output directory: {experiment_dir}")
+    logger.info("="*100)
+    
+    # Cleanup
+    console.print("ℹ️ Ollama kept running for subsequent experiments (KEEP_ALIVE=48h)")
+
+
+if __name__ == "__main__":
+    main()

@@ -1,0 +1,206 @@
+# ================================================================================
+# PROMPT FILES INDEX
+# ================================================================================
+# Quick reference for all prompt files in the system
+#
+# Version: 3.0.0
+# Updated: 2026-01-15
+# ================================================================================
+
+files:
+  # Master configuration
+  prompt_config.yaml:
+    description: "Master configuration file linking all prompt components"
+    key_contents:
+      - 16 feature combinations
+      - Window size configurations
+      - Few-shot settings
+      - Experiment matrix
+    
+  # Templates
+  category_templates.yaml:
+    description: "Context templates for building, temporal, environmental, engineered features"
+    key_contents:
+      - Building characteristics template
+      - Temporal template (weekday_name, hour_range, day_period, is_weekend)
+      - Environmental template
+      - Engineered features template
+      - Index-aware format alternative
+    
+  # Prompt Techniques
+  base_prompts.yaml:
+    description: "Standard zero-shot and few-shot base prompts"
+    variants:
+      - base_zero_shot
+      - base_zero_shot_indexed
+      - base_minimal
+      - base_few_shot
+    
+  chain_of_thought.yaml:
+    description: "Step-by-step reasoning prompts"
+    variants:
+      - cot_zero_shot
+      - cot_building_aware
+      - cot_few_shot
+      - cot_explicit_thinking
+    
+  reasoning_prompts.yaml:
+    description: "Universal prompts for ANY reasoning model (Ollama, OpenRouter, APIs)"
+    variants:
+      - reasoning_universal      # Primary - works with any model
+      - reasoning_compact        # Shorter for smaller models  
+      - reasoning_structured     # Explicit step-by-step structure
+      - reasoning_few_shot       # With examples
+    key_feature: "Universal response parsing for any thinking format, log_thinking=true"
+    compatible_with: "deepseek-r1, phi4-reasoning, qwen3, llama3.x, o1, claude, gemini"
+    
+  multimodal_prompts.yaml:
+    description: "Visual/pattern analysis prompts"
+    variants:
+      - multimodal_zero_shot
+      - multimodal_visual_emphasis
+      - multimodal_few_shot
+      - multimodal_combined
+    
+  explanation_prompts.yaml:
+    description: "Explanation-generating prompts for all techniques"
+    variants:
+      - explanation_base
+      - explanation_cot
+      - explanation_multimodal
+      - explanation_reasoning
+      - explanation_few_shot
+    key_feature: "Anomaly type taxonomy (point, contextual, collective, trend, pattern_break)"
+    
+  # Examples
+  few_shot_examples.yaml:
+    description: "Manually curated real examples from LEAD dataset - 5 per window size"
+    window_sizes: [24, 48, 72, 96, 120, 168]
+    examples_per_window: 5
+    total_examples: 30
+    building_types: ["Education", "Office", "Healthcare", "Retail", "Warehouse", "Lodging", "Manufacturing"]
+    anomaly_types: ["point_anomaly", "contextual_anomaly", "collective_anomaly", "trend_anomaly", "pattern_break"]
+
+# ================================================================================
+# EXPERIMENT COMBINATIONS
+# ================================================================================
+
+experiment_matrix:
+  prompt_techniques: ["base", "cot", "reasoning", "multimodal"]
+  feature_combinations: 16  # none, 4 singles, 6 doubles, 4 triples, all
+  shot_counts: [0, 1, 2, 3, 4, 5]
+  window_sizes: [24, 48, 72, 96, 120, 144, 168]
+  explanation_modes: [true, false]
+  
+  # Total potential experiments:
+  # 4 techniques × 16 combos × 6 shots × 7 windows × 2 explanation = 5376 configurations
+  # (Practical experiments will use a subset based on paper_experiments.yaml)
+
+# ================================================================================
+# QUICK START
+# ================================================================================
+
+quick_start:
+  basic_zero_shot:
+    config: prompt_config.yaml
+    prompt: base_prompts.yaml::base_zero_shot
+    context: category_templates.yaml::combined::all
+    
+  cot_with_temporal:
+    config: prompt_config.yaml
+    prompt: chain_of_thought.yaml::cot_zero_shot
+    context: category_templates.yaml::temporal
+    
+  reasoning_model:
+    config: prompt_config.yaml
+    prompt: reasoning_prompts.yaml::reasoning_deepseek
+    context: category_templates.yaml::combined::building_temporal
+    model: deepseek-r1:8b
+    logging: {log_thinking: true}
+    
+  few_shot_3:
+    config: prompt_config.yaml
+    prompt: base_prompts.yaml::base_few_shot
+    examples: few_shot_examples.yaml::examples_24h
+    n_shots: 3
+    
+  with_explanation:
+    config: prompt_config.yaml
+    prompt: explanation_prompts.yaml::explanation_cot
+    context: category_templates.yaml::combined::all
+    explanation: true
+
+# ================================================================================
+# USAGE EXAMPLE (Python)
+# ================================================================================
+
+python_usage: |
+  import yaml
+  from pathlib import Path
+  
+  # Load configurations
+  prompts_dir = Path("configs/prompts")
+  
+  with open(prompts_dir / "prompt_config.yaml") as f:
+      config = yaml.safe_load(f)
+  
+  with open(prompts_dir / "category_templates.yaml") as f:
+      templates = yaml.safe_load(f)
+  
+  with open(prompts_dir / "chain_of_thought.yaml") as f:
+      cot_prompts = yaml.safe_load(f)
+  
+  with open(prompts_dir / "few_shot_examples.yaml") as f:
+      examples = yaml.safe_load(f)
+  
+  # Build prompt for experiment
+  def build_prompt(technique="cot_zero_shot", feature_combo="building_temporal", 
+                   window_size=24, n_shots=0, explanation=False):
+      
+      # Get base prompt
+      prompt_template = cot_prompts["prompts"][technique]
+      
+      # Get context template
+      combo = config["feature_combinations"][feature_combo]
+      contexts = []
+      for cat in combo["categories"]:
+          contexts.append(templates["categories"][cat]["template"])
+      
+      # Get examples if few-shot
+      if n_shots > 0:
+          example_key = f"examples_{window_size}h"
+          shot_examples = list(examples.get(example_key, {}).values())[:n_shots]
+      
+      # Combine and format
+      # ... (implementation details)
+      return formatted_prompt
+
+# ================================================================================
+# FEATURE COMBINATION REFERENCE
+# ================================================================================
+
+feature_combinations_quick_ref:
+  none: "No additional context"
+  
+  # Single categories
+  building_only: "primary_use, square_feet"
+  temporal_only: "weekday_name, hour_range, day_period, is_weekend"
+  environmental_only: "air_temperature, cloud_coverage"
+  engineered_only: "rolling stats, first differences, lag values"
+  
+  # Double categories
+  building_temporal: "Building + time context"
+  building_environmental: "Building + weather"
+  building_engineered: "Building + derived stats"
+  temporal_environmental: "Time + weather"
+  temporal_engineered: "Time + derived stats"
+  environmental_engineered: "Weather + derived stats"
+  
+  # Triple categories
+  building_temporal_environmental: "Building + time + weather"
+  building_temporal_engineered: "Building + time + derived"
+  building_environmental_engineered: "Building + weather + derived"
+  temporal_environmental_engineered: "Time + weather + derived"
+  
+  # All categories
+  all: "Complete context (all 4 categories)"

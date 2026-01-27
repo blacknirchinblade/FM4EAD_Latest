@@ -1,0 +1,55 @@
+# Python
+__pycache__/
+*.py[cod]
+*.so
+*.egg-info/
+.dist/
+dist/
+build/
+.venv/
+venv/
+.env
+
+# Jupyter
+.ipynb_checkpoints/
+*.ipynb~
+
+# OS
+.DS_Store
+Thumbs.db
+
+# Logs and caches
+logs/
+*.log
+.cache/
+.mypy_cache/
+.pytest_cache/
+.ruff_cache/
+
+# Data & large artifacts (kept in Drive)
+data/
+new_data/
+old_results_split_30/
+outputs/
+results/
+
+# Experiment artifacts
+outputs/checkpoints/
+outputs/evaluation/
+outputs/hyperparameter_tuning/
+outputs/results_dlinear_detailed/
+
+# Ray & Optuna artifacts
+ray_results/
+.optuna/
+
+# Notebook temp
+notebooks/.ipynb_checkpoints/
+
+# VS Code
+.vscode/
+
+# Shell script outputs
+*.tmp
+main.text.backup_v2
+*.pdf

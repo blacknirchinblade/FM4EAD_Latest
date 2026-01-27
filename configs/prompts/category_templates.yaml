@@ -1,0 +1,387 @@
+# ================================================================================
+# CATEGORY TEMPLATES - Feature Context Templates by Category
+# ================================================================================
+# These templates generate contextual information for prompts.
+# Each category template is inserted into {feature_context} when selected.
+#
+# Dataset Columns Reference:
+#   - Building (5): site_id, primary_use, square_feet, year_built, floor_count
+#   - Temporal (16): hour, weekday, month, year, weekday_hour, hour_x, hour_y,
+#                    month_x, month_y, weekday_x, weekday_y, is_holiday,
+#                    weekday_name, hour_range, day_period, is_weekend
+#   - Environmental (15): air_temperature, cloud_coverage, dew_temperature,
+#                         precip_depth_1_hr, sea_level_pressure, wind_direction,
+#                         wind_speed, and lag features (7-day and 73-day)
+#   - Engineered (16): GTE features for various groupings
+#
+# Version: 3.0.0
+# Updated: 2026-01-15
+# ================================================================================
+
+# ============================================================================
+# CATEGORY 1: BUILDING CHARACTERISTICS
+# ============================================================================
+# Features: site_id, primary_use, square_feet, year_built, floor_count
+
+building_characteristics:
+  name: "Building Characteristics"
+  description: "Physical and operational characteristics of the building"
+  features:
+    - site_id
+    - primary_use
+    - square_feet
+    - year_built
+    - floor_count
+  
+  template: |
+    Building Characteristics:
+    - Primary use: {primary_use}
+    - Size: {square_feet:,.0f} square feet
+    - Year built: {year_built:.0f}
+    - Floors: {floor_count:.0f}
+    - Site ID: {site_id:.0f}
+  
+  # Compact version for few-shot examples
+  compact_template: |
+    Building: {primary_use}, {square_feet:,.0f} sqft, built {year_built:.0f}, {floor_count:.0f} floors
+
+# ============================================================================
+# CATEGORY 2: TEMPORAL FEATURES (Enhanced with weekday_name, day_period, etc.)
+# ============================================================================
+# Features: hour, weekday, month, year, weekday_hour, cyclical encodings,
+#           is_holiday, weekday_name, hour_range, day_period, is_weekend
+
+temporal:
+  name: "Temporal Context"
+  description: "Time-based features including human-readable day/time information"
+  features:
+    - hour
+    - weekday
+    - month
+    - year
+    - weekday_hour
+    - hour_x
+    - hour_y
+    - month_x
+    - month_y
+    - weekday_x
+    - weekday_y
+    - is_holiday
+    - weekday_name
+    - hour_range
+    - day_period
+    - is_weekend
+  
+  template: |
+    Temporal Context:
+    - Window period: {start_weekday_name} {start_hour_range} to {end_weekday_name} {end_hour_range}
+    - Day periods covered: {day_periods_covered}
+    - Date range: {start_date} to {end_date}
+    - Month: {start_month_name} {start_year}
+    - Weekend indicator: {is_weekend_str} ({weekend_hours_count}/{window_size} hours on weekend)
+    - Holiday indicator: {is_holiday_str} ({holiday_hours_count}/{window_size} hours on holiday)
+    - Days of week: {weekdays_in_window}
+  
+  # Compact version for few-shot examples
+  compact_template: |
+    Time: {start_weekday_name} {start_hour_range} to {end_weekday_name} {end_hour_range}, {start_month_name} {start_year}
+
+  # Index-aware temporal format (from "Delving into LLMs" paper)
+  # Each reading is paired with its temporal context
+  index_aware_template: |
+    Temporal Index Mapping:
+    - Index 0: {idx_0_weekday_name} {idx_0_hour_range} ({idx_0_day_period})
+    - Index {last_idx}: {idx_last_weekday_name} {idx_last_hour_range} ({idx_last_day_period})
+    - Pattern: Readings span from Hour {start_hour} to Hour {end_hour}
+
+# ============================================================================
+# CATEGORY 3: ENVIRONMENTAL FEATURES
+# ============================================================================
+# Features: air_temperature, cloud_coverage, dew_temperature, precip_depth_1_hr,
+#           sea_level_pressure, wind_direction, wind_speed, and lag statistics
+
+environmental:
+  name: "Environmental Conditions"
+  description: "Weather and environmental features with full hourly values for the window"
+  features:
+    - air_temperature
+    - cloud_coverage
+    - dew_temperature
+    - precip_depth_1_hr
+    - sea_level_pressure
+    - wind_direction
+    - wind_speed
+    - air_temperature_mean_lag7
+    - air_temperature_max_lag7
+    - air_temperature_min_lag7
+    - air_temperature_std_lag7
+    - air_temperature_mean_lag73
+    - air_temperature_max_lag73
+    - air_temperature_min_lag73
+    - air_temperature_std_lag73
+  
+  template: |
+    Environmental Conditions (Hourly Values for Window):
+    - Temperature (hourly): [{temperature_values_str}]
+    - Temperature summary: min={temp_min:.1f}°C, max={temp_max:.1f}°C, mean={temp_mean:.1f}°C
+    - Wind speed: {wind_min:.1f} to {wind_max:.1f} m/s (mean: {wind_mean:.1f} m/s), direction={wind_dir_mode:.0f}°
+    - Cloud coverage: {cloud_min:.0f}% to {cloud_max:.0f}% (mean: {cloud_mean:.0f}%)
+    - Dew point: {dew_min:.1f}°C to {dew_max:.1f}°C
+    - Precipitation (1hr total): {precip_total:.1f}mm
+    - Sea level pressure: {pressure_mean:.1f} hPa
+    - 7-day temperature history: mean={temp_lag7_mean:.1f}°C, range=[{temp_lag7_min:.1f}, {temp_lag7_max:.1f}]°C
+  
+  # Compact version for few-shot examples
+  compact_template: |
+    Weather: Temp [{temperature_values_str}], Wind {wind_mean:.1f}m/s, Cloud {cloud_mean:.0f}%
+
+# ============================================================================
+# CATEGORY 4: ENGINEERED FEATURES (GTE)
+# ============================================================================
+# Features: Grouped Target Encoding values for various combinations
+
+engineered:
+  name: "Grouped Target Encoding (GTE) Features"
+  description: "Statistical encoding features based on historical consumption patterns"
+  features:
+    - gte_hour
+    - gte_weekday
+    - gte_month
+    - gte_building_id
+    - gte_primary_use
+    - gte_site_id
+    - gte_meter
+    - gte_meter_hour
+    - gte_meter_weekday
+    - gte_meter_month
+    - gte_meter_building_id
+    - gte_meter_primary_use
+    - gte_meter_site_id
+    - gte_meter_building_id_hour
+    - gte_meter_building_id_weekday
+    - gte_meter_building_id_month
+  
+  template: |
+    Historical Consumption Patterns (GTE Encodings):
+    - Time-based patterns: hour_gte={gte_hour:.3f}, weekday_gte={gte_weekday:.3f}, month_gte={gte_month:.3f}
+    - Building patterns: building_gte={gte_building_id:.3f}, use_type_gte={gte_primary_use:.3f}
+    - Building-time patterns: building_hour_gte={gte_meter_building_id_hour:.3f}, building_weekday_gte={gte_meter_building_id_weekday:.3f}
+    - Expected consumption range: [{expected_min:.1f}, {expected_max:.1f}] kWh based on historical patterns
+  
+  # Compact version for few-shot examples
+  compact_template: |
+    GTE: hour={gte_hour:.2f}, weekday={gte_weekday:.2f}, building={gte_building_id:.2f}
+
+# ============================================================================
+# ANOMALY TYPE CONTEXT (Optional - for enhanced detection)
+# ============================================================================
+
+anomaly_types:
+  name: "Anomaly Type Context"
+  description: "Information about expected anomaly patterns to detect"
+  
+  template: |
+    Anomaly Detection Guidelines:
+    - Point Anomaly: Single reading significantly different from neighbors (spike >2x or drop <0.1x median)
+    - Contextual Anomaly: Reading abnormal for its time context (e.g., high consumption at night for office)
+    - Collective Anomaly: Sequence of unusual consecutive readings
+    - Trend Anomaly: Unexpected change in consumption trend direction
+    - Seasonal Anomaly: Deviation from expected daily/weekly patterns
+    
+    Building-specific thresholds:
+    - Historical anomaly rate: {building_anomaly_rate:.2%}
+    - Typical consumption: {median_reading:.1f} kWh (median)
+    - Normal range: {q25_reading:.1f} to {q75_reading:.1f} kWh (IQR)
+    - Spike threshold: >{spike_threshold:.1f} kWh
+    - Drop threshold: <{drop_threshold:.1f} kWh
+
+# ============================================================================
+# COMBINED CONTEXT TEMPLATES
+# ============================================================================
+# Pre-defined combinations for common experiment configurations
+
+combined_templates:
+  # Building + Temporal
+  building_temporal:
+    template: |
+      {building_characteristics_template}
+      
+      {temporal_template}
+  
+  # Building + Environmental
+  building_environmental:
+    template: |
+      {building_characteristics_template}
+      
+      {environmental_template}
+  
+  # Building + Temporal + Environmental
+  building_temporal_environmental:
+    template: |
+      {building_characteristics_template}
+      
+      {temporal_template}
+      
+      {environmental_template}
+  
+  # All features
+  all_features:
+    template: |
+      {building_characteristics_template}
+      
+      {temporal_template}
+      
+      {environmental_template}
+      
+      {engineered_template}
+
+# ============================================================================
+# INDEX-AWARE INPUT FORMAT
+# ============================================================================
+# Following "Delving into LLMs" paper - pair each reading with its index and time
+
+index_aware_format:
+  description: "Format that explicitly embeds positional and temporal information with each reading"
+  
+  # Standard format: (index, reading)
+  standard_template: |
+    Meter Readings (index, kWh):
+    {indexed_readings}
+  
+  # Extended format: (index, reading, weekday, hour, day_period)
+  extended_template: |
+    Meter Readings (index, kWh, day, hour, period):
+    {extended_indexed_readings}
+  
+  # Example of extended format:
+  # (0, 125.5, Mon, 08:00, Morning)
+  # (1, 130.2, Mon, 09:00, Morning)
+  # ...
+
+# ============================================================================
+# CONTEXT-AWARE REASONING HINTS (Dynamic - added when features are selected)
+# ============================================================================
+# These are injected into prompts to guide the LLM to USE the provided context
+
+reasoning_hints:
+  # When building_characteristics is selected, add these reasoning hints
+  building_characteristics:
+    cot_hint: |
+      - BUILDING TYPE ANALYSIS: Consider that {primary_use} buildings have specific consumption patterns:
+        * Office buildings: Low at night/weekends, peaks during business hours (9am-6pm weekdays)
+        * Education: Follows school schedules, low during holidays
+        * Lodging/residential: More consistent 24/7 with evening peaks
+        * Healthcare: 24/7 high baseline, relatively stable
+        * Retail: High during store hours, minimal after closing
+      - SIZE CONTEXT: This {square_feet:,.0f} sqft building should consume proportionally
+      - AGE FACTOR: Built in {year_built:.0f} - older buildings may have less efficient patterns
+    
+    base_hint: |
+      Use the building characteristics to set expectations:
+      - {primary_use} buildings typically have specific daily/weekly consumption patterns
+      - Building size ({square_feet:,.0f} sqft) affects expected consumption magnitude
+  
+  # When environmental is selected, add these reasoning hints
+  environmental:
+    cot_hint: |
+      - WEATHER IMPACT ANALYSIS: Examine how weather affects consumption hour-by-hour:
+        * TEMPERATURE ARRAY: Analyze the full hourly temperatures [{temperature_values_str}]
+        * For each reading, compare its consumption to the corresponding hour's temperature
+        * Cold temps (<10°C) → higher heating demand
+        * Hot temps (>25°C) → higher cooling demand
+        * Temperature swings during the window may explain consumption changes
+      - TEMPERATURE CONTEXT:
+        * Current window: min={temp_min:.1f}°C, max={temp_max:.1f}°C, mean={temp_mean:.1f}°C
+        * 7-day history: mean={temp_lag7_mean:.1f}°C, range=[{temp_lag7_min:.1f}°C, {temp_lag7_max:.1f}°C]
+        * Is current temp unusual compared to recent history?
+      - OTHER WEATHER FACTORS:
+        * Wind: {wind_min:.1f} to {wind_max:.1f} m/s (mean: {wind_mean:.1f} m/s) - affects heating/cooling load
+        * Cloud coverage: {cloud_min:.0f}% to {cloud_max:.0f}% (mean: {cloud_mean:.0f}%) - affects lighting
+        * Precipitation: {precip_total:.1f}mm total - may affect building occupancy patterns
+    
+    base_hint: |
+      Use weather data to validate anomalies:
+      - Check hourly temperatures [{temperature_values_str}] against consumption patterns
+      - Temperature (min={temp_min:.1f}°C, max={temp_max:.1f}°C) drives HVAC demand
+      - Wind ({wind_mean:.1f} m/s), clouds ({cloud_mean:.0f}%) affect energy needs
+      - Compare to 7-day history (mean={temp_lag7_mean:.1f}°C) for context
+  
+  # When temporal is selected (usually included by default)
+  temporal:
+    cot_hint: |
+      - TIME PATTERN ANALYSIS: This window covers {start_weekday_name} to {end_weekday_name}
+        * Weekend hours: {weekend_hours_count}/{window_size} - expect lower consumption for offices
+        * Night hours: Check for unexpected activity during off-hours
+        * Business hours: Validate peaks align with expected schedules
+    
+    base_hint: |
+      Time context is critical - consumption normal for one time may be anomalous for another.
+  
+  # Combined hints when multiple features are present
+  combined:
+    building_and_environmental: |
+      - CROSS-CONTEXT ANALYSIS: Combine building type and hourly weather:
+        * {primary_use} building with hourly temps: [{temperature_values_str}]
+        * Match each hour's consumption against its temperature
+        * Office + cold morning temps → expect heating spike at startup
+        * Office + hot afternoon → expect cooling peak
+        * Validate consumption changes align with BOTH building schedule AND weather patterns
+    
+    all_features: |
+      - HOLISTIC ANALYSIS: Use ALL available context for each hour:
+        * Building: {primary_use}, {square_feet:,.0f} sqft
+        * Hourly temperatures: [{temperature_values_str}]
+        * Weather: wind {wind_mean:.1f}m/s, clouds {cloud_mean:.0f}%
+        * Time: {start_weekday_name} to {end_weekday_name}
+        * For each reading, ask: Does this consumption make sense given the hour's temperature and building type?
+
+# ============================================================================
+# METADATA
+# ============================================================================
+
+metadata:
+  version: "3.1.0"
+  updated: "2026-01-22"
+  
+  # Feature counts by category
+  feature_counts:
+    building_characteristics: 5
+    temporal: 16
+    environmental: 15
+    engineered: 16
+    total: 52
+  
+  # Primary use types in dataset
+  primary_use_types:
+    - Education
+    - Office
+    - Parking
+    - Lodging/residential
+    - Entertainment/public assembly
+    - Public services
+    - Warehouse/storage
+    - Other
+    - Manufacturing/industrial
+    - Services
+    - Retail
+    - Healthcare
+    - Food sales and service
+    - Religious worship
+    - Utility
+  
+  # Day period definitions
+  day_periods:
+    Night: "00:00-06:00"
+    Morning: "06:00-12:00"
+    Afternoon: "12:00-18:00"
+    Evening: "18:00-24:00"
+  
+  # Weekday names
+  weekday_names:
+    0: Monday
+    1: Tuesday
+    2: Wednesday
+    3: Thursday
+    4: Friday
+    5: Saturday
+    6: Sunday

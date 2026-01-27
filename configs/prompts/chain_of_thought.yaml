@@ -1,0 +1,409 @@
+# ================================================================================
+# CHAIN-OF-THOUGHT PROMPT TEMPLATES
+# ================================================================================
+# Prompts that encourage step-by-step reasoning for anomaly detection.
+# Based on techniques from:
+#   - "Can LLMs Serve as Time Series Anomaly Detectors?" (arXiv 2408.03475)
+#   - "Prompting LLMs for Training-Free NILM" (arXiv 2505.06330)
+#
+# Key Principles:
+#   1. Decompose detection into explicit reasoning steps
+#   2. Guide analysis through structured phases
+#   3. Request intermediate conclusions before final output
+#   4. Maintain strict output format after reasoning
+#
+# Version: 3.0.0
+# Updated: 2026-01-15
+# ================================================================================
+
+# ============================================================================
+# ZERO-SHOT CHAIN-OF-THOUGHT PROMPT
+# ============================================================================
+
+cot_zero_shot:
+  name: "Chain-of-Thought Zero-Shot Prompt"
+  description: "Step-by-step reasoning for systematic anomaly detection"
+  technique: "chain_of_thought"
+  shot_type: "zero_shot"
+  
+  role: |
+    You are an expert building energy anomaly detection specialist with deep knowledge of energy consumption patterns, building operations, and statistical analysis. You analyze data systematically using structured reasoning.
+
+  task: |
+    Analyze the hourly electricity meter readings using the step-by-step approach below. Work through each step mentally, then provide only the final JSON output.
+
+  reasoning_steps: |
+    === REASONING FRAMEWORK ===
+    
+    STEP 1: Understand the Context
+    - What type of building is this? What are typical consumption patterns?
+    - What time period does this window cover? (weekday/weekend, day/night)
+    - What environmental conditions exist? (if provided)
+    
+    STEP 2: Establish Baseline Pattern
+    - Calculate approximate median and range of readings
+    - Identify the typical consumption level for this window
+    - Note any regular patterns (daily cycles, expected peaks/troughs)
+    
+    STEP 3: Identify Anomaly Candidates
+    - Readings > 2x median = potential spike anomaly
+    - Readings < 0.1x median = potential drop anomaly
+    - Sudden changes > 50% from previous reading (that break patterns)
+    - Unusual consumption for time context (e.g., high night usage for offices)
+    
+    STEP 4: Contextual Validation
+    - Can the deviation be explained by building type? (e.g., 24/7 hospitals)
+    - Can it be explained by time context? (e.g., Monday morning startup)
+    - Can it be explained by weather? (e.g., hot day → high cooling)
+    - Is the deviation > 2 standard deviations from typical?
+    
+    STEP 5: Final Classification
+    - Mark as ANOMALY (1): Significant deviation that cannot be explained
+    - Mark as NORMAL (0): Fits expected pattern or has reasonable explanation
+    - When uncertain: Default to NORMAL (prefer false-negatives)
+
+  input_template: |
+    === INPUT DATA ===
+    Building ID: {building_id}
+    Window: {window_size} consecutive hourly readings
+    
+    Time Period:
+    - {start_weekday_name} {start_date} {start_hour_range} ({start_day_period}) to
+    - {end_weekday_name} {end_date} {end_hour_range} ({end_day_period})
+    - Days: {days_covered} | Weekend hours: {weekend_hours}/{window_size}
+    
+    {feature_context}
+    
+    Statistical Summary:
+    - Range: {min_reading:.1f} to {max_reading:.1f} kWh
+    - Median: {median_reading:.1f} kWh | Mean: {mean_reading:.1f} kWh
+    - Std Dev: {std_reading:.1f} kWh
+    - Building historical anomaly rate: {building_anomaly_rate:.2%}
+    
+    Meter Readings (hourly kWh, index 0 to {last_index}):
+    {meter_readings}
+
+  output_format: |
+    === OUTPUT (JSON ONLY) ===
+    After mentally working through the steps above, output ONLY:
+    {{
+      "building_{building_id}_status": [exactly {window_size} integers (0 or 1)],
+      "explanations": [{{"index": <i>, "type": "<type>", "value": <kWh>, "reason": "<why>"}}]
+    }}
+    
+    Rules:
+    - ⚠️ ARRAY LENGTH: You MUST output EXACTLY {window_size} elements (not {window_size_plus_one}!). Count: 0,1,2,...,{last_index} = {window_size} total.
+    - Array must have exactly {window_size} elements. Count before responding!
+    - Each element is 0 (normal) or 1 (anomaly). Never use other numbers.
+    - WRONG: [256.08, 45.2, ...] - these are meter values, NOT classifications!
+    - CORRECT: [0, 0, 1, 0, ...] - binary classifications only
+    - Include explanation ONLY for indices marked as 1 (anomaly)
+    - If no anomalies, use empty explanations: []
+    - Types: point_anomaly, contextual_anomaly, pattern_break
+
+  template: |
+    {role}
+    
+    === TASK ===
+    {task}
+    
+    {reasoning_steps}
+    
+    {input_template}
+    
+    {output_format}
+
+  required_fields:
+    - building_id
+    - window_size
+    - meter_readings
+    - start_weekday_name
+    - start_date
+    - start_hour_range
+    - start_day_period
+    - end_weekday_name
+    - end_date
+    - end_hour_range
+    - end_day_period
+    - days_covered
+    - weekend_hours
+    - min_reading
+    - max_reading
+    - median_reading
+    - mean_reading
+    - std_reading
+    - building_anomaly_rate
+    - last_index
+    
+  optional_fields:
+    - feature_context
+
+# ============================================================================
+# ZERO-SHOT COT - BUILDING-AWARE VERSION
+# ============================================================================
+# Enhanced reasoning based on building type
+
+cot_building_aware:
+  name: "Building-Aware Chain-of-Thought Prompt"
+  description: "CoT with building-type-specific reasoning patterns"
+  technique: "chain_of_thought"
+  shot_type: "zero_shot"
+  variant: "building_aware"
+  
+  role: |
+    You are an expert building energy analyst who specializes in understanding how different building types have different consumption patterns.
+
+  building_type_guidance: |
+    === BUILDING TYPE CONSIDERATIONS ===
+    
+    For OFFICE buildings:
+    - Peak: Weekday 8am-6pm | Low: Nights & weekends
+    - Anomaly indicators: High night consumption, low weekday daytime
+    
+    For EDUCATION buildings:
+    - Peak: Weekday class hours | Low: Holidays, summer, nights
+    - Anomaly indicators: High weekend consumption, unusual holiday usage
+    
+    For RETAIL buildings:
+    - Peak: Business hours (vary by type) | Low: Closed hours
+    - Anomaly indicators: Consumption during clearly closed periods
+    
+    For HEALTHCARE buildings:
+    - Pattern: 24/7 operation, relatively stable
+    - Anomaly indicators: Sudden drops (equipment failure), extreme spikes
+    
+    For LODGING/RESIDENTIAL buildings:
+    - Pattern: Variable, evening peaks common
+    - Anomaly indicators: Zero consumption, extreme spikes
+    
+    For WAREHOUSE/INDUSTRIAL buildings:
+    - Pattern: Depends on operation schedule, often 24/7
+    - Anomaly indicators: Equipment cycling patterns broken
+
+  reasoning_steps: |
+    === ANALYSIS STEPS ===
+    
+    1. BUILDING CONTEXT: This is a {primary_use} building.
+       - What is the expected consumption pattern?
+       - What hours should have high/low consumption?
+    
+    2. TEMPORAL CONTEXT: Window covers {start_weekday_name} to {end_weekday_name}
+       - Is this weekday, weekend, or mixed?
+       - What time periods are covered? ({day_periods_covered})
+    
+    3. PATTERN ANALYSIS:
+       - Does the consumption follow expected building type patterns?
+       - Where are the peaks and troughs?
+       - Are they in expected positions?
+    
+    4. DEVIATION DETECTION:
+       - Identify readings that break the expected pattern
+       - Check if deviations are explainable by context
+    
+    5. CLASSIFY each reading as normal (0) or anomaly (1)
+
+  template: |
+    {role}
+    
+    {building_type_guidance}
+    
+    {reasoning_steps}
+    
+    === INPUT DATA ===
+    Building ID: {building_id} | Type: {primary_use}
+    Window: {window_size} hours from {start_weekday_name} {start_hour_range} to {end_weekday_name} {end_hour_range}
+    
+    {feature_context}
+    
+    Statistics: Range [{min_reading:.1f}, {max_reading:.1f}] kWh, Median: {median_reading:.1f} kWh
+    
+    Readings: {meter_readings}
+    
+    === OUTPUT (JSON ONLY) ===
+    {{"building_{building_id}_status": [exactly {window_size} integers]}}
+
+  required_fields:
+    - building_id
+    - window_size
+    - meter_readings
+    - primary_use
+    - start_weekday_name
+    - start_hour_range
+    - end_weekday_name
+    - end_hour_range
+    - min_reading
+    - max_reading
+    - median_reading
+    - day_periods_covered
+    
+  optional_fields:
+    - feature_context
+
+# ============================================================================
+# FEW-SHOT CHAIN-OF-THOUGHT PROMPT
+# ============================================================================
+
+cot_few_shot:
+  name: "Chain-of-Thought Few-Shot Prompt"
+  description: "CoT prompt with reasoning examples"
+  technique: "chain_of_thought"
+  shot_type: "few_shot"
+  
+  role: |
+    You are an expert building energy analyst. Learn the reasoning pattern from the examples below.
+
+  task: |
+    Study how anomalies are identified in the examples, noting the reasoning pattern. Then apply the same approach to classify the new data.
+
+  example_template: |
+    --- Example {example_num}: {example_primary_use} Building ---
+    Period: {example_start_weekday} {example_start_hour_range} to {example_end_weekday} {example_end_hour_range}
+    Context: {example_context}
+    
+    Readings: {example_readings}
+    
+    Reasoning:
+    {example_reasoning}
+    
+    Classification: {example_labels}
+
+  new_data_section: |
+    === NEW DATA TO CLASSIFY ===
+    Apply the same reasoning approach:
+    
+    Building: {building_id} ({primary_use})
+    Period: {start_weekday_name} {start_hour_range} to {end_weekday_name} {end_hour_range}
+    
+    {feature_context}
+    
+    Statistics: Range [{min_reading:.1f}, {max_reading:.1f}], Median: {median_reading:.1f} kWh
+    
+    Readings: {meter_readings}
+
+  output_format: |
+    === YOUR CLASSIFICATION (JSON ONLY) ===
+    {{"building_{building_id}_status": [exactly {window_size} integers (0 or 1)]}}
+
+  template: |
+    {role}
+    
+    === TASK ===
+    {task}
+    
+    === EXAMPLES WITH REASONING ===
+    {examples}
+    
+    {new_data_section}
+    
+    {output_format}
+
+  required_fields:
+    - building_id
+    - window_size
+    - meter_readings
+    - primary_use
+    - examples
+    - start_weekday_name
+    - start_hour_range
+    - end_weekday_name
+    - end_hour_range
+    - min_reading
+    - max_reading
+    - median_reading
+    
+  optional_fields:
+    - feature_context
+
+# ============================================================================
+# COT WITH EXPLICIT THINKING (Visible Reasoning)
+# ============================================================================
+# Request the model to show its reasoning before the answer
+
+cot_explicit_thinking:
+  name: "Chain-of-Thought with Explicit Thinking"
+  description: "CoT that requests visible reasoning before answer (for non-reasoning models)"
+  technique: "chain_of_thought"
+  shot_type: "zero_shot"
+  variant: "explicit_thinking"
+  
+  template: |
+    You are an expert building energy analyst.
+    
+    === TASK ===
+    Analyze the meter readings below. First, write your analysis, then provide the final classification.
+    
+    === INPUT ===
+    Building: {building_id} ({primary_use})
+    Window: {window_size} hours, {start_weekday_name} {start_hour_range} to {end_weekday_name} {end_hour_range}
+    
+    {feature_context}
+    
+    Readings: {meter_readings}
+    Statistics: Range [{min_reading:.1f}, {max_reading:.1f}], Median: {median_reading:.1f}, Std: {std_reading:.1f} kWh
+    
+    === YOUR RESPONSE FORMAT ===
+    
+    ANALYSIS:
+    [Write your step-by-step analysis here - identify patterns, note deviations, explain your reasoning]
+    
+    CLASSIFICATION:
+    {{"building_{building_id}_status": [exactly {window_size} integers (0 or 1)]}}
+
+  # Note: This format allows logging of reasoning for non-reasoning models
+  notes: |
+    This variant requests visible reasoning, which can be extracted and logged.
+    The ANALYSIS section contains the model's thought process.
+    The CLASSIFICATION section contains the required JSON output.
+
+  required_fields:
+    - building_id
+    - window_size
+    - meter_readings
+    - primary_use
+    - start_weekday_name
+    - start_hour_range
+    - end_weekday_name
+    - end_hour_range
+    - min_reading
+    - max_reading
+    - median_reading
+    - std_reading
+    
+  optional_fields:
+    - feature_context
+
+# ============================================================================
+# METADATA
+# ============================================================================
+
+metadata:
+  version: "3.0.0"
+  updated: "2026-01-15"
+  
+  available_variants:
+    - cot_zero_shot
+    - cot_building_aware
+    - cot_few_shot
+    - cot_explicit_thinking
+  
+  default_variant: "cot_zero_shot"
+  
+  recommended_temperature: 0.3  # Slightly higher than base for reasoning flexibility
+  
+  supported_feature_combinations:
+    - none
+    - building
+    - temporal
+    - environmental
+    - engineered
+    - building_temporal
+    - building_environmental
+    - building_engineered
+    - temporal_environmental
+    - temporal_engineered
+    - environmental_engineered
+    - building_temporal_environmental
+    - building_temporal_engineered
+    - building_environmental_engineered
+    - temporal_environmental_engineered
+    - all

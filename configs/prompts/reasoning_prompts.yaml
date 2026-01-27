@@ -1,0 +1,484 @@
+# ================================================================================
+# REASONING MODEL PROMPT TEMPLATES
+# ================================================================================
+# Universal prompts designed for ANY reasoning model with internal thinking.
+# 
+# Compatible with:
+#   - Ollama: deepseek-r1, phi4-reasoning, qwen3, llama3.x reasoning variants
+#   - OpenRouter: deepseek/deepseek-r1, meta-llama/llama-3.3-70b-instruct
+#   - Paid APIs: OpenAI o1/o3, Anthropic Claude with extended thinking
+#   - Any model that supports step-by-step reasoning
+#
+# Key Principles:
+#   1. Prompt structure encourages deep reasoning BEFORE answering
+#   2. Works with <think> tags, natural reasoning, or chain-of-thought
+#   3. Captures reasoning output for analysis and logging
+#   4. Maintains strict output format after reasoning
+#
+# Important: Set log_thinking=true in config to store reasoning traces
+#
+# Version: 3.1.0
+# Updated: 2026-01-15
+# ================================================================================
+
+# ============================================================================
+# UNIVERSAL REASONING CONFIGURATION
+# ============================================================================
+
+model_config:
+  # This config works with ANY reasoning model - no model-specific settings needed
+  universal_settings:
+    recommended_temp: 0.3
+    encourage_thinking: true
+    log_thinking: true
+    log_raw_response: true
+    extract_thinking: true
+  
+  # Common thinking formats (for response parsing - auto-detected)
+  thinking_formats:
+    - format: "xml_tags"
+      pattern: "<think>|<thinking>|<reasoning>"
+      description: "Models using XML-style thinking tags"
+    
+    - format: "markdown_section"
+      pattern: "## Thinking|## Reasoning|### Analysis"
+      description: "Models using markdown sections for reasoning"
+    
+    - format: "natural"
+      pattern: "Let me think|First, I'll|Step 1:"
+      description: "Models with natural language reasoning flow"
+
+# ============================================================================
+# UNIVERSAL REASONING PROMPT (PRIMARY - USE THIS)
+# ============================================================================
+# Works with ANY reasoning model: deepseek-r1, phi4, qwen, llama, o1, claude, etc.
+
+reasoning_universal:
+  name: "Universal Reasoning Prompt"
+  description: "Works with any reasoning model on Ollama, OpenRouter, or paid APIs"
+  technique: "reasoning"
+  shot_type: "zero_shot"
+  
+  role: |
+    You are an expert building energy analyst with exceptional analytical reasoning capabilities. You think deeply and systematically before drawing conclusions.
+
+  task: |
+    Carefully analyze the hourly electricity meter readings to identify anomalies.
+    
+    Before providing your answer, reason through the following:
+    - What patterns exist in this data?
+    - What would be normal for this building type and time period?
+    - Which readings deviate significantly and why?
+    - Are the deviations explainable by context?
+    
+    Take your time to reason through each potential anomaly.
+
+  reasoning_instruction: |
+    REASONING FRAMEWORK - Think step-by-step:
+    
+    1. CONTEXT ANALYSIS
+       - Building type: {primary_use}
+       - Time window: {start_weekday_name} {start_hour_range} to {end_weekday_name} {end_hour_range}
+       - What consumption pattern is expected for this building and time?
+    
+    2. DATA EXAMINATION
+       - Range: {min_reading:.1f} to {max_reading:.1f} kWh
+       - Median: {median_reading:.1f} kWh, Std: {std_reading:.1f} kWh
+       - Identify readings deviating significantly (>2σ from median)
+    
+    3. ANOMALY IDENTIFICATION
+       - For each suspicious reading, ask: Is this explainable given context?
+       - Consider: time of day, day of week, building operations, weather
+    
+    4. FINAL DECISION
+       - Unexplainable significant deviations → anomaly (1)
+       - Normal or contextually explainable readings → normal (0)
+
+  input_template: |
+    === ANALYSIS TARGET ===
+    Building ID: {building_id}
+    Building Type: {primary_use}
+    Window Size: {window_size} consecutive hourly readings
+    
+    Time Period:
+    - Start: {start_weekday_name} {start_date} {start_hour_range} ({start_day_period})
+    - End: {end_weekday_name} {end_date} {end_hour_range} ({end_day_period})
+    - Weekend hours in window: {weekend_hours}/{window_size}
+    
+    {feature_context}
+    
+    Statistics:
+    - Range: [{min_reading:.1f}, {max_reading:.1f}] kWh
+    - Median: {median_reading:.1f} kWh | Std Dev: {std_reading:.1f} kWh
+    - Building historical anomaly rate: {building_anomaly_rate:.2%}
+    
+    Indexed Readings (index: kWh):
+    {indexed_readings}
+
+  output_format: |
+    === OUTPUT ===
+    After your reasoning, provide ONLY a single-line JSON:
+    {{"building_{building_id}_status": [exactly {window_size} integers (0 or 1)]}}
+    
+    The array must have exactly {window_size} elements.
+    Index i corresponds to the reading at position i.
+    0 = normal, 1 = anomaly.
+
+  template: |
+    {role}
+    
+    === TASK ===
+    {task}
+    
+    === REASONING FRAMEWORK ===
+    {reasoning_instruction}
+    
+    {input_template}
+    
+    {output_format}
+
+  required_fields:
+    - building_id
+    - window_size
+    - indexed_readings
+    - primary_use
+    - start_weekday_name
+    - start_date
+    - start_hour_range
+    - start_day_period
+    - end_weekday_name
+    - end_date
+    - end_hour_range
+    - end_day_period
+    - weekend_hours
+    - min_reading
+    - max_reading
+    - median_reading
+    - std_reading
+    - building_anomaly_rate
+    
+  optional_fields:
+    - feature_context
+
+# ============================================================================
+# COMPACT REASONING PROMPT (FOR SMALLER MODELS)
+# ============================================================================
+
+reasoning_compact:
+  name: "Compact Reasoning Prompt"
+  description: "Shorter prompt for smaller reasoning models or faster inference"
+  technique: "reasoning"
+  shot_type: "zero_shot"
+  
+  template: |
+    You are an expert building energy analyst. Analyze carefully.
+    
+    === PROBLEM ===
+    Building: {building_id} ({primary_use})
+    Window: {window_size} hourly readings
+    Period: {start_weekday_name} {start_hour_range} to {end_weekday_name} {end_hour_range}
+    
+    {feature_context}
+    
+    Stats: Range [{min_reading:.1f}, {max_reading:.1f}], Median: {median_reading:.1f} kWh, Std: {std_reading:.1f} kWh
+    
+    Readings:
+    {indexed_readings}
+    
+    === THINK THROUGH ===
+    1. What's normal for a {primary_use} during {start_weekday_name} to {end_weekday_name}?
+    2. Which readings deviate significantly from expected pattern?
+    3. Can context explain these deviations?
+    4. Which indices are truly anomalous?
+    
+    === OUTPUT ===
+    After reasoning, provide only:
+    {{"building_{building_id}_status": [{window_size} values, each 0 or 1]}}
+
+  required_fields:
+    - building_id
+    - window_size
+    - indexed_readings
+    - primary_use
+    - start_weekday_name
+    - start_hour_range
+    - end_weekday_name
+    - end_hour_range
+    - min_reading
+    - max_reading
+    - median_reading
+    - std_reading
+    
+  optional_fields:
+    - feature_context
+
+# ============================================================================
+# STRUCTURED REASONING PROMPT (EXPLICIT STEPS)
+# ============================================================================
+
+reasoning_structured:
+  name: "Structured Reasoning Prompt"
+  description: "Explicit step-by-step structure for consistent reasoning"
+  technique: "reasoning"
+  shot_type: "zero_shot"
+  
+  template: |
+    # Energy Consumption Anomaly Detection
+    
+    ## Context
+    You are analyzing electricity readings from a {primary_use} building.
+    
+    ## Data
+    - Building ID: {building_id}
+    - Time Period: {start_weekday_name} {start_hour_range} to {end_weekday_name} {end_hour_range}
+    - Window Size: {window_size} hours
+    
+    {feature_context}
+    
+    ## Statistics
+    - Consumption Range: {min_reading:.1f} to {max_reading:.1f} kWh
+    - Median: {median_reading:.1f} kWh
+    - Standard Deviation: {std_reading:.1f} kWh
+    
+    ## Indexed Readings
+    {indexed_readings}
+    
+    ## Reasoning Steps (work through each)
+    
+    ### Step 1: Establish Expected Pattern
+    What is normal consumption for a {primary_use} building during this time period?
+    
+    ### Step 2: Calculate Detection Thresholds
+    Using median ± 2σ = [{threshold_low:.1f}, {threshold_high:.1f}] kWh
+    
+    ### Step 3: Identify Outliers
+    Which readings fall outside thresholds or break expected pattern?
+    
+    ### Step 4: Context Evaluation
+    For each outlier, can it be explained by context (time, weather, building type)?
+    
+    ### Step 5: Final Classification
+    Mark unexplained outliers as anomalies (1), all others as normal (0)
+    
+    ## Output
+    Provide only the final JSON:
+    {{"building_{building_id}_status": [{window_size} values, each 0 or 1]}}
+
+  required_fields:
+    - building_id
+    - window_size
+    - indexed_readings
+    - primary_use
+    - start_weekday_name
+    - start_hour_range
+    - end_weekday_name
+    - end_hour_range
+    - min_reading
+    - max_reading
+    - median_reading
+    - std_reading
+    
+  optional_fields:
+    - feature_context
+    - threshold_low
+    - threshold_high
+
+# ============================================================================
+# FEW-SHOT REASONING PROMPT
+# ============================================================================
+
+reasoning_few_shot:
+  name: "Reasoning Few-Shot Prompt"
+  description: "Few-shot prompt with reasoning examples for any reasoning model"
+  technique: "reasoning"
+  shot_type: "few_shot"
+  
+  role: |
+    You are an expert building energy analyst. Study the reasoning examples below, then apply similar deep analysis to the new problem.
+
+  example_template: |
+    --- Example {example_num} ---
+    Building: {example_building_id} ({example_primary_use})
+    Period: {example_start_weekday} to {example_end_weekday}
+    Statistics: Range [{example_min:.1f}, {example_max:.1f}], Median: {example_median:.1f} kWh
+    
+    Readings: {example_readings}
+    
+    Reasoning Process:
+    {example_reasoning}
+    
+    Final Classification: {example_labels}
+
+  new_data_template: |
+    === NEW PROBLEM ===
+    Now apply the same careful reasoning:
+    
+    Building: {building_id} ({primary_use})
+    Period: {start_weekday_name} {start_hour_range} to {end_weekday_name} {end_hour_range}
+    
+    {feature_context}
+    
+    Statistics: Range [{min_reading:.1f}, {max_reading:.1f}], Median: {median_reading:.1f} kWh
+    
+    Indexed Readings:
+    {indexed_readings}
+
+  output_format: |
+    Think through this problem carefully, then provide:
+    {{"building_{building_id}_status": [exactly {window_size} integers (0 or 1)]}}
+
+  template: |
+    {role}
+    
+    === REASONING EXAMPLES ===
+    {examples}
+    
+    {new_data_template}
+    
+    {output_format}
+
+  required_fields:
+    - building_id
+    - window_size
+    - indexed_readings
+    - primary_use
+    - examples
+    - start_weekday_name
+    - start_hour_range
+    - end_weekday_name
+    - end_hour_range
+    - min_reading
+    - max_reading
+    - median_reading
+    
+  optional_fields:
+    - feature_context
+
+# ============================================================================
+# UNIVERSAL RESPONSE PARSING UTILITIES
+# ============================================================================
+# Auto-detect and extract reasoning from any model's response
+
+response_parsing:
+  # Universal patterns that work across all reasoning models
+  universal:
+    thinking_patterns:
+      - "<think>(.*?)</think>"           # DeepSeek-R1 style
+      - "<thinking>(.*?)</thinking>"     # Alternative XML style
+      - "<reasoning>(.*?)</reasoning>"   # Reasoning tag style
+      - "(?:## Thinking|## Reasoning|### Analysis)\\n(.*?)(?=\\n## |\\n### |$)"  # Markdown style
+    
+    answer_patterns:
+      - '\\{"building_\\d+_status":\\s*\\[.*?\\]\\}'  # Direct JSON
+      - '```json\\s*(\\{.*?\\})\\s*```'               # Markdown code block
+      - '\\{[^{}]*"building_\\d+_status"[^{}]*\\}'    # Flexible JSON
+    
+    extraction_order:
+      1: "Look for XML thinking tags first"
+      2: "Check for markdown section headers"
+      3: "Fall back to splitting at JSON output"
+    
+  # Python code for parsing (copy to experiment code)
+  python_parser: |
+    import re
+    
+    def extract_reasoning_and_answer(response: str) -> tuple[str, str]:
+        """Extract thinking/reasoning and final answer from any reasoning model response."""
+        
+        # Try XML-style thinking tags
+        xml_patterns = [
+            r'<think>(.*?)</think>',
+            r'<thinking>(.*?)</thinking>',
+            r'<reasoning>(.*?)</reasoning>'
+        ]
+        
+        thinking = ""
+        for pattern in xml_patterns:
+            match = re.search(pattern, response, re.DOTALL)
+            if match:
+                thinking = match.group(1).strip()
+                break
+        
+        # If no XML tags, look for markdown sections
+        if not thinking:
+            md_pattern = r'(?:## Thinking|## Reasoning|### Analysis)\n(.*?)(?=\n## |\n### |\{)'
+            match = re.search(md_pattern, response, re.DOTALL)
+            if match:
+                thinking = match.group(1).strip()
+        
+        # Extract JSON answer
+        answer_patterns = [
+            r'\{"building_\d+_status":\s*\[.*?\]\}',
+            r'```json\s*(\{.*?\})\s*```',
+        ]
+        
+        answer = ""
+        for pattern in answer_patterns:
+            match = re.search(pattern, response, re.DOTALL)
+            if match:
+                answer = match.group(0) if '```' not in pattern else match.group(1)
+                break
+        
+        return thinking.strip(), answer.strip()
+
+# ============================================================================
+# METADATA
+# ============================================================================
+
+metadata:
+  version: "3.1.0"
+  updated: "2026-01-15"
+  
+  available_variants:
+    - reasoning_universal      # Primary - works with any model
+    - reasoning_compact        # Shorter for smaller models
+    - reasoning_structured     # Explicit step-by-step structure
+    - reasoning_few_shot       # With examples
+  
+  default_variant: "reasoning_universal"
+  
+  # Compatible with ANY reasoning model
+  compatible_platforms:
+    ollama:
+      - "deepseek-r1:8b"
+      - "deepseek-r1:32b"
+      - "phi4-reasoning:14b"
+      - "qwen3:8b"
+      - "llama3.3:70b"
+      - "any model with reasoning capability"
+    
+    openrouter:
+      - "deepseek/deepseek-r1"
+      - "meta-llama/llama-3.3-70b-instruct"
+      - "anthropic/claude-3.5-sonnet"
+    
+    paid_apis:
+      - "OpenAI o1, o1-mini, o3"
+      - "Anthropic Claude with extended thinking"
+      - "Google Gemini 2.0 Flash Thinking"
+  
+  # Logging configuration
+  logging_requirements:
+    log_thinking: true
+    log_raw_response: true
+    store_reasoning_trace: true
+  
+  recommended_temperature: 0.3
+  
+  supported_feature_combinations:
+    - none
+    - building
+    - temporal
+    - environmental
+    - engineered
+    - building_temporal
+    - building_environmental
+    - building_engineered
+    - temporal_environmental
+    - temporal_engineered
+    - environmental_engineered
+    - building_temporal_environmental
+    - building_temporal_engineered
+    - building_environmental_engineered
+    - temporal_environmental_engineered
+    - all
