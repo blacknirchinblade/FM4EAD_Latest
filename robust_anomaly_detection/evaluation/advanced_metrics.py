@@ -101,45 +101,181 @@ def compute_auc_roc(y_true: Sequence[int], y_pred: Sequence[int]) -> float:
         return 0.5
 
 
-def compute_vus_pr(y_true: Sequence[int], y_pred: Sequence[int]) -> float:
+def _compute_tolerant_labels(y_true: np.ndarray, y_pred: np.ndarray, tolerance: int) -> Tuple[np.ndarray, np.ndarray]:
     """
-    Compute Volume Under Surface for Precision-Recall.
+    Compute tolerant true positives by expanding anomaly regions.
     
-    VUS extends AUC to consider temporal shifts/tolerance in predictions.
-    This is a simplified approximation that considers exact matches.
+    For each ground truth anomaly point, consider predictions within
+    ±tolerance timesteps as correct.
     
     Args:
         y_true: Ground truth labels
         y_pred: Predicted labels
+        tolerance: Number of timesteps tolerance on each side
+        
+    Returns:
+        Tuple of (expanded_y_true, tolerant_matches)
+    """
+    n = len(y_true)
+    expanded_true = np.zeros(n, dtype=int)
+    
+    # Expand ground truth anomalies by tolerance
+    anomaly_indices = np.where(y_true == 1)[0]
+    for idx in anomaly_indices:
+        start = max(0, idx - tolerance)
+        end = min(n, idx + tolerance + 1)
+        expanded_true[start:end] = 1
+    
+    return expanded_true
+
+
+def _compute_tolerant_precision_recall(y_true: np.ndarray, y_pred: np.ndarray, tolerance: int) -> Tuple[float, float]:
+    """
+    Compute precision and recall with temporal tolerance.
+    
+    A prediction is considered a true positive if it falls within
+    ±tolerance timesteps of a ground truth anomaly.
+    """
+    if np.sum(y_pred) == 0:
+        return 0.0, 0.0
+    if np.sum(y_true) == 0:
+        return 0.0, 1.0
+    
+    # Expand ground truth by tolerance for precision calculation
+    expanded_true = _compute_tolerant_labels(y_true, y_pred, tolerance)
+    
+    # True positives: predictions that fall within tolerance of ground truth
+    tp_precision = np.sum((y_pred == 1) & (expanded_true == 1))
+    precision = tp_precision / np.sum(y_pred) if np.sum(y_pred) > 0 else 0.0
+    
+    # For recall: expand predictions by tolerance, check coverage of ground truth
+    expanded_pred = _compute_tolerant_labels(y_pred, y_true, tolerance)
+    tp_recall = np.sum((y_true == 1) & (expanded_pred == 1))
+    recall = tp_recall / np.sum(y_true) if np.sum(y_true) > 0 else 0.0
+    
+    return precision, recall
+
+
+def _compute_tolerant_tpr_fpr(y_true: np.ndarray, y_pred: np.ndarray, tolerance: int) -> Tuple[float, float]:
+    """
+    Compute True Positive Rate and False Positive Rate with temporal tolerance.
+    """
+    n = len(y_true)
+    
+    if np.sum(y_true) == 0:
+        # No anomalies - FPR is the proportion of false alarms
+        fpr = np.sum(y_pred) / n if n > 0 else 0.0
+        return 0.0, fpr
+    
+    # Expand ground truth by tolerance
+    expanded_true = _compute_tolerant_labels(y_true, y_pred, tolerance)
+    
+    # TPR: proportion of ground truth anomalies detected within tolerance
+    expanded_pred = _compute_tolerant_labels(y_pred, y_true, tolerance)
+    tp = np.sum((y_true == 1) & (expanded_pred == 1))
+    tpr = tp / np.sum(y_true) if np.sum(y_true) > 0 else 0.0
+    
+    # FPR: proportion of normal points incorrectly flagged (outside tolerance)
+    normal_mask = expanded_true == 0
+    fp = np.sum((y_pred == 1) & normal_mask)
+    fpr = fp / np.sum(normal_mask) if np.sum(normal_mask) > 0 else 0.0
+    
+    return tpr, fpr
+
+
+def compute_vus_pr(y_true: Sequence[int], y_pred: Sequence[int], max_tolerance: Optional[int] = None) -> float:
+    """
+    Compute Volume Under Surface for Precision-Recall.
+    
+    VUS extends AUC-PR by integrating over different temporal tolerance levels.
+    This creates a 3D surface where the z-axis is the tolerance, and VUS
+    computes the volume under this surface.
+    
+    Reference: "VUS: Volume Under Surface for Anomaly Detection" (VLDB 2022)
+    
+    Args:
+        y_true: Ground truth labels (0 or 1)
+        y_pred: Predicted labels (0 or 1)
+        max_tolerance: Maximum tolerance in timesteps (default: len/10, min 1)
         
     Returns:
         VUS-PR score (0 to 1)
     """
     try:
-        # For now, use AUC-PR as approximation
-        # Full VUS implementation would require considering temporal tolerance
-        return compute_auc_pr(y_true, y_pred)
+        y_true = np.array(y_true)
+        y_pred = np.array(y_pred)
+        
+        if len(y_true) == 0 or len(y_pred) == 0:
+            return 0.0
+        if np.sum(y_true) == 0 and np.sum(y_pred) == 0:
+            return 1.0
+        if np.sum(y_true) == 0:
+            return 0.0
+        
+        # Set max tolerance (typically 10% of window size, minimum 1)
+        if max_tolerance is None:
+            max_tolerance = max(1, len(y_true) // 10)
+        
+        # Compute F1 for each tolerance level and integrate
+        f1_scores = []
+        for tol in range(max_tolerance + 1):
+            precision, recall = _compute_tolerant_precision_recall(y_true, y_pred, tol)
+            f1 = 2 * precision * recall / (precision + recall) if (precision + recall) > 0 else 0.0
+            f1_scores.append(f1)
+        
+        # VUS-PR is the average F1 across all tolerance levels (normalized integral)
+        vus_pr = np.mean(f1_scores)
+        return float(vus_pr)
+        
     except Exception as e:
         logger.warning(f"Error computing VUS-PR: {e}")
         return 0.0
 
 
-def compute_vus_roc(y_true: Sequence[int], y_pred: Sequence[int]) -> float:
+def compute_vus_roc(y_true: Sequence[int], y_pred: Sequence[int], max_tolerance: Optional[int] = None) -> float:
     """
     Compute Volume Under Surface for ROC.
     
-    VUS extends AUC to consider temporal shifts/tolerance in predictions.
-    This is a simplified approximation.
+    VUS extends AUC-ROC by integrating over different temporal tolerance levels.
+    For each tolerance, we compute the ROC operating point (TPR, FPR) and
+    integrate over the tolerance dimension.
+    
+    Reference: "VUS: Volume Under Surface for Anomaly Detection" (VLDB 2022)
     
     Args:
-        y_true: Ground truth labels
-        y_pred: Predicted labels
+        y_true: Ground truth labels (0 or 1)
+        y_pred: Predicted labels (0 or 1)
+        max_tolerance: Maximum tolerance in timesteps (default: len/10, min 1)
         
     Returns:
         VUS-ROC score (0 to 1)
     """
     try:
-        return compute_auc_roc(y_true, y_pred)
+        y_true = np.array(y_true)
+        y_pred = np.array(y_pred)
+        
+        if len(y_true) == 0 or len(y_pred) == 0:
+            return 0.5
+        if len(np.unique(y_true)) < 2:
+            return 1.0 if np.sum(y_pred) == 0 else 0.5
+        
+        # Set max tolerance (typically 10% of window size, minimum 1)
+        if max_tolerance is None:
+            max_tolerance = max(1, len(y_true) // 10)
+        
+        # Compute TPR-FPR for each tolerance and compute balanced accuracy
+        # VUS-ROC integrates (TPR - FPR + 1) / 2 which equals balanced accuracy
+        bal_acc_scores = []
+        for tol in range(max_tolerance + 1):
+            tpr, fpr = _compute_tolerant_tpr_fpr(y_true, y_pred, tol)
+            # Balanced accuracy: (TPR + TNR) / 2 = (TPR + (1 - FPR)) / 2
+            bal_acc = (tpr + (1 - fpr)) / 2
+            bal_acc_scores.append(bal_acc)
+        
+        # VUS-ROC is the average balanced accuracy across tolerance levels
+        vus_roc = np.mean(bal_acc_scores)
+        return float(vus_roc)
+        
     except Exception as e:
         logger.warning(f"Error computing VUS-ROC: {e}")
         return 0.5
