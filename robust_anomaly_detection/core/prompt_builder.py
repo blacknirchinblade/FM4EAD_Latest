@@ -484,11 +484,8 @@ Engineered Features (GTE):
                     if context_hints:
                         task = task.rstrip() + "\n\n    === HOW TO USE PROVIDED CONTEXT ===\n" + context_hints
                     
-                    # Build indexed readings if we have feature_data
-                    if meter_readings and feature_data:
-                        indexed_readings = self.format_indexed_readings(meter_readings, feature_data)
-                    else:
-                        indexed_readings = formatted_readings
+                    # Use simple list format to save tokens (time context is in header)
+                    indexed_readings = formatted_readings
                     
                     # Extract temporal context from feature_data
                     last_index = window_size - 1
@@ -498,16 +495,17 @@ Engineered Features (GTE):
                     start_day_period = feature_data.get('start_day_period', 'Night') if feature_data else 'Night'
                     end_weekday_name = feature_data.get('end_weekday_name', start_weekday_name) if feature_data else start_weekday_name
                     end_date = feature_data.get('end_date', start_date) if feature_data else start_date
-                    end_hour_range = feature_data.get('end_hour_range', '23:00-00:00') if feature_data else '23:00-00:00'
+                    end_hour_range = feature_data.get('end_hour_range', '23:00') if feature_data else '23:00'
                     end_day_period = feature_data.get('end_day_period', 'Night') if feature_data else 'Night'
                     days_covered = feature_data.get('days_covered', 1) if feature_data else 1
                     weekend_hours = feature_data.get('weekend_hours', 0) if feature_data else 0
                     
-                    # Format the template
+                    # Format the template - include ALL variables used in YAML templates
                     format_vars = {
                         'building_id': building_id,
                         'window_size': window_size,
                         'last_index': last_index,
+                        'window_size_plus_one': window_size + 1,  # Used in output format warnings
                         'indexed_readings': indexed_readings,
                         'feature_context': feature_context.strip() if feature_context else "",
                         'start_weekday_name': start_weekday_name,
@@ -710,21 +708,22 @@ Engineered Features (GTE):
                     last_index = window_size - 1
                     start_weekday_name = feature_data.get('start_weekday_name', 'Unknown')
                     start_date = feature_data.get('start_date', '')
-                    start_hour_range = feature_data.get('start_hour_range', '00:00-01:00')
+                    start_hour_range = feature_data.get('start_hour_range', '00:00')
                     start_day_period = feature_data.get('start_day_period', 'Night')
                     end_weekday_name = feature_data.get('end_weekday_name', start_weekday_name)
                     end_date = feature_data.get('end_date', start_date)
-                    end_hour_range = feature_data.get('end_hour_range', '23:00-00:00')
+                    end_hour_range = feature_data.get('end_hour_range', '23:00')
                     end_day_period = feature_data.get('end_day_period', 'Night')
                     days_covered = feature_data.get('days_covered', 1)
                     weekend_hours = feature_data.get('weekend_hours', 0)
                     building_anomaly_rate = feature_data.get('building_anomaly_rate', 0.05)
                     
-                    # Format variables
+                    # Format variables - include ALL variables used in YAML templates
                     format_vars = {
                         'building_id': building_id,
                         'window_size': window_size,
                         'last_index': last_index,
+                        'window_size_plus_one': window_size + 1,  # Used in output format warnings
                         'meter_readings': formatted_readings,
                         'feature_context': feature_context.strip() if feature_context else "",
                         'start_weekday_name': start_weekday_name,
@@ -1162,23 +1161,55 @@ Engineered Features (GTE):
             return default
         
         # ALWAYS extract basic temporal info for time period header (regardless of selected categories)
+        # FIX: Include start_hour_range, start_day_period, end_hour_range, end_day_period
+        # These are needed for the prompt time period header even when no feature categories are selected
         start_hour = safe_get('hour', 0, 0)
         end_hour = safe_get('hour', -1, 23)
         start_weekday = int(safe_get('weekday', 0, 0))
+        end_weekday = int(safe_get('weekday', -1, start_weekday))
         
-        # Get date
+        # Get date range
         start_date = 'Unknown'
+        end_date = 'Unknown'
         if 'timestamp' in window_data.columns and len(window_data) > 0:
             try:
                 start_date = str(window_data['timestamp'].iloc[0])[:10]
+                end_date = str(window_data['timestamp'].iloc[-1])[:10]
             except:
                 pass
+        
+        # Count weekend hours (needed for prompt context)
+        weekend_hours = 0
+        if 'weekday' in window_data.columns:
+            weekend_hours = sum(1 for w in window_data['weekday'] if w >= 5)
+        
+        # Days covered
+        days_covered = 1
+        if start_date != 'Unknown' and end_date != 'Unknown' and start_date != end_date:
+            try:
+                from datetime import datetime
+                d1 = datetime.strptime(start_date, '%Y-%m-%d')
+                d2 = datetime.strptime(end_date, '%Y-%m-%d')
+                days_covered = (d2 - d1).days + 1
+            except:
+                days_covered = 1
         
         feature_data.update({
             'start_hour': start_hour,
             'end_hour': end_hour,
+            'start_weekday': start_weekday,
+            'end_weekday': end_weekday,
             'start_weekday_name': DAY_NAMES[start_weekday % 7],
+            'end_weekday_name': DAY_NAMES[end_weekday % 7],
             'start_date': start_date,
+            'end_date': end_date,
+            # CRITICAL: These are needed for prompt time headers - always compute them!
+            'start_hour_range': PromptBuilder._get_hour_range(start_hour),
+            'end_hour_range': PromptBuilder._get_hour_range(end_hour),
+            'start_day_period': PromptBuilder._get_day_period(start_hour),
+            'end_day_period': PromptBuilder._get_day_period(end_hour),
+            'weekend_hours': weekend_hours,
+            'days_covered': days_covered,
         })
         
         for category in selected_categories:
@@ -1395,19 +1426,17 @@ Engineered Features (GTE):
     
     @staticmethod
     def _get_hour_range(hour: int) -> str:
-        """Convert hour to range string."""
-        if 0 <= hour < 6:
-            return "0-6"
-        elif 6 <= hour < 12:
-            return "6-12"
-        elif 12 <= hour < 18:
-            return "12-18"
-        else:
-            return "18-24"
+        """Convert hour to specific time string (e.g., '11:00' or '22:00').
+        
+        Changed from bucket format ('6-12') to specific hour format for clarity.
+        This helps LLMs understand the exact time window being analyzed.
+        """
+        return f"{int(hour):02d}:00"
     
     @staticmethod
     def _get_day_period(hour: int) -> str:
         """Convert hour to day period."""
+        hour = int(hour)  # Ensure integer for comparison
         if 0 <= hour < 6:
             return "Night"
         elif 6 <= hour < 12:

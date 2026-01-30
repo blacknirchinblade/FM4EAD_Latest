@@ -72,6 +72,7 @@ base_zero_shot:
       ]
     }}
     
+    
     Rules:
     - ⚠️ ARRAY LENGTH: You MUST output EXACTLY {window_size} elements (not {window_size_plus_one}!). Count: 0,1,2,...,{last_index} = {window_size} total.
     - building_{building_id}_status array must have exactly {window_size} elements (index 0 to {last_index}). Count before responding!
@@ -156,6 +157,11 @@ base_zero_shot_indexed:
     Single-line JSON only:
     {{"building_{building_id}_status": [exactly {window_size} integers (0 or 1)]}}
     
+    ⚠️ STRICT RULE - WINDOW SIZE PREDICTIONS ONLY:
+    - You received EXACTLY {window_size} readings (index 0 to {last_index})
+    - Return EXACTLY {window_size} predictions - no more, no less
+    - One prediction per reading, in order
+    
     Index 0 = first reading, Index {last_index} = last reading.
     No text, no markdown, no explanation.
 
@@ -198,6 +204,8 @@ base_minimal:
     Task: Analyze {window_size} hourly meter readings for building {building_id}. Return 0 for normal, 1 for anomaly.
     
     Readings (kWh): {meter_readings}
+    
+    ⚠️ STRICT RULE: You MUST return EXACTLY {window_size} predictions - one per reading. No more, no less.
     
     Output (JSON only, no text):
     {{"building_{building_id}_status": [exactly {window_size} integers]}}
@@ -255,6 +263,8 @@ base_few_shot:
 
   output_format: |
     === YOUR CLASSIFICATION ===
+    ⚠️ STRICT RULE: Return EXACTLY {window_size} predictions - one for each input reading. No more, no less.
+    
     Output single-line JSON:
     {{"building_{building_id}_status": [exactly {window_size} integers (0 or 1)]}}
 

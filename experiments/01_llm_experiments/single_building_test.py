@@ -66,7 +66,7 @@ from robust_anomaly_detection.core.feature_registry import (
 # ============================================================================
 # SUPPORTED PROVIDERS
 # ============================================================================
-SUPPORTED_PROVIDERS = ['ollama', 'openrouter', 'gemini']
+SUPPORTED_PROVIDERS = ['ollama', 'openrouter', 'gemini', 'deepseek']
 
 
 # ============================================================================
@@ -983,7 +983,7 @@ def create_model(model_name: str, provider: str, api_key: Optional[str] = None,
     
     if provider == 'ollama':
         return OllamaModel(model_name, logger=logger)
-    elif provider in ['openrouter', 'gemini']:
+    elif provider in ['openrouter', 'gemini', 'deepseek']:
         return APIModel(model_name, provider=provider, api_key=api_key, logger=logger)
     else:
         raise ValueError(f"Unsupported provider: {provider}. Supported: {SUPPORTED_PROVIDERS}")

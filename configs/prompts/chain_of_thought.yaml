@@ -91,6 +91,7 @@ cot_zero_shot:
       "explanations": [{{"index": <i>, "type": "<type>", "value": <kWh>, "reason": "<why>"}}]
     }}
     
+    
     Rules:
     - ⚠️ ARRAY LENGTH: You MUST output EXACTLY {window_size} elements (not {window_size_plus_one}!). Count: 0,1,2,...,{last_index} = {window_size} total.
     - Array must have exactly {window_size} elements. Count before responding!
@@ -220,6 +221,8 @@ cot_building_aware:
     Readings: {meter_readings}
     
     === OUTPUT (JSON ONLY) ===
+    ⚠️ STRICT RULE: Return EXACTLY {window_size} predictions (index 0 to {last_index}) - one per reading. No more, no less.
+    
     {{"building_{building_id}_status": [exactly {window_size} integers]}}
 
   required_fields:
@@ -282,6 +285,8 @@ cot_few_shot:
 
   output_format: |
     === YOUR CLASSIFICATION (JSON ONLY) ===
+    ⚠️ STRICT RULE: Return EXACTLY {window_size} predictions - one for each input reading. No more, no less.
+    
     {{"building_{building_id}_status": [exactly {window_size} integers (0 or 1)]}}
 
   template: |
@@ -347,6 +352,7 @@ cot_explicit_thinking:
     [Write your step-by-step analysis here - identify patterns, note deviations, explain your reasoning]
     
     CLASSIFICATION:
+    ⚠️ STRICT RULE: Return EXACTLY {window_size} predictions - one per reading. No more, no less.
     {{"building_{building_id}_status": [exactly {window_size} integers (0 or 1)]}}
 
   # Note: This format allows logging of reasoning for non-reasoning models

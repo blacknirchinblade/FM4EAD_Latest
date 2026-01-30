@@ -39,7 +39,7 @@ class DeepSeekModel(LLMInterface):
         Args:
             prompt: Input prompt/text
             max_tokens: Maximum tokens to generate
-            temperature: Temperature for generation (0.0 to 1.0)
+            temperature: Temperature for generation (0.0 to 1.0) - IGNORED for reasoner models
             **kwargs: Additional arguments
             
         Returns:
@@ -47,30 +47,52 @@ class DeepSeekModel(LLMInterface):
         """
         start_time = time.time()
         
+        # Check if this is a reasoning model (deepseek-reasoner, R1, etc.)
+        is_reasoning_model = 'reasoner' in self.model_name.lower() or 'r1' in self.model_name.lower()
+        
         try:
             headers = {
                 "Content-Type": "application/json",
                 "Authorization": f"Bearer {self.api_key}"
             }
             
-            data = {
-                "model": self.model_name,
-                "messages": [{"role": "user", "content": prompt}],
-                "max_tokens": max_tokens,
-                "temperature": temperature,
-                "response_format": {"type": "json_object"}
-            }
+            # Build request data based on model type
+            # Reasoning models (deepseek-reasoner) do NOT support temperature or response_format
+            if is_reasoning_model:
+                data = {
+                    "model": self.model_name,
+                    "messages": [{"role": "user", "content": prompt}]
+                }
+                # Only add max_tokens if explicitly set
+                if max_tokens > 0:
+                    data["max_tokens"] = max_tokens
+            else:
+                # Chat models support all parameters
+                data = {
+                    "model": self.model_name,
+                    "messages": [{"role": "user", "content": prompt}],
+                    "max_tokens": max_tokens,
+                    "temperature": temperature,
+                    "response_format": {"type": "json_object"}
+                }
             
             response = requests.post(
                 self.base_url,
                 headers=headers,
                 json=data,
-                timeout=60
+                timeout=120  # Reasoning models may take longer
             )
             response.raise_for_status()
             result = response.json()
             
-            content = result['choices'][0]['message']['content']
+            message = result['choices'][0]['message']
+            content = message.get('content', '')
+            
+            # For reasoning models, also capture reasoning_content if present
+            reasoning_content = message.get('reasoning_content', '')
+            if reasoning_content and is_reasoning_model:
+                self.logger.debug(f"Reasoning content length: {len(reasoning_content)} chars")
+            
             usage = result.get('usage', {})
             
             return {

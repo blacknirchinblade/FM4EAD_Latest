@@ -1,5 +1,6 @@
 """Ollama-based LLM models with Pydantic validation"""
 
+import os
 import time
 import requests
 from typing import Dict, List, Optional, Any
@@ -8,15 +9,28 @@ import logging
 from .llm_interface import LLMInterface
 from ..schemas.response_schemas import AnomalyDetectionResponse
 
+
+def get_ollama_base_url() -> str:
+    """Get Ollama API URL from OLLAMA_HOST env var or default to localhost:11434"""
+    ollama_host = os.environ.get('OLLAMA_HOST', 'localhost:11434')
+    # Handle different formats: "localhost:11434", "0.0.0.0:11434", "http://localhost:11434"
+    if ollama_host.startswith('http://') or ollama_host.startswith('https://'):
+        base = ollama_host.rstrip('/')
+    else:
+        base = f"http://{ollama_host}"
+    return f"{base}/api/generate"
+
+
 class OllamaModel(LLMInterface):
     """Interface for Ollama local LLMs with Pydantic validation"""
     
     def __init__(self, model_name: str = "llama3", 
-                 base_url: str = "http://localhost:11434/api/generate",
+                 base_url: Optional[str] = None,
                  logger: Optional[logging.Logger] = None):
         super().__init__(model_name, logger)
-        self.base_url = base_url
-        self.logger.info(f"Initialized Ollama interface with model: {model_name}")
+        # Use provided base_url or get from environment
+        self.base_url = base_url if base_url else get_ollama_base_url()
+        self.logger.info(f"Initialized Ollama interface with model: {model_name}, URL: {self.base_url}")
     
     def generate_response(self, prompt: str, max_tokens: int = -1, 
                          temperature: float = 0.2, **kwargs) -> Dict[str, Any]:

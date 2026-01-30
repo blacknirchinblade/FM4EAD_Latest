@@ -39,10 +39,12 @@ import json
 import csv
 from pathlib import Path
 from datetime import datetime
-from typing import Dict, List, Optional, Any
+from typing import Dict, List, Optional, Any, Tuple
 from dataclasses import dataclass, asdict, field
 import warnings
 import shutil
+from concurrent.futures import ThreadPoolExecutor, as_completed
+import threading
 
 # Suppress warnings for cleaner output
 warnings.filterwarnings('ignore')
@@ -56,7 +58,10 @@ from sklearn.metrics import (
 from tqdm import tqdm
 from rich.console import Console
 from rich.table import Table
-from rich.progress import Progress, SpinnerColumn, TextColumn, BarColumn, TimeRemainingColumn
+from rich.progress import Progress, SpinnerColumn, TextColumn, BarColumn, TimeRemainingColumn, TaskProgressColumn
+from rich.live import Live
+from rich.panel import Panel
+from rich.layout import Layout
 import subprocess
 import requests
 import os
@@ -109,8 +114,11 @@ EVALUATION_METRIC_FIELDS = {
     'overall_auc_pr', 'overall_auc_roc', 'overall_vus_pr', 'overall_vus_roc',
     'overall_range_precision', 'overall_range_recall', 'overall_range_f_score',
     'avg_windowed_f1', 'avg_windowed_f1_weighted',
-    # NEW v2.1: LLM-only metrics
+    # LLM-processed only metrics (FAIR COMPARISON - excludes skipped no-anomaly windows)
     'llm_processed_f1', 'llm_processed_precision', 'llm_processed_recall', 'llm_processed_accuracy',
+    'llm_processed_auc_pr', 'llm_processed_auc_roc',
+    'llm_processed_vus_pr', 'llm_processed_vus_roc',
+    'llm_processed_range_precision', 'llm_processed_range_recall', 'llm_processed_range_f_score',
     'avg_window_f1_processed', 'avg_window_f1_all',
     'avg_window_precision', 'avg_window_recall', 'avg_window_accuracy',
     'specificity', 'false_positive_rate', 'false_negative_rate',
@@ -159,12 +167,24 @@ def format_row_metrics(row: Dict[str, Any]) -> Dict[str, Any]:
 # OLLAMA MANAGEMENT FUNCTIONS (AUTOMATIC - NO ARGUMENTS NEEDED)
 # ============================================================================
 
-OLLAMA_PORT = 11434
+# Support custom Ollama port via OLLAMA_HOST environment variable
+# Example: OLLAMA_HOST=localhost:11435 python run_all_buildings_test.py ...
+def get_ollama_port() -> int:
+    """Get Ollama port from OLLAMA_HOST env var or default to 11434"""
+    ollama_host = os.environ.get('OLLAMA_HOST', 'localhost:11434')
+    if ':' in ollama_host:
+        try:
+            return int(ollama_host.split(':')[-1])
+        except ValueError:
+            pass
+    return 11434
+
+OLLAMA_PORT = get_ollama_port()
 OLLAMA_KEEP_ALIVE = '48h'
 OLLAMA_NUM_PARALLEL = 8
 
 # Supported providers
-SUPPORTED_PROVIDERS = ['ollama', 'openrouter', 'gemini']
+SUPPORTED_PROVIDERS = ['ollama', 'openrouter', 'gemini', 'deepseek']
 
 
 def create_model(model_name: str, provider: str, api_key: str = None, logger=None):
@@ -184,7 +204,7 @@ def create_model(model_name: str, provider: str, api_key: str = None, logger=Non
     
     if provider == 'ollama':
         return OllamaModel(model_name, logger=logger)
-    elif provider in ['openrouter', 'gemini']:
+    elif provider in ['openrouter', 'gemini', 'deepseek']:
         return APIModel(model_name, provider=provider, api_key=api_key, logger=logger)
     else:
         raise ValueError(f"Unsupported provider: {provider}. Supported: {SUPPORTED_PROVIDERS}")
@@ -679,14 +699,42 @@ def setup_logging(experiment_name: str, log_dir: Path) -> logging.Logger:
 # ============================================================================
 
 def get_building_windows(building_data: pd.DataFrame, window_size: int, 
-                        stride: Optional[int] = None) -> List[pd.DataFrame]:
-    """Create sliding windows from building data - NO LIMITS"""
+                        stride: Optional[int] = None,
+                        time_range: str = 'all') -> List[pd.DataFrame]:
+    """Create sliding windows from building data with optional time-range filtering.
+    
+    Args:
+        building_data: DataFrame with building data (must have 'timestamp' column)
+        window_size: Window size in hours
+        stride: Stride between windows (default: same as window_size)
+        time_range: Time range filter:
+            - 'all': Include all windows (no filtering)
+            - 'daytime': Only windows starting between 6 AM and 6 PM (6:00-17:59)
+            - 'nighttime': Only windows starting between 6 PM and 6 AM (18:00-5:59)
+    
+    Returns:
+        List of window DataFrames
+    """
     if stride is None:
         stride = window_size
     
     windows = []
     for i in range(0, len(building_data) - window_size + 1, stride):
         window = building_data.iloc[i:i+window_size].copy()
+        
+        # Apply time-range filter based on window START hour
+        if time_range != 'all' and 'timestamp' in window.columns:
+            start_hour = window['timestamp'].iloc[0].hour
+            
+            if time_range == 'daytime':
+                # Daytime: window starts between 6 AM (6) and 6 PM (18) - hours 6-17
+                if not (6 <= start_hour < 18):
+                    continue
+            elif time_range == 'nighttime':
+                # Nighttime: window starts between 6 PM (18) and 6 AM (6) - hours 18-23 or 0-5
+                if not (start_hour >= 18 or start_hour < 6):
+                    continue
+        
         windows.append(window)
     
     return windows
@@ -1025,6 +1073,227 @@ def process_window(window: pd.DataFrame, window_index: int, building_id: int,
 
 
 # ============================================================================
+# PARALLEL WINDOW PROCESSING (for DeepSeek API)
+# ============================================================================
+
+# Thread-local storage for per-thread model instances (needed for parallel API calls)
+_thread_local = threading.local()
+
+
+def process_window_parallel(args: Tuple) -> Tuple:
+    """
+    Process a single window for parallel execution.
+    This is a wrapper for process_window that unpacks arguments from a tuple.
+    
+    Returns:
+        Tuple of (window_index, window_log, is_misaligned, misalignment_log)
+    """
+    (window, window_index, building_id, model, prompt_builder, 
+     feature_categories, prompt_technique, window_size, building_logger,
+     logger, explanation_needed, num_few_shot, reasoning_variant) = args
+    
+    window_log, is_misaligned, misalignment_log = process_window(
+        window=window,
+        window_index=window_index,
+        building_id=building_id,
+        model=model,
+        prompt_builder=prompt_builder,
+        feature_categories=feature_categories,
+        prompt_technique=prompt_technique,
+        window_size=window_size,
+        building_logger=building_logger,
+        logger=logger,
+        explanation_needed=explanation_needed,
+        num_few_shot=num_few_shot,
+        reasoning_variant=reasoning_variant
+    )
+    
+    return (window_index, window_log, is_misaligned, misalignment_log)
+
+
+def process_windows_parallel(
+    windows: List[pd.DataFrame],
+    building_id: int,
+    model,  # OllamaModel or APIModel
+    prompt_builder: PromptBuilder,
+    feature_categories: List[str],
+    prompt_technique: str,
+    window_size: int,
+    building_logger,  # BuildingSpecificLogger
+    logger: logging.Logger,
+    explanation_needed: bool = True,
+    num_few_shot: int = 0,
+    reasoning_variant: str = 'universal',
+    max_parallel: int = 6,
+    max_retries: int = 3,
+    retry_delay: float = 2.0,
+    console: Optional[Console] = None
+) -> List[Tuple]:
+    """
+    Process multiple windows in parallel using ThreadPoolExecutor.
+    
+    Implements:
+    - Parallel API calls (up to max_parallel concurrent)
+    - Automatic retry with exponential backoff for failed windows
+    - Rich progress display
+    
+    Args:
+        windows: List of window DataFrames to process
+        building_id: Building ID
+        model: LLM model instance
+        prompt_builder: PromptBuilder instance
+        feature_categories: Feature categories to include
+        prompt_technique: Prompt technique to use
+        window_size: Window size in hours
+        building_logger: Building-specific logger
+        logger: Main logger
+        explanation_needed: Whether to include explanations
+        num_few_shot: Number of few-shot examples
+        reasoning_variant: Reasoning variant
+        max_parallel: Maximum parallel requests (default: 6)
+        max_retries: Maximum retries for failed windows (default: 3)
+        retry_delay: Base delay for retries in seconds (default: 2.0)
+        console: Rich console for output
+        
+    Returns:
+        List of (window_index, window_log, is_misaligned, misalignment_log) tuples
+    """
+    if console is None:
+        console = Console()
+    
+    total_windows = len(windows)
+    results = [None] * total_windows  # Pre-allocate results list
+    failed_indices = []
+    
+    # Build arguments for each window
+    window_args = []
+    for idx, window in enumerate(windows):
+        # Skip windows with no anomalies (smart selection)
+        if window['anomaly'].sum() == 0:
+            # Create a skipped window log directly
+            window_log = WindowLog(
+                building_id=building_id,
+                window_index=idx,
+                timestamp_start=pd.Timestamp(window['timestamp'].iloc[0]).isoformat(),
+                timestamp_end=pd.Timestamp(window['timestamp'].iloc[-1]).isoformat(),
+                window_size_hours=window_size,
+                total_points=len(window),
+                timestamps=[pd.Timestamp(ts).isoformat() for ts in window['timestamp'].values],
+                true_labels=window['anomaly'].values.tolist(),
+                true_anomaly_count=0,
+                true_anomaly_ratio=0.0,
+                llm_model=model.model_name,
+                was_skipped=True,
+                skip_reason="no_anomalies",
+                predictions=[0] * len(window),
+                predicted_anomaly_count=0,
+                predicted_anomaly_ratio=0.0,
+                processing_time_seconds=0.0
+            )
+            window_log.prompt_technique = prompt_technique
+            window_log.num_few_shot = num_few_shot
+            window_log.feature_categories = feature_categories if feature_categories else []
+            results[idx] = (idx, window_log, False, None)
+        else:
+            window_args.append((
+                window, idx, building_id, model, prompt_builder,
+                feature_categories, prompt_technique, window_size, building_logger,
+                logger, explanation_needed, num_few_shot, reasoning_variant
+            ))
+    
+    windows_to_process = len(window_args)
+    windows_skipped = total_windows - windows_to_process
+    
+    if windows_to_process == 0:
+        console.print(f"  [dim]All {total_windows} windows skipped (no anomalies)[/dim]")
+        return results
+    
+    console.print(f"  [cyan]Processing {windows_to_process} windows in parallel (max {max_parallel}), {windows_skipped} skipped[/cyan]")
+    
+    # Process windows in parallel with retry logic
+    completed = 0
+    retry_count = 0
+    
+    def process_batch(batch_args: List[Tuple], attempt: int = 0) -> List[Tuple]:
+        """Process a batch of windows in parallel"""
+        batch_results = []
+        batch_failed = []
+        
+        with ThreadPoolExecutor(max_workers=min(max_parallel, len(batch_args))) as executor:
+            future_to_idx = {
+                executor.submit(process_window_parallel, args): args[1]  # args[1] is window_index
+                for args in batch_args
+            }
+            
+            for future in as_completed(future_to_idx):
+                window_idx = future_to_idx[future]
+                try:
+                    result = future.result()
+                    window_log = result[1]
+                    
+                    # Check if processing was successful
+                    if window_log.success or window_log.was_skipped:
+                        batch_results.append(result)
+                    else:
+                        # Mark for retry
+                        batch_failed.append(window_idx)
+                        batch_results.append(result)  # Keep the result anyway
+                        
+                except Exception as e:
+                    logger.error(f"Window {window_idx} failed with exception: {e}")
+                    batch_failed.append(window_idx)
+                    # Create error result
+                    error_log = WindowLog(
+                        building_id=building_id,
+                        window_index=window_idx,
+                        success=False,
+                        error_message=str(e)
+                    )
+                    batch_results.append((window_idx, error_log, False, None))
+        
+        return batch_results, batch_failed
+    
+    # Initial processing
+    batch_results, batch_failed = process_batch(window_args)
+    
+    # Store results
+    for result in batch_results:
+        idx = result[0]
+        results[idx] = result
+        completed += 1
+    
+    # Retry failed windows with exponential backoff
+    current_retry = 0
+    while batch_failed and current_retry < max_retries:
+        current_retry += 1
+        retry_count += len(batch_failed)
+        wait_time = retry_delay * (2 ** (current_retry - 1))
+        
+        console.print(f"  [yellow]⚠️ {len(batch_failed)} windows failed. Retry {current_retry}/{max_retries} after {wait_time:.1f}s...[/yellow]")
+        time.sleep(wait_time)
+        
+        # Build retry args
+        retry_args = [args for args in window_args if args[1] in batch_failed]
+        
+        # Retry
+        retry_results, batch_failed = process_batch(retry_args, attempt=current_retry)
+        
+        # Update results
+        for result in retry_results:
+            idx = result[0]
+            if results[idx] is None or not results[idx][1].success:
+                results[idx] = result
+    
+    # Final status
+    success_count = sum(1 for r in results if r is not None and (r[1].success or r[1].was_skipped))
+    fail_count = sum(1 for r in results if r is not None and not r[1].success and not r[1].was_skipped)
+    
+    console.print(f"  [green]✓ Completed: {success_count} success, {windows_skipped} skipped, {fail_count} failed, {retry_count} retries[/green]")
+    
+    return results
+
+
+# ============================================================================
 # BUILDING PROCESSING
 # ============================================================================
 
@@ -1040,7 +1309,10 @@ def process_building(building_id: int, building_data: pd.DataFrame,
                     num_few_shot: int = 0,
                     reasoning_variant: str = 'universal',
                     window_progress_callback: Optional[callable] = None,
-                    api_sleep: float = 0.0) -> BuildingLog:
+                    api_sleep: float = 0.0,
+                    time_range: str = 'all',
+                    parallel_windows: int = 1,
+                    console: Optional[Console] = None) -> BuildingLog:
     """Process entire building with building-specific logging - NO LIMITS
     
     Args:
@@ -1060,7 +1332,12 @@ def process_building(building_id: int, building_data: pd.DataFrame,
         reasoning_variant: Reasoning variant for reasoning models
         window_progress_callback: Optional callback(idx, total, status) for window progress
         api_sleep: Sleep time (seconds) between API requests to avoid rate limiting
+        time_range: Time range filter ('all', 'daytime', 'nighttime')
+        parallel_windows: Number of parallel API calls (default: 1 = sequential)
+        console: Rich console for output
     """
+    if console is None:
+        console = Console()
     
     # Create building-specific logger
     building_logger = BuildingSpecificLogger(
@@ -1071,7 +1348,7 @@ def process_building(building_id: int, building_data: pd.DataFrame,
         logger=logger
     )
     
-    windows = get_building_windows(building_data, window_size, stride=stride)
+    windows = get_building_windows(building_data, window_size, stride=stride, time_range=time_range)
     actual_stride = stride if stride else window_size
     
     if max_windows and max_windows < len(windows):
@@ -1091,6 +1368,7 @@ def process_building(building_id: int, building_data: pd.DataFrame,
         'explanation_needed': explanation_needed,  # Track explanation mode
         'smart_selection': True,  # ALWAYS ON
         'no_limits': True,  # NO TRUNCATION, NO PRECISION LIMITS
+        'time_range': time_range,  # NEW: Time range filter
         'total_records': len(building_data),
         'anomaly_count': int(building_data['anomaly'].sum()),
         'anomaly_ratio': building_data['anomaly'].mean(),
@@ -1119,15 +1397,15 @@ def process_building(building_id: int, building_data: pd.DataFrame,
     all_true_labels = []
     all_predictions = []
     
-    for idx, window in enumerate(windows):
-        # Update window progress callback if provided
-        if window_progress_callback:
-            status = f"Window {idx+1}/{total_windows}"
-            window_progress_callback(idx, total_windows, status)
+    # =========================================================================
+    # PARALLEL vs SEQUENTIAL PROCESSING
+    # =========================================================================
+    if parallel_windows > 1:
+        # PARALLEL PROCESSING MODE (for DeepSeek API)
+        console.print(f"[cyan]Building {building_id}: Parallel mode ({parallel_windows} concurrent)[/cyan]")
         
-        window_log, is_misaligned, misalignment_log = process_window(
-            window=window,
-            window_index=idx,
+        parallel_results = process_windows_parallel(
+            windows=windows,
             building_id=building_id,
             model=model,
             prompt_builder=prompt_builder,
@@ -1138,53 +1416,116 @@ def process_building(building_id: int, building_data: pd.DataFrame,
             logger=logger,
             explanation_needed=explanation_needed,
             num_few_shot=num_few_shot,
-            reasoning_variant=reasoning_variant
+            reasoning_variant=reasoning_variant,
+            max_parallel=parallel_windows,
+            max_retries=3,
+            retry_delay=2.0,
+            console=console
         )
         
-        # Sleep between API requests to avoid rate limiting (only if not skipped)
-        if api_sleep > 0 and not window_log.was_skipped:
-            time.sleep(api_sleep)
-        
-        # Log misalignment if detected
-        if is_misaligned and 'misalignment_log' in locals():
-            building_logger.log_misalignment(misalignment_log)
-        
-        building_logger.log_window(window_log)
-        
-        # Track misaligned windows
-        if is_misaligned:
-            building_log.windows_misaligned += 1
-        
-        if window_log.was_skipped:
-            building_log.windows_skipped += 1
-            reason = window_log.skip_reason
-            building_log.skip_reason_counts[reason] = building_log.skip_reason_counts.get(reason, 0) + 1
-            # Update with skip status
+        # Process results from parallel execution
+        for result in parallel_results:
+            if result is None:
+                continue
+            
+            window_idx, window_log, is_misaligned, misalignment_log = result
+            
+            # Log misalignment if detected
+            if is_misaligned and misalignment_log is not None:
+                building_logger.log_misalignment(misalignment_log)
+            
+            building_logger.log_window(window_log)
+            
+            # Track misaligned windows
+            if is_misaligned:
+                building_log.windows_misaligned += 1
+            
+            if window_log.was_skipped:
+                building_log.windows_skipped += 1
+                reason = window_log.skip_reason or "unknown"
+                building_log.skip_reason_counts[reason] = building_log.skip_reason_counts.get(reason, 0) + 1
+            else:
+                building_log.windows_processed += 1
+            
+            all_true_labels.extend(window_log.true_labels or [])
+            all_predictions.extend(window_log.predictions or [0] * (window_log.total_points or 0))
+            
+            building_log.total_prompt_tokens += window_log.prompt_tokens or 0
+            building_log.total_completion_tokens += window_log.completion_tokens or 0
+            building_log.total_tokens += window_log.total_tokens or 0
+            building_log.total_processing_time += window_log.processing_time_seconds or 0
+            
+            if not window_log.success and not window_log.was_skipped:
+                building_log.total_errors += 1
+            building_log.total_retries += window_log.retry_count or 0
+    else:
+        # SEQUENTIAL PROCESSING MODE (original behavior)
+        for idx, window in enumerate(windows):
+            # Update window progress callback if provided
             if window_progress_callback:
-                window_progress_callback(idx + 1, total_windows, f"Skipped: {reason[:20]}")
-        else:
-            building_log.windows_processed += 1
-            # Update with success status
-            if window_progress_callback:
-                f1_so_far = "N/A"
-                if len(all_true_labels) > 10 and len(set(all_true_labels)) > 1:
-                    try:
-                        f1_so_far = f"{f1_score(all_true_labels, all_predictions, zero_division=0):.3f}"
-                    except:
-                        pass
-                window_progress_callback(idx + 1, total_windows, f"F1={f1_so_far}")
-        
-        all_true_labels.extend(window_log.true_labels)
-        all_predictions.extend(window_log.predictions or [0] * window_log.total_points)
-        
-        building_log.total_prompt_tokens += window_log.prompt_tokens
-        building_log.total_completion_tokens += window_log.completion_tokens
-        building_log.total_tokens += window_log.total_tokens
-        building_log.total_processing_time += window_log.processing_time_seconds
-        
-        if not window_log.success:
-            building_log.total_errors += 1
-        building_log.total_retries += window_log.retry_count
+                status = f"Window {idx+1}/{total_windows}"
+                window_progress_callback(idx, total_windows, status)
+            
+            window_log, is_misaligned, misalignment_log = process_window(
+                window=window,
+                window_index=idx,
+                building_id=building_id,
+                model=model,
+                prompt_builder=prompt_builder,
+                feature_categories=feature_categories,
+                prompt_technique=prompt_technique,
+                window_size=window_size,
+                building_logger=building_logger,
+                logger=logger,
+                explanation_needed=explanation_needed,
+                num_few_shot=num_few_shot,
+                reasoning_variant=reasoning_variant
+            )
+            
+            # Sleep between API requests to avoid rate limiting (only if not skipped)
+            if api_sleep > 0 and not window_log.was_skipped:
+                time.sleep(api_sleep)
+            
+            # Log misalignment if detected
+            if is_misaligned and misalignment_log is not None:
+                building_logger.log_misalignment(misalignment_log)
+            
+            building_logger.log_window(window_log)
+            
+            # Track misaligned windows
+            if is_misaligned:
+                building_log.windows_misaligned += 1
+            
+            if window_log.was_skipped:
+                building_log.windows_skipped += 1
+                reason = window_log.skip_reason
+                building_log.skip_reason_counts[reason] = building_log.skip_reason_counts.get(reason, 0) + 1
+                # Update with skip status
+                if window_progress_callback:
+                    window_progress_callback(idx + 1, total_windows, f"Skipped: {reason[:20]}")
+            else:
+                building_log.windows_processed += 1
+                # Update with success status
+                if window_progress_callback:
+                    f1_so_far = "N/A"
+                    if len(all_true_labels) > 10 and len(set(all_true_labels)) > 1:
+                        try:
+                            f1_so_far = f"{f1_score(all_true_labels, all_predictions, zero_division=0):.3f}"
+                        except:
+                            pass
+                    window_progress_callback(idx + 1, total_windows, f"F1={f1_so_far}")
+            
+            all_true_labels.extend(window_log.true_labels)
+            all_predictions.extend(window_log.predictions or [0] * window_log.total_points)
+            
+            building_log.total_prompt_tokens += window_log.prompt_tokens
+            building_log.total_completion_tokens += window_log.completion_tokens
+            building_log.total_tokens += window_log.total_tokens
+            building_log.total_processing_time += window_log.processing_time_seconds
+            
+            if not window_log.success:
+                building_log.total_errors += 1
+            building_log.total_retries += window_log.retry_count
     
     # Calculate building-level metrics - FULL PRECISION (no .4f formatting in data)
     if len(all_true_labels) > 0 and len(set(all_true_labels)) > 1:
@@ -1252,12 +1593,37 @@ def process_building(building_id: int, building_data: pd.DataFrame,
                     processed_window_recalls.append(wl.recall)
                     processed_window_accuracies.append(wl.accuracy)
         
-        # Calculate LLM-only metrics
+        # Calculate LLM-only metrics (FAIR COMPARISON - excludes skipped no-anomaly windows)
         if llm_true_labels and len(set(llm_true_labels)) > 1:
             building_log.llm_processed_f1 = f1_score(llm_true_labels, llm_predictions, zero_division=0)
             building_log.llm_processed_precision = precision_score(llm_true_labels, llm_predictions, zero_division=0)
             building_log.llm_processed_recall = recall_score(llm_true_labels, llm_predictions, zero_division=0)
             building_log.llm_processed_accuracy = accuracy_score(llm_true_labels, llm_predictions)
+            
+            # LLM-processed AUC metrics
+            try:
+                building_log.llm_processed_auc_roc = compute_auc_roc(llm_true_labels, llm_predictions)
+                building_log.llm_processed_auc_pr = compute_auc_pr(llm_true_labels, llm_predictions)
+            except Exception:
+                building_log.llm_processed_auc_roc = 0.5
+                building_log.llm_processed_auc_pr = 0.0
+            
+            # LLM-processed VUS and Range metrics (FAIR COMPARISON)
+            try:
+                building_log.llm_processed_vus_pr = compute_vus_pr(llm_true_labels, llm_predictions)
+                building_log.llm_processed_vus_roc = compute_vus_roc(llm_true_labels, llm_predictions)
+                
+                llm_range_metrics = compute_range_f_score(llm_true_labels, llm_predictions)
+                building_log.llm_processed_range_precision = llm_range_metrics['range_precision']
+                building_log.llm_processed_range_recall = llm_range_metrics['range_recall']
+                building_log.llm_processed_range_f_score = llm_range_metrics['range_f_score']
+            except Exception as e:
+                logger.warning(f"Building {building_id}: Could not compute LLM-processed advanced metrics: {e}")
+                building_log.llm_processed_vus_pr = 0.0
+                building_log.llm_processed_vus_roc = 0.5
+                building_log.llm_processed_range_precision = 0.0
+                building_log.llm_processed_range_recall = 0.0
+                building_log.llm_processed_range_f_score = 0.0
         
         # Calculate per-window average metrics (processed only)
         if processed_window_f1s:
@@ -1333,15 +1699,23 @@ def export_building_metrics_csv(building_results: List[BuildingLog], output_path
             'llm_processed_precision': format_metric_value(bldg.llm_processed_precision, 'llm_processed_precision'),
             'llm_processed_recall': format_metric_value(bldg.llm_processed_recall, 'llm_processed_recall'),
             'llm_processed_accuracy': format_metric_value(bldg.llm_processed_accuracy, 'llm_processed_accuracy'),
-            # AUC metrics (4 decimal precision)
+            # AUC metrics - OVERALL (inflated due to skipped windows)
             'auc_pr': format_metric_value(bldg.overall_auc_pr, 'auc_pr'),
             'auc_roc': format_metric_value(bldg.overall_auc_roc, 'auc_roc'),
-            # Advanced time-series metrics (4 decimal precision)
+            # Advanced time-series metrics - OVERALL (inflated due to skipped windows)
             'vus_pr': format_metric_value(bldg.overall_vus_pr, 'vus_pr'),
             'vus_roc': format_metric_value(bldg.overall_vus_roc, 'vus_roc'),
             'range_precision': format_metric_value(bldg.overall_range_precision, 'range_precision'),
             'range_recall': format_metric_value(bldg.overall_range_recall, 'range_recall'),
             'range_f_score': format_metric_value(bldg.overall_range_f_score, 'range_f_score'),
+            # LLM-processed advanced metrics (FAIR COMPARISON - excludes skipped windows)
+            'llm_processed_auc_pr': format_metric_value(bldg.llm_processed_auc_pr, 'llm_processed_auc_pr'),
+            'llm_processed_auc_roc': format_metric_value(bldg.llm_processed_auc_roc, 'llm_processed_auc_roc'),
+            'llm_processed_vus_pr': format_metric_value(bldg.llm_processed_vus_pr, 'llm_processed_vus_pr'),
+            'llm_processed_vus_roc': format_metric_value(bldg.llm_processed_vus_roc, 'llm_processed_vus_roc'),
+            'llm_processed_range_precision': format_metric_value(bldg.llm_processed_range_precision, 'llm_processed_range_precision'),
+            'llm_processed_range_recall': format_metric_value(bldg.llm_processed_range_recall, 'llm_processed_range_recall'),
+            'llm_processed_range_f_score': format_metric_value(bldg.llm_processed_range_f_score, 'llm_processed_range_f_score'),
             # Windowed F1 averages (4 decimal precision)
             'avg_windowed_f1': format_metric_value(bldg.avg_windowed_f1, 'avg_windowed_f1'),
             'avg_windowed_f1_weighted': format_metric_value(bldg.avg_windowed_f1_weighted, 'avg_windowed_f1_weighted'),
@@ -1797,10 +2171,23 @@ def main():
                        help='Filter data to last N percent (e.g., --last-percent 30 for last 30%% of data). '
                             'Default: None (use full data = 100%%)')
     
+    # Time-range filtering (NEW v3.1) - for daytime/nighttime window selection
+    parser.add_argument('--time-range', type=str, default='all',
+                       choices=['all', 'daytime', 'nighttime'],
+                       help='Filter windows by start time: '
+                            '"all" = all windows (default), '
+                            '"daytime" = windows starting 6AM-6PM (6:00-17:59), '
+                            '"nighttime" = windows starting 6PM-6AM (18:00-5:59)')
+    
     # API rate limiting
     parser.add_argument('--api-sleep', type=float, default=1.0,
                        help='Sleep time (seconds) between API requests to avoid rate limiting. '
                             'Default: 1.0. Set to 0 for no delay (not recommended for cloud APIs).')
+    
+    # Parallel processing (NEW v3.2) - for DeepSeek and other API providers
+    parser.add_argument('--parallel-windows', type=int, default=1,
+                       help='Number of parallel API calls per building (default: 1 = sequential). '
+                            'Recommended for DeepSeek: 6-10. Set to 1 for Ollama (local) models.')
     
     parser.add_argument('--data-path', type=str, 
                        default='data/final/train_features_cleaned.csv',
@@ -1892,6 +2279,18 @@ def main():
     console.print(f"[yellow]Prompt Technique:[/yellow] {args.prompt_technique}")
     console.print(f"[yellow]Few-shot:[/yellow] {args.num_few_shot} examples (zero-shot)" if args.num_few_shot == 0 else f"[yellow]Few-shot:[/yellow] {args.num_few_shot} examples")
     console.print(f"[yellow]API Sleep:[/yellow] {args.api_sleep}s between requests")
+    # NEW: Parallel windows display
+    if args.parallel_windows > 1:
+        console.print(f"[yellow]Parallel Windows:[/yellow] [bold green]{args.parallel_windows} concurrent API calls[/bold green]")
+    else:
+        console.print(f"[yellow]Parallel Windows:[/yellow] Sequential (1)")
+    # NEW: Time-range filter display
+    time_range_desc = {
+        'all': 'ALL windows (no filtering)',
+        'daytime': 'DAYTIME only (6AM-6PM start)',
+        'nighttime': 'NIGHTTIME only (6PM-6AM start)'
+    }
+    console.print(f"[yellow]Time Range:[/yellow] {time_range_desc.get(args.time_range, args.time_range)}")
     console.print(f"[yellow]Smart Selection:[/yellow] ALWAYS ON (skip non-anomalous windows)")
     console.print(f"[yellow]F1 Calculation:[/yellow] Building-wise (aggregated)")
     console.print(f"\n[bold magenta]NO LIMITS MODE:[/bold magenta]")
@@ -1899,6 +2298,8 @@ def main():
     console.print(f"  • Complete LLM input/output logging (no character limits)")
     console.print(f"  • All windows processed (no maximum count)")
     console.print(f"  • Building-specific log directories")
+    if args.parallel_windows > 1:
+        console.print(f"  • [bold green]PARALLEL PROCESSING: {args.parallel_windows} concurrent API calls[/bold green]")
     console.print(f"[bold cyan]{'='*100}[/bold cyan]\n")
     
     logger.info("="*100)
@@ -1910,6 +2311,8 @@ def main():
     logger.info(f"Window Size: {window_size}h")
     logger.info(f"Features: {selected_features if selected_features else 'none'}")
     logger.info(f"API Sleep: {args.api_sleep}s")
+    logger.info(f"Parallel Windows: {args.parallel_windows}")
+    logger.info(f"Time Range: {args.time_range}")
     logger.info(f"Smart Selection: ALWAYS ON")
     logger.info(f"NO LIMITS: Full precision, complete logging, all data preserved")
     logger.info("="*100)
@@ -1947,6 +2350,10 @@ def main():
         'no_limits': True,
         'full_precision': True,
         'no_truncation': True,
+        # NEW v3.1: Time-range filtering
+        'time_range': args.time_range,
+        # NEW v3.2: Parallel processing
+        'parallel_windows': args.parallel_windows,
         # NEW v2.1: Temporal filtering
         'temporal_filter': {
             'last_months': args.last_months,
@@ -2072,7 +2479,7 @@ def main():
             # Reset and show window progress
             progress.update(window_task, completed=0, total=estimated_windows, visible=True, status="Processing...")
             
-            # Create callback for window progress
+            # Create callback for window progress (only used in sequential mode)
             def window_callback(idx, total, status):
                 progress.update(window_task, completed=idx, total=total, status=status)
             
@@ -2091,8 +2498,11 @@ def main():
                 explanation_needed=args.explanation_needed,
                 num_few_shot=args.num_few_shot,
                 reasoning_variant=args.reasoning_variant,
-                window_progress_callback=window_callback,
-                api_sleep=args.api_sleep
+                window_progress_callback=window_callback if args.parallel_windows <= 1 else None,
+                api_sleep=args.api_sleep,
+                time_range=args.time_range,
+                parallel_windows=args.parallel_windows,
+                console=console
             )
             
             building_results.append(building_log)

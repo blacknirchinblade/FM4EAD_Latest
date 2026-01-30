@@ -60,6 +60,15 @@ class APIModel(LLMInterface):
                 "Content-Type": "application/json"
             },
             'supports_json_mode': True
+        },
+        'deepseek': {
+            'base_url': 'https://api.deepseek.com/v1/chat/completions',
+            'env_key': 'DEEPSEEK_API_KEY',
+            'headers': lambda api_key: {
+                "Content-Type": "application/json",
+                "Authorization": f"Bearer {api_key}"
+            },
+            'supports_json_mode': False  # DeepSeek uses OpenAI-compatible format
         }
     }
     
@@ -224,30 +233,49 @@ class APIModel(LLMInterface):
     
     def _generate_openai_compatible(self, prompt: str, max_tokens: int, 
                                     temperature: float, start_time: float) -> Dict[str, Any]:
-        """Generate response using OpenAI-compatible API (OpenAI, OpenRouter)"""
+        """Generate response using OpenAI-compatible API (OpenAI, OpenRouter, DeepSeek)"""
         headers = self.config['headers'](self.api_key)
         
-        data = {
-            "model": self.model_name,
-            "messages": [{"role": "user", "content": prompt}],
-            "max_tokens": max_tokens,
-            "temperature": temperature
-        }
+        # Check if this is a reasoning model (deepseek-reasoner, R1, etc.)
+        is_reasoning_model = ('reasoner' in self.model_name.lower() or 
+                              'r1' in self.model_name.lower() or
+                              '-r1' in self.model_name.lower())
         
-        # Add JSON mode for providers that support it
-        if self.config.get('supports_json_mode', False):
-            data["response_format"] = {"type": "json_object"}
+        # Build request data based on model type
+        # Reasoning models (deepseek-reasoner) do NOT support temperature, max_tokens, or response_format
+        if is_reasoning_model and self.provider == 'deepseek':
+            data = {
+                "model": self.model_name,
+                "messages": [{"role": "user", "content": prompt}]
+            }
+        else:
+            data = {
+                "model": self.model_name,
+                "messages": [{"role": "user", "content": prompt}],
+                "max_tokens": max_tokens,
+                "temperature": temperature
+            }
+            
+            # Add JSON mode for providers that support it
+            if self.config.get('supports_json_mode', False):
+                data["response_format"] = {"type": "json_object"}
         
         response = requests.post(
             self.config['base_url'],
             headers=headers,
             json=data,
-            timeout=120  # Increased timeout for large models
+            timeout=180  # Increased timeout for reasoning models
         )
         response.raise_for_status()
         result = response.json()
         
-        content = result['choices'][0]['message']['content']
+        message = result['choices'][0]['message']
+        content = message.get('content', '')
+        
+        # For reasoning models, log reasoning_content if present
+        if is_reasoning_model and 'reasoning_content' in message:
+            self.logger.debug(f"Reasoning content length: {len(message['reasoning_content'])} chars")
+        
         usage = result.get('usage', {})
         
         return {

@@ -101,130 +101,182 @@ def compute_auc_roc(y_true: Sequence[int], y_pred: Sequence[int]) -> float:
         return 0.5
 
 
-def _compute_tolerant_labels(y_true: np.ndarray, y_pred: np.ndarray, tolerance: int) -> Tuple[np.ndarray, np.ndarray]:
+def _range_convers(label: np.ndarray) -> List[Tuple[int, int]]:
     """
-    Compute tolerant true positives by expanding anomaly regions.
+    Convert binary label array to list of anomaly segment ranges.
     
-    For each ground truth anomaly point, consider predictions within
-    ±tolerance timesteps as correct.
+    Based on TSB-UAD benchmark implementation.
     
     Args:
-        y_true: Ground truth labels
-        y_pred: Predicted labels
-        tolerance: Number of timesteps tolerance on each side
+        label: Binary array of labels
         
     Returns:
-        Tuple of (expanded_y_true, tolerant_matches)
+        List of (start, end) tuples for each anomaly segment
     """
-    n = len(y_true)
-    expanded_true = np.zeros(n, dtype=int)
+    label = np.asarray(label).astype(float)
+    anomaly_starts = np.where(np.diff(label) == 1)[0] + 1
+    anomaly_ends = np.where(np.diff(label) == -1)[0]
     
-    # Expand ground truth anomalies by tolerance
-    anomaly_indices = np.where(y_true == 1)[0]
-    for idx in anomaly_indices:
-        start = max(0, idx - tolerance)
-        end = min(n, idx + tolerance + 1)
-        expanded_true[start:end] = 1
+    if len(anomaly_ends):
+        if not len(anomaly_starts) or anomaly_ends[0] < anomaly_starts[0]:
+            anomaly_starts = np.insert(anomaly_starts, 0, 0)
+    if len(anomaly_starts):
+        if not len(anomaly_ends) or anomaly_ends[-1] < anomaly_starts[-1]:
+            anomaly_ends = np.append(anomaly_ends, len(label) - 1)
     
-    return expanded_true
+    return list(zip(anomaly_starts.astype(int), anomaly_ends.astype(int)))
 
 
-def _compute_tolerant_precision_recall(y_true: np.ndarray, y_pred: np.ndarray, tolerance: int) -> Tuple[float, float]:
+def _extend_positive_range(label: np.ndarray, window: int) -> np.ndarray:
     """
-    Compute precision and recall with temporal tolerance.
+    Extend positive (anomaly) regions by window size with decay.
     
-    A prediction is considered a true positive if it falls within
-    ±tolerance timesteps of a ground truth anomaly.
+    Based on TSB-UAD benchmark: extends anomaly segments with sqrt decay.
+    
+    Args:
+        label: Binary label array
+        window: Window size for extension
+        
+    Returns:
+        Extended label array (float, 0-1)
     """
-    if np.sum(y_pred) == 0:
-        return 0.0, 0.0
-    if np.sum(y_true) == 0:
-        return 0.0, 1.0
+    label = label.copy().astype(float)
+    L = _range_convers(label)
+    length = len(label)
     
-    # Expand ground truth by tolerance for precision calculation
-    expanded_true = _compute_tolerant_labels(y_true, y_pred, tolerance)
+    for s, e in L:
+        # Extend after end of anomaly
+        x1 = np.arange(e + 1, min(e + window // 2 + 1, length))
+        if len(x1) > 0:
+            label[x1] += np.sqrt(1 - (x1 - e) / window)
+        
+        # Extend before start of anomaly
+        x2 = np.arange(max(s - window // 2, 0), s)
+        if len(x2) > 0:
+            label[x2] += np.sqrt(1 - (s - x2) / window)
     
-    # True positives: predictions that fall within tolerance of ground truth
-    tp_precision = np.sum((y_pred == 1) & (expanded_true == 1))
-    precision = tp_precision / np.sum(y_pred) if np.sum(y_pred) > 0 else 0.0
-    
-    # For recall: expand predictions by tolerance, check coverage of ground truth
-    expanded_pred = _compute_tolerant_labels(y_pred, y_true, tolerance)
-    tp_recall = np.sum((y_true == 1) & (expanded_pred == 1))
-    recall = tp_recall / np.sum(y_true) if np.sum(y_true) > 0 else 0.0
-    
-    return precision, recall
+    label = np.minimum(np.ones(length), label)
+    return label
 
 
-def _compute_tolerant_tpr_fpr(y_true: np.ndarray, y_pred: np.ndarray, tolerance: int) -> Tuple[float, float]:
+def _compute_existence_reward(ranges: List[Tuple[int, int]], preds: np.ndarray) -> float:
     """
-    Compute True Positive Rate and False Positive Rate with temporal tolerance.
+    Compute existence reward: fraction of anomaly segments with at least one detection.
     """
-    n = len(y_true)
+    if len(ranges) == 0:
+        return 0.0
     
-    if np.sum(y_true) == 0:
-        # No anomalies - FPR is the proportion of false alarms
-        fpr = np.sum(y_pred) / n if n > 0 else 0.0
-        return 0.0, fpr
-    
-    # Expand ground truth by tolerance
-    expanded_true = _compute_tolerant_labels(y_true, y_pred, tolerance)
-    
-    # TPR: proportion of ground truth anomalies detected within tolerance
-    expanded_pred = _compute_tolerant_labels(y_pred, y_true, tolerance)
-    tp = np.sum((y_true == 1) & (expanded_pred == 1))
-    tpr = tp / np.sum(y_true) if np.sum(y_true) > 0 else 0.0
-    
-    # FPR: proportion of normal points incorrectly flagged (outside tolerance)
-    normal_mask = expanded_true == 0
-    fp = np.sum((y_pred == 1) & normal_mask)
-    fpr = fp / np.sum(normal_mask) if np.sum(normal_mask) > 0 else 0.0
-    
-    return tpr, fpr
+    score = 0
+    for start, end in ranges:
+        if np.any(preds[start:end + 1]):
+            score += 1
+    return score / len(ranges)
 
 
-def compute_vus_pr(y_true: Sequence[int], y_pred: Sequence[int], max_tolerance: Optional[int] = None) -> float:
+def _compute_range_tpr_fpr_precision(
+    labels_extended: np.ndarray, 
+    preds: np.ndarray, 
+    P: int, 
+    ranges: List[Tuple[int, int]]
+) -> Tuple[float, float, float]:
     """
-    Compute Volume Under Surface for Precision-Recall.
+    Compute Range-based TPR, FPR, and Precision.
     
-    VUS extends AUC-PR by integrating over different temporal tolerance levels.
-    This creates a 3D surface where the z-axis is the tolerance, and VUS
-    computes the volume under this surface.
+    Based on TSB-UAD benchmark TPR_FPR_RangeAUC function.
     
-    Reference: "VUS: Volume Under Surface for Anomaly Detection" (VLDB 2022)
+    Args:
+        labels_extended: Extended labels (with window expansion)
+        preds: Binary predictions
+        P: Original number of anomaly points
+        ranges: List of anomaly segment ranges
+        
+    Returns:
+        Tuple of (TPR_Range, FPR_Range, Precision_Range)
+    """
+    product = labels_extended * preds
+    TP = np.sum(product)
+    
+    # Adjusted P for TPR calculation (matches official TSB-AD implementation)
+    # P_new = average of original positives and extended positives
+    P_new = (P + np.sum(labels_extended >= 0.5)) / 2
+    recall = min(TP / P_new, 1) if P_new > 0 else 0.0
+    
+    # Existence reward: fraction of segments detected
+    existence_ratio = _compute_existence_reward(ranges, preds)
+    
+    # Range-based TPR combines recall with existence
+    TPR_Range = recall * existence_ratio
+    
+    # FPR calculation
+    FP = np.sum(preds) - TP
+    N_new = len(labels_extended) - P_new
+    FPR_Range = FP / N_new if N_new > 0 else 0.0
+    
+    # Precision
+    Precision_Range = TP / np.sum(preds) if np.sum(preds) > 0 else 0.0
+    
+    return TPR_Range, FPR_Range, Precision_Range
+
+
+def compute_vus_pr(y_true: Sequence[int], y_pred: Sequence[int], window_size: Optional[int] = None) -> float:
+    """
+    Compute Volume Under Surface for Precision-Recall (VUS-PR).
+    
+    Implements the VUS metric from TSB-UAD benchmark, adapted for binary predictions.
+    VUS extends Range-AUC by integrating over different window sizes (0 to window_size),
+    creating a 3D surface. VUS-PR averages Range-AP across all window levels.
+    
+    Reference: "Volume Under the Surface: A New Accuracy Evaluation Measure for 
+               Time-Series Anomaly Detection" (VLDB 2022)
     
     Args:
         y_true: Ground truth labels (0 or 1)
         y_pred: Predicted labels (0 or 1)
-        max_tolerance: Maximum tolerance in timesteps (default: len/10, min 1)
+        window_size: Maximum window for label extension (default: len/10, min 2)
         
     Returns:
         VUS-PR score (0 to 1)
     """
     try:
-        y_true = np.array(y_true)
-        y_pred = np.array(y_pred)
+        y_true = np.array(y_true).astype(int)
+        y_pred = np.array(y_pred).astype(int)
         
         if len(y_true) == 0 or len(y_pred) == 0:
+            return np.nan
+        
+        P = np.sum(y_true)  # Original number of anomaly points
+        
+        # VUS is undefined when there are no anomalies (nothing to rank)
+        # Return NaN to exclude from averaging (consistent with F1 handling)
+        if P == 0:
+            return np.nan
+        
+        # Get anomaly segment ranges
+        ranges = _range_convers(y_true)
+        if len(ranges) == 0:
             return 0.0
-        if np.sum(y_true) == 0 and np.sum(y_pred) == 0:
-            return 1.0
-        if np.sum(y_true) == 0:
-            return 0.0
         
-        # Set max tolerance (typically 10% of window size, minimum 1)
-        if max_tolerance is None:
-            max_tolerance = max(1, len(y_true) // 10)
+        # Set window size (typically 10% of sequence length)
+        if window_size is None:
+            window_size = max(2, len(y_true) // 10)
         
-        # Compute F1 for each tolerance level and integrate
-        f1_scores = []
-        for tol in range(max_tolerance + 1):
-            precision, recall = _compute_tolerant_precision_recall(y_true, y_pred, tol)
-            f1 = 2 * precision * recall / (precision + recall) if (precision + recall) > 0 else 0.0
-            f1_scores.append(f1)
+        # Compute Range-AP at each window level
+        ap_values = []
         
-        # VUS-PR is the average F1 across all tolerance levels (normalized integral)
-        vus_pr = np.mean(f1_scores)
+        for window in range(window_size + 1):
+            # Extend labels by current window
+            labels_extended = _extend_positive_range(y_true, window)
+            
+            # Compute Range-based precision for binary prediction
+            _, _, precision = _compute_range_tpr_fpr_precision(
+                labels_extended, y_pred, P, ranges
+            )
+            
+            # For binary predictions, Range-AP ≈ precision (single threshold)
+            ap_values.append(precision)
+        
+        # VUS-PR is average Range-AP across all window levels
+        vus_pr = np.mean(ap_values)
         return float(vus_pr)
         
     except Exception as e:
@@ -232,48 +284,68 @@ def compute_vus_pr(y_true: Sequence[int], y_pred: Sequence[int], max_tolerance: 
         return 0.0
 
 
-def compute_vus_roc(y_true: Sequence[int], y_pred: Sequence[int], max_tolerance: Optional[int] = None) -> float:
+def compute_vus_roc(y_true: Sequence[int], y_pred: Sequence[int], window_size: Optional[int] = None) -> float:
     """
-    Compute Volume Under Surface for ROC.
+    Compute Volume Under Surface for ROC (VUS-ROC).
     
-    VUS extends AUC-ROC by integrating over different temporal tolerance levels.
-    For each tolerance, we compute the ROC operating point (TPR, FPR) and
-    integrate over the tolerance dimension.
+    Implements the VUS metric from TSB-UAD benchmark, adapted for binary predictions.
+    VUS extends Range-AUC by integrating over different window sizes (0 to window_size),
+    creating a 3D surface. VUS-ROC averages Range-AUC across all window levels.
     
-    Reference: "VUS: Volume Under Surface for Anomaly Detection" (VLDB 2022)
+    Reference: "Volume Under the Surface: A New Accuracy Evaluation Measure for 
+               Time-Series Anomaly Detection" (VLDB 2022)
     
     Args:
         y_true: Ground truth labels (0 or 1)
         y_pred: Predicted labels (0 or 1)
-        max_tolerance: Maximum tolerance in timesteps (default: len/10, min 1)
+        window_size: Maximum window for label extension (default: len/10, min 2)
         
     Returns:
         VUS-ROC score (0 to 1)
     """
     try:
-        y_true = np.array(y_true)
-        y_pred = np.array(y_pred)
+        y_true = np.array(y_true).astype(int)
+        y_pred = np.array(y_pred).astype(int)
         
         if len(y_true) == 0 or len(y_pred) == 0:
+            return np.nan
+        
+        P = np.sum(y_true)  # Original number of anomaly points
+        
+        # VUS is undefined when there are no anomalies (nothing to rank)
+        # Return NaN to exclude from averaging (consistent with F1 handling)
+        if P == 0:
+            return np.nan
+        
+        # Get anomaly segment ranges
+        ranges = _range_convers(y_true)
+        if len(ranges) == 0:
             return 0.5
-        if len(np.unique(y_true)) < 2:
-            return 1.0 if np.sum(y_pred) == 0 else 0.5
         
-        # Set max tolerance (typically 10% of window size, minimum 1)
-        if max_tolerance is None:
-            max_tolerance = max(1, len(y_true) // 10)
+        # Set window size (typically 10% of sequence length)
+        if window_size is None:
+            window_size = max(2, len(y_true) // 10)
         
-        # Compute TPR-FPR for each tolerance and compute balanced accuracy
-        # VUS-ROC integrates (TPR - FPR + 1) / 2 which equals balanced accuracy
-        bal_acc_scores = []
-        for tol in range(max_tolerance + 1):
-            tpr, fpr = _compute_tolerant_tpr_fpr(y_true, y_pred, tol)
-            # Balanced accuracy: (TPR + TNR) / 2 = (TPR + (1 - FPR)) / 2
-            bal_acc = (tpr + (1 - fpr)) / 2
-            bal_acc_scores.append(bal_acc)
+        # Compute Range-AUC at each window level
+        auc_values = []
         
-        # VUS-ROC is the average balanced accuracy across tolerance levels
-        vus_roc = np.mean(bal_acc_scores)
+        for window in range(window_size + 1):
+            # Extend labels by current window
+            labels_extended = _extend_positive_range(y_true, window)
+            
+            # Compute Range-based TPR and FPR for binary prediction
+            tpr, fpr, _ = _compute_range_tpr_fpr_precision(
+                labels_extended, y_pred, P, ranges
+            )
+            
+            # For binary predictions with single threshold, Range-AUC ≈ 
+            # area of trapezoid from (0,0) to (fpr,tpr) to (1,1)
+            # Simplified: we use (TPR + (1-FPR)) / 2 as the operating point quality
+            range_auc = (tpr + (1 - fpr)) / 2
+            auc_values.append(range_auc)
+        
+        # VUS-ROC is average Range-AUC across all window levels
+        vus_roc = np.mean(auc_values)
         return float(vus_roc)
         
     except Exception as e:
