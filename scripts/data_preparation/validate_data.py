@@ -2,16 +2,21 @@
 """
 Quick data validation script to verify dataset integrity
 """
+import argparse
 import pandas as pd
 from pathlib import Path
 
-def validate_dataset():
+def validate_dataset(data_path=None):
     """Validate that dataset has expected structure"""
     
     print("=== Dataset Validation ===\n")
     
     # Load data
-    data_path = Path('data/final/train.csv')
+    data_path = Path(data_path) if data_path else Path('data/final/train.csv')
+    if not data_path.exists() and not data_path.is_absolute():
+        cleaned_path = Path('data/final/train_features_cleaned.csv')
+        if cleaned_path.exists():
+            data_path = cleaned_path
     if not data_path.exists():
         print(f"❌ Data file not found: {data_path}")
         return False
@@ -87,4 +92,7 @@ def validate_dataset():
     return True
 
 if __name__ == "__main__":
-    validate_dataset()
+    parser = argparse.ArgumentParser(description='Validate the prepared building energy dataset.')
+    parser.add_argument('--data-path', help='CSV path (defaults to data/final/train.csv or cleaned dataset).')
+    args = parser.parse_args()
+    raise SystemExit(0 if validate_dataset(args.data_path) else 1)

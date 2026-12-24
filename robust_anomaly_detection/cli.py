@@ -42,8 +42,8 @@ def _parser() -> argparse.ArgumentParser:
     return parser
 
 
-def _run(command: Sequence[str]) -> int:
-    result = subprocess.run(command, cwd=PROJECT_ROOT, check=False)
+def _run(command: Sequence[str], cwd: Path = PROJECT_ROOT) -> int:
+    result = subprocess.run(command, cwd=cwd, check=False)
     return result.returncode
 
 
@@ -85,7 +85,10 @@ def main(argv: Sequence[str] | None = None) -> int:
         parser.error(f"unknown workflow/action: {key!r}")
     if not script.is_file():
         parser.error(f"workflow script is missing: {script.relative_to(PROJECT_ROOT)}")
-    return _run([sys.executable, str(script), *args])
+    command = [sys.executable, str(script), *args]
+    if key in {"data build", "data split"}:
+        return _run(command, cwd=PROJECT_ROOT / "new_data")
+    return _run(command)
 
 
 if __name__ == "__main__":
