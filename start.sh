@@ -8,5 +8,18 @@ if ! command -v uv >/dev/null 2>&1; then
 fi
 
 cd "$PROJECT_ROOT"
-uv sync --locked
+sync_args=(sync --locked)
+if [[ -n "${UV_EXTRAS:-}" ]]; then
+  IFS=',' read -r -a extras <<< "$UV_EXTRAS"
+  for extra in "${extras[@]}"; do
+    sync_args+=(--extra "$extra")
+  done
+fi
+uv "${sync_args[@]}"
+
+if [[ "${1:-}" == "setup" ]]; then
+  echo "Project environment is ready."
+  exit 0
+fi
+
 exec uv run --locked python -m robust_anomaly_detection.cli "$@"
