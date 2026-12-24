@@ -2,7 +2,6 @@
 # Author: Ganesh | Edge Intelligence Lab, IISc
 #
 # Comprehensive Ablation Study Runner
-# ===================================
 # Tests all 15 models with no_features vs all_features on 96 random buildings
 #
 # Features:
@@ -70,11 +69,11 @@ while [[ $# -gt 0 ]]; do
             echo "  Tiny:   qwen2.5:0.5b (0.4GB)"
             echo "  Small:  llama3.2:latest (2GB), phi3:latest (2.2GB), gemma3:4b (3.3GB)"
             echo "  Medium: mistral:latest (4.4GB), llama3:8b (4.7GB), llama3:latest (4.7GB),"
-            echo "          llama3.1:latest (4.9GB), deepseek-r1:8b (5.2GB) 🧠"
-            echo "  Large:  gemma3:12b (8.1GB), phi4-reasoning:14b (11GB) 🧠, mistral-small:latest (14GB)"
-            echo "  XLarge: gemma3:27b (17GB), deepseek-r1:32b (19GB) 🧠, qwen2.5:32b (19GB)"
+            echo "          llama3.1:latest (4.9GB), deepseek-r1:8b (5.2GB) "
+            echo "  Large:  gemma3:12b (8.1GB), phi4-reasoning:14b (11GB) , mistral-small:latest (14GB)"
+            echo "  XLarge: gemma3:27b (17GB), deepseek-r1:32b (19GB) , qwen2.5:32b (19GB)"
             echo ""
-            echo "🧠 = Reasoning model (uses <think> tags)"
+            echo " = Reasoning model (uses <think> tags)"
             exit 0
             ;;
         *)
@@ -95,11 +94,11 @@ echo "════════════════════════�
 echo ""
 
 if [ "$QUICK_MODE" = true ]; then
-    echo "🚀 QUICK MODE ENABLED"
+    echo " QUICK MODE ENABLED"
     echo ""
 fi
 
-echo "📊 Configuration:"
+echo " Configuration:"
 echo "   • Buildings: $NUM_BUILDINGS (random selection, seed=$SEED)"
 echo "   • Window size: ${WINDOW_SIZE}h"
 echo "   • Feature modes: no_features, all_features"
@@ -112,24 +111,24 @@ echo "   • Output: $OUTPUT_DIR"
 echo ""
 
 # Check Ollama
-echo "🔍 Checking Ollama..."
+echo " Checking Ollama..."
 if ! curl -s "http://localhost:11434/api/tags" > /dev/null 2>&1; then
-    echo "   ✗ Ollama is not running on port 11434"
+    echo "    Ollama is not running on port 11434"
     echo "   Start with: ollama serve"
     exit 1
 fi
-echo "   ✓ Ollama is running"
+echo "    Ollama is running"
 
 # Count available models
 echo ""
-echo "📦 Available models:"
+echo " Available models:"
 if [ -n "$MODELS" ]; then
     for model in $MODELS; do
         if ollama list 2>/dev/null | grep -q "^${model}"; then
             size=$(ollama list 2>/dev/null | grep "^${model}" | awk '{print $3, $4}')
-            echo "   ✓ $model ($size)"
+            echo "    $model ($size)"
         else
-            echo "   ✗ $model (NOT FOUND - will be pulled)"
+            echo "    $model (NOT FOUND - will be pulled)"
         fi
     done
 else
@@ -144,7 +143,7 @@ if [ "$QUICK_MODE" = true ]; then
 else
     ESTIMATE="2-4 hours"
 fi
-echo "⏱️ Estimated time: $ESTIMATE"
+echo "⏱ Estimated time: $ESTIMATE"
 echo ""
 
 # Confirm

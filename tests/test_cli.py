@@ -101,3 +101,9 @@ def test_interactive_menu_dispatches_selected_workflow(monkeypatch):
 def test_missing_executable_returns_actionable_error(capsys):
     assert cli._run(["/path/that/does/not/exist"]) == 127
     assert "Command could not start" in capsys.readouterr().err
+
+
+def test_signal_exit_reports_signal_name(monkeypatch, capsys):
+    monkeypatch.setattr(cli.subprocess, "run", lambda *args, **kwargs: type("Result", (), {"returncode": -11})())
+    assert cli._run(["runner"]) == -11
+    assert "SIGSEGV" in capsys.readouterr().err

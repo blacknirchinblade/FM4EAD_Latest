@@ -7,6 +7,7 @@ __affiliation__ = "Edge Intelligence Lab, IISc"
 
 import argparse
 import logging
+import signal
 import shlex
 import subprocess
 import sys
@@ -123,11 +124,21 @@ def _run(command: Sequence[str], cwd: Path = PROJECT_ROOT, *, debug: bool = Fals
 
     elapsed = time.monotonic() - started
     if result.returncode == 0:
-        console.print(f"[green]✓ Completed[/green] [dim]({elapsed:.1f}s)[/dim]")
+        console.print(f"[green] Completed[/green] [dim]({elapsed:.1f}s)[/dim]")
+    elif result.returncode < 0:
+        signal_number = -result.returncode
+        try:
+            signal_name = signal.Signals(signal_number).name
+        except ValueError:
+            signal_name = f"signal {signal_number}"
+        error_console.print(
+            f"[bold red]Workflow terminated by {signal_name} ({signal_number})[/bold red] "
+            f"[dim]after {elapsed:.1f}s. Check the runner log and system journal for native crash details.[/dim]"
+        )
     else:
         error_console.print(
-            f"[bold red]✗ Workflow exited with status {result.returncode}[/bold red] "
-            f"[dim]after {elapsed:.1f}s; use --debug for the dispatched command[/dim]",
+            f"[bold red]Workflow exited with status {result.returncode}[/bold red] "
+            f"[dim]after {elapsed:.1f}s; use --debug for the dispatched command[/dim]"
         )
     return result.returncode
 

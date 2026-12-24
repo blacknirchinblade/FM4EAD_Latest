@@ -1,8 +1,6 @@
 #!/bin/bash
 # Author: Ganesh | Edge Intelligence Lab, IISc
-#===============================================================================
 # Single Building Test Runner
-#===============================================================================
 # A simple wrapper script for running single building tests with common options
 #
 # Usage:
@@ -13,7 +11,6 @@
 #   ./run_single_test.sh 1189 --quick            # Quick test (20 windows)
 #   ./run_single_test.sh 1189 --full             # Full test
 #   ./run_single_test.sh 1189 --week             # 1-week windows
-#===============================================================================
 
 set -e
 
@@ -123,4 +120,4 @@ echo ""
 eval $CMD
 
 echo ""
-echo -e "${GREEN}✓ Completed!${NC}"
+echo -e "${GREEN} Completed!${NC}"

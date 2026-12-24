@@ -93,7 +93,7 @@ class ExperimentLogger:
     def log_experiment_start(self, config: dict):
         """Log experiment start with configuration"""
         self.logger.info("="*80)
-        self.logger.info("🚀 EXPERIMENT STARTED")
+        self.logger.info(" EXPERIMENT STARTED")
         self.logger.info("="*80)
         self.logger.info(f"Start time: {self.experiment_start_time.isoformat()}")
         self.logger.info(f"Configuration: {config}")
@@ -104,7 +104,7 @@ class ExperimentLogger:
         duration = end_time - self.experiment_start_time
         
         self.logger.info("="*80)
-        self.logger.info("✅ EXPERIMENT COMPLETED")
+        self.logger.info(" EXPERIMENT COMPLETED")
         self.logger.info("="*80)
         self.logger.info(f"End time: {end_time.isoformat()}")
         self.logger.info(f"Total duration: {duration}")
@@ -118,7 +118,7 @@ class ExperimentLogger:
             'metrics': metrics
         })
         
-        self.logger.info(f"\n📊 METRICS{' - ' + context if context else ''}:")
+        self.logger.info(f"\n METRICS{' - ' + context if context else ''}:")
         for key, value in metrics.items():
             if isinstance(value, float):
                 self.logger.info(f"  • {key}: {value:.4f}")
@@ -133,12 +133,12 @@ class ExperimentLogger:
             'duration_seconds': duration
         })
         
-        self.logger.debug(f"⏱️  {operation}: {duration:.2f}s")
+        self.logger.debug(f"⏱  {operation}: {duration:.2f}s")
     
     def log_progress(self, current: int, total: int, message: str = ""):
         """Log progress with percentage"""
         pct = (current / total) * 100 if total > 0 else 0
-        self.logger.info(f"📈 Progress: {current}/{total} ({pct:.1f}%){' - ' + message if message else ''}")
+        self.logger.info(f" Progress: {current}/{total} ({pct:.1f}%){' - ' + message if message else ''}")
     
     def log_warning_with_count(self, message: str, warning_type: str = "GENERAL"):
         """Log warning and track count by type"""
@@ -146,13 +146,13 @@ class ExperimentLogger:
             self._warning_counts = {}
         
         self._warning_counts[warning_type] = self._warning_counts.get(warning_type, 0) + 1
-        self.logger.warning(f"⚠️  [{warning_type}] {message}")
+        self.logger.warning(f"  [{warning_type}] {message}")
     
     def log_error_with_recovery(self, error: Exception, recovery_action: str = ""):
         """Log error with recovery action"""
-        self.logger.error(f"❌ Error: {str(error)}")
+        self.logger.error(f" Error: {str(error)}")
         if recovery_action:
-            self.logger.info(f"🔧 Recovery action: {recovery_action}")
+            self.logger.info(f" Recovery action: {recovery_action}")
     
     def get_summary_stats(self) -> dict:
         """Get summary statistics from logged data"""

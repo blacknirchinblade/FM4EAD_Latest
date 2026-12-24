@@ -574,7 +574,7 @@ def main():
         summary_text += "\n\n[yellow]*** This was a dry run. Run without --dry-run to apply changes ***[/yellow]"
         console.print(Panel(summary_text, title="[yellow]Dry Run Summary[/yellow]", border_style="yellow"))
     else:
-        summary_text += "\n\n[green]✓ VUS metrics recalculated successfully![/green]\n[dim]Backup files created with .bak extension[/dim]"
+        summary_text += "\n\n[green] VUS metrics recalculated successfully![/green]\n[dim]Backup files created with .bak extension[/dim]"
         console.print(Panel(summary_text, title="[green]Success[/green]", border_style="green"))
 
 

@@ -109,8 +109,8 @@ def extract_files(base_path: Path, output_dir: Path) -> dict:
                 "experiment": parent_name,
                 "model": model_name,
                 "run_name": exp_dir.name[:50] + "..." if len(exp_dir.name) > 50 else exp_dir.name,
-                "metrics": "✅" if metrics_copied else "❌",
-                "summary": "✅" if summary_copied else "❌"
+                "metrics": "" if metrics_copied else "",
+                "summary": "" if summary_copied else ""
             })
             
         except Exception as e:

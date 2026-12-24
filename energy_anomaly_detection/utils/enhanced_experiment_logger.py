@@ -411,7 +411,7 @@ This log shows each window processed with clear indication of:
         
         # Log to console
         self.logger.warning(
-            f"🔴 MISALIGNMENT: Building {misalignment_log.building_id} | "
+            f" MISALIGNMENT: Building {misalignment_log.building_id} | "
             f"Window {misalignment_log.window_index} | "
             f"Expected {misalignment_log.expected_length} predictions, got {misalignment_log.received_length} | "
             f"Model: {misalignment_log.model_name}"
@@ -477,9 +477,9 @@ This log shows each window processed with clear indication of:
                 # Response alignment status
                 f.write(f"=== RESPONSE ALIGNMENT ===\n")
                 if response_aligned:
-                    f.write(f"  ✓ ALIGNED: Expected {expected_length} predictions, received {received_length}\n")
+                    f.write(f"   ALIGNED: Expected {expected_length} predictions, received {received_length}\n")
                 else:
-                    f.write(f"  ✗ MISALIGNED: Expected {expected_length} predictions, received {received_length}\n")
+                    f.write(f"   MISALIGNED: Expected {expected_length} predictions, received {received_length}\n")
                 f.write(f"  Predicted Anomalies: {predicted_anomaly_count}\n")
                 f.write(f"\n")
                 

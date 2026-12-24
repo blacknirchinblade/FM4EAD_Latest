@@ -39,7 +39,7 @@ def test_model(provider: str, model_name: str, api_key: str = None) -> dict:
     result = {
         'provider': provider,
         'model': model_name,
-        'status': '❌ Failed',
+        'status': ' Failed',
         'response_time': None,
         'error': None
     }
@@ -59,15 +59,15 @@ def test_model(provider: str, model_name: str, api_key: str = None) -> dict:
         content = response.get('content', '') if isinstance(response, dict) else str(response)
         
         if content and len(content) > 0:
-            result['status'] = '✅ Working'
+            result['status'] = ' Working'
             result['response_time'] = f"{elapsed:.2f}s"
             result['response_preview'] = content[:100] + "..." if len(content) > 100 else content
         else:
-            result['status'] = '⚠️ Empty'
+            result['status'] = ' Empty'
             result['error'] = 'Empty response'
             
     except Exception as e:
-        result['status'] = '❌ Failed'
+        result['status'] = ' Failed'
         result['error'] = str(e)[:80]
     
     return result
@@ -139,7 +139,7 @@ def main():
         result = test_model(provider, model, api_key)
         results.append(result)
         
-        if result['status'].startswith('✅'):
+        if result['status'].startswith(''):
             console.print(f"[green]{result['status']}[/green] ({result['response_time']})")
         else:
             console.print(f"[red]{result['status']}[/red] - {result.get('error', 'Unknown error')}")
@@ -165,7 +165,7 @@ def main():
     console.print(table)
     
     # Count results
-    working = sum(1 for r in results if r['status'].startswith('✅'))
+    working = sum(1 for r in results if r['status'].startswith(''))
     console.print(f"\n[bold]Summary:[/bold] {working}/{len(results)} models working\n")
 
 

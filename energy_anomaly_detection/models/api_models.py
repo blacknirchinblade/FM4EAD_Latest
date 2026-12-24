@@ -75,9 +75,7 @@ class APIModel(LLMInterface):
         }
     }
     
-    # =========================================================================
     # OPENROUTER FREE MODELS
-    # =========================================================================
     OPENROUTER_TEXT_MODELS = [
         "meta-llama/llama-3.1-405b-instruct:free",
     ]
@@ -113,9 +111,7 @@ class APIModel(LLMInterface):
         OPENROUTER_MOE_REASONING_MODELS
     )
     
-    # =========================================================================
     # OLLAMA LOCAL MODELS
-    # =========================================================================
     OLLAMA_TEXT_MODELS = [
         "mistral:7b",
         "qwen2.5:14b",
@@ -146,9 +142,7 @@ class APIModel(LLMInterface):
         OLLAMA_MOE_REASONING_MODELS
     )
     
-    # =========================================================================
     # GEMINI PREMIUM MODELS
-    # =========================================================================
     GEMINI_MODELS = [
         "gemini-3-flash-preview",  # Primary model for experiments
     ]

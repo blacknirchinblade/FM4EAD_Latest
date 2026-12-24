@@ -53,7 +53,7 @@ def print_header(title: str):
 
 def print_result(check: str, passed: bool, details: str = ""):
     """Print a check result"""
-    icon = "✅" if passed else "❌"
+    icon = "" if passed else ""
     print(f"{icon} {check}")
     if details:
         print(f"   └─ {details}")
@@ -106,7 +106,7 @@ def validate_imports():
         checks.append(False)
     
     try:
-        from energy_anomaly_detection.models.ollama_models import OllamaModel
+        from energy_anomaly_detection.models.ollama_models import OllamaModel, model_is_available
         print_result("OllamaModel", True)
         checks.append(True)
     except Exception as e:
@@ -194,6 +194,8 @@ def validate_data():
 
 def validate_ollama(port: int = 11434):
     """Validate Ollama connection"""
+    from energy_anomaly_detection.models.ollama_models import model_is_available
+
     print_header("3. OLLAMA CONNECTION VALIDATION")
     
     base_url = f"http://localhost:{port}"
@@ -210,7 +212,7 @@ def validate_ollama(port: int = 11434):
             return False
     except requests.exceptions.ConnectionError:
         print_result("Ollama server running", False, f"Cannot connect to {base_url}")
-        print("   ℹ️  Start Ollama with: ollama serve")
+        print("   ℹ  Start Ollama with: ollama serve")
         return False
     except Exception as e:
         print_result("Ollama server running", False, str(e))
@@ -224,12 +226,7 @@ def validate_ollama(port: int = 11434):
     missing = []
     
     for model in our_models:
-        # Check if model is available (handle tag variations)
-        model_base = model.split(':')[0] if ':' in model else model
-        is_available = any(
-            model in m or model_base in m 
-            for m in available_models
-        )
+        is_available = model_is_available(model, available_models)
         if is_available:
             available.append(model)
         else:
@@ -239,11 +236,11 @@ def validate_ollama(port: int = 11434):
                 f"{len(available)}/{len(our_models)} available")
     
     if missing:
-        print(f"   ⚠️  Missing models: {missing[:5]}...")
-        print("   ℹ️  Pull missing models with: ollama pull <model_name>")
+        print(f"     Missing models: {missing[:5]}...")
+        print("   ℹ  Pull missing models with: ollama pull <model_name>")
     
     if available:
-        print(f"   ✓ Available: {available[:5]}{'...' if len(available) > 5 else ''}")
+        print(f"    Available: {available[:5]}{'...' if len(available) > 5 else ''}")
     
     return len(available) > 0
 
@@ -588,14 +585,14 @@ def main():
     
     all_passed = True
     for check, passed in results.items():
-        icon = "✅" if passed else "❌"
+        icon = "" if passed else ""
         print(f"  {icon} {check}")
         if not passed:
             all_passed = False
     
     if all_passed:
         print("\n" + "=" * 80)
-        print("  ✅ ALL VALIDATIONS PASSED - Ready to run experiments!")
+        print("   ALL VALIDATIONS PASSED - Ready to run experiments!")
         print("=" * 80)
         print("\nNext steps:")
         print("  1. Quick test:     python run_model_screening.py --quick")
@@ -603,7 +600,7 @@ def main():
         return 0
     else:
         print("\n" + "=" * 80)
-        print("  ❌ SOME VALIDATIONS FAILED - Fix issues before running experiments")
+        print("   SOME VALIDATIONS FAILED - Fix issues before running experiments")
         print("=" * 80)
         return 1
 

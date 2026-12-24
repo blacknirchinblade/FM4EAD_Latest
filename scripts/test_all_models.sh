@@ -1,15 +1,12 @@
 #!/bin/bash
 # Author: Ganesh | Edge Intelligence Lab, IISc
-# ============================================================================
 # MODEL TESTING SCRIPT - Quick Test for All Models
-# ============================================================================
 # Tests each model with a simple 1-building, 1-window test to verify:
 # 1. Model is available/downloadable
 # 2. Model responds correctly
 # 3. Output format is parseable
 #
 # Run this BEFORE the full experiment to catch issues early
-# ============================================================================
 
 set -e
 PROJECT_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
@@ -35,9 +32,7 @@ LOG_FILE="${OUTPUT_BASE}/model_test_$(date +%Y%m%d_%H%M%S).log"
 echo "Log file: $LOG_FILE"
 echo ""
 
-# ============================================================================
 # MODEL DEFINITIONS
-# ============================================================================
 
 # Standard Text Models (Ollama)
 TEXT_MODELS=(
@@ -68,9 +63,7 @@ LARGE_MODELS=(
     "qwen2.5:32b"
 )
 
-# ============================================================================
 # TEST FUNCTIONS
-# ============================================================================
 
 test_ollama_model() {
     local model=$1
@@ -79,7 +72,7 @@ test_ollama_model() {
     model_safe="${model_safe//\//_}"
     
     echo "━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━"
-    echo "🧪 Testing: $model (technique: $prompt_technique)"
+    echo " Testing: $model (technique: $prompt_technique)"
     echo "━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━"
     
     # Build command
@@ -104,10 +97,10 @@ test_ollama_model() {
     local exit_code=$?
     
     if [ $exit_code -eq 0 ]; then
-        echo "✅ $model - PASSED"
+        echo " $model - PASSED"
         echo "$model,ollama,$prompt_technique,PASSED" >> "${OUTPUT_BASE}/test_results.csv"
     else
-        echo "❌ $model - FAILED (exit code: $exit_code)"
+        echo " $model - FAILED (exit code: $exit_code)"
         echo "$model,ollama,$prompt_technique,FAILED" >> "${OUTPUT_BASE}/test_results.csv"
     fi
     echo ""
@@ -117,9 +110,7 @@ test_ollama_model() {
 
 
 
-# ============================================================================
 # MAIN TESTING LOOP
-# ============================================================================
 
 # Initialize results file
 echo "model,provider,prompt_technique,status" > "${OUTPUT_BASE}/test_results.csv"
@@ -166,9 +157,7 @@ done
 
 
 
-# ============================================================================
 # SUMMARY
-# ============================================================================
 
 echo ""
 echo "╔════════════════════════════════════════════════════════════════════════╗"
@@ -193,9 +182,9 @@ echo "Summary: $PASSED/$TOTAL models passed"
 
 if [ "$FAILED" -gt 0 ]; then
     echo ""
-    echo "⚠️  Some models failed. Check the log for details."
+    echo "  Some models failed. Check the log for details."
     echo "   You may need to pull models first: ollama pull <model_name>"
 fi
 
 echo ""
-echo "✅ Model testing complete!"
+echo " Model testing complete!"

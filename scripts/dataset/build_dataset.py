@@ -39,14 +39,14 @@ def create_unified_dataset(
     source_file = Path(source_file) if source_file else PROJECT_ROOT / 'data' / 'final' / 'train_features_cleaned.csv'
     output_file = Path(output_file) if output_file else PROJECT_ROOT / 'data' / 'derived' / 'dataset.csv'
     output_file.parent.mkdir(parents=True, exist_ok=True)
-    logger.info(f"\n📂 Reading source data: {source_file}")
+    logger.info(f"\n Reading source data: {source_file}")
     df = pd.read_csv(source_file)
     logger.info(f"   • Total rows: {len(df):,}")
     logger.info(f"   • Total columns: {len(df.columns)}")
     logger.info(f"   • Unique buildings: {df['building_id'].nunique()}")
 
     # Extract essential columns
-    logger.info("\n🔍 Extracting essential columns...")
+    logger.info("\n Extracting essential columns...")
     essential_cols = ['building_id', 'timestamp', 'meter_reading', 'anomaly']
 
     # Check if all required columns exist
@@ -61,11 +61,11 @@ def create_unified_dataset(
     dataset['timestamp'] = pd.to_datetime(dataset['timestamp'])
 
     # Sort by building_id and timestamp
-    logger.info("📊 Sorting data by building_id and timestamp...")
+    logger.info(" Sorting data by building_id and timestamp...")
     dataset = dataset.sort_values(['building_id', 'timestamp']).reset_index(drop=True)
 
     # Data statistics
-    logger.info("\n📈 Dataset Statistics:")
+    logger.info("\n Dataset Statistics:")
     logger.info(f"   • Total records: {len(dataset):,}")
     logger.info(f"   • Unique buildings: {dataset['building_id'].nunique()}")
     logger.info(f"   • Date range: {dataset['timestamp'].min()} to {dataset['timestamp'].max()}")
@@ -78,17 +78,17 @@ def create_unified_dataset(
     logger.info(f"   • Normal records: {len(dataset) - anomaly_count:,} ({100-anomaly_pct:.2f}%)")
 
     # Check for missing values
-    logger.info("\n🔍 Checking data quality...")
+    logger.info("\n Checking data quality...")
     missing_values = dataset.isnull().sum()
     if missing_values.any():
-        logger.warning("   ⚠️  Missing values detected:")
+        logger.warning("     Missing values detected:")
         for col, count in missing_values[missing_values > 0].items():
             logger.warning(f"      - {col}: {count:,} ({count/len(dataset)*100:.2f}%)")
     else:
-        logger.info("   ✅ No missing values detected")
+        logger.info("    No missing values detected")
 
     # Per-building statistics
-    logger.info("\n🏢 Per-Building Statistics:")
+    logger.info("\n Per-Building Statistics:")
     building_stats = dataset.groupby('building_id').agg({
         'timestamp': 'count',
         'anomaly': 'sum'
@@ -101,13 +101,13 @@ def create_unified_dataset(
     logger.info(f"   • Avg anomaly rate: {building_stats['anomaly_pct'].mean():.2f}%")
 
     # Save dataset
-    logger.info(f"\n💾 Saving unified dataset: {output_file}")
+    logger.info(f"\n Saving unified dataset: {output_file}")
     dataset.to_csv(output_file, index=False)
 
     file_size_mb = Path(output_file).stat().st_size / (1024 * 1024)
     logger.info(f"   • File size: {file_size_mb:.2f} MB")
 
-    logger.info("\n✅ Dataset creation complete!")
+    logger.info("\n Dataset creation complete!")
     logger.info("="*80)
 
     return dataset

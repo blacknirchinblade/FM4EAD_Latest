@@ -25,9 +25,7 @@ import numpy as np
 from ..schemas.response_schemas import AnomalyPrediction, LLMResponseMetadata, AnomalyDetectionResponse, ParsingResult
 
 
-# ============================================================================
 # REASONING MODEL CONFIGURATION
-# ============================================================================
 # Models that use <think>...</think> tags for chain-of-thought reasoning
 # The actual answer comes AFTER the </think> tag
 REASONING_MODELS = [
@@ -73,7 +71,7 @@ class LLMInterface:
         # Detect if this is a reasoning model
         self.is_reasoning_model = self._detect_reasoning_model(model_name)
         if self.is_reasoning_model:
-            self.logger.info(f"🧠 Detected REASONING MODEL: {model_name} - will extract answer after </think> tags")
+            self.logger.info(f" Detected REASONING MODEL: {model_name} - will extract answer after </think> tags")
     
     def _detect_reasoning_model(self, model_name: str) -> bool:
         """Detect if the model is a reasoning model that uses <think> tags"""
@@ -107,9 +105,9 @@ class LLMInterface:
             thinking_content = match.group(1).strip()
             answer_content = match.group(2).strip()
             
-            self.logger.debug(f"🧠 REASONING MODEL - Extracted thinking ({len(thinking_content)} chars) and answer ({len(answer_content)} chars)")
-            self.logger.debug(f"🧠 Thinking preview: {thinking_content[:200]}..." if len(thinking_content) > 200 else f"🧠 Thinking: {thinking_content}")
-            self.logger.debug(f"🧠 Answer: {answer_content[:500]}..." if len(answer_content) > 500 else f"🧠 Answer: {answer_content}")
+            self.logger.debug(f" REASONING MODEL - Extracted thinking ({len(thinking_content)} chars) and answer ({len(answer_content)} chars)")
+            self.logger.debug(f" Thinking preview: {thinking_content[:200]}..." if len(thinking_content) > 200 else f" Thinking: {thinking_content}")
+            self.logger.debug(f" Answer: {answer_content[:500]}..." if len(answer_content) > 500 else f" Answer: {answer_content}")
             
             return answer_content, thinking_content
         
@@ -117,7 +115,7 @@ class LLMInterface:
         # Also try without closing tag (in case model didn't finish thinking)
         if '<think>' in text.lower():
             # Model started thinking but didn't finish - this is a problem
-            self.logger.warning(f"⚠️ REASONING MODEL - Found <think> but no </think> - model may have been cut off")
+            self.logger.warning(f" REASONING MODEL - Found <think> but no </think> - model may have been cut off")
             # Try to extract anything after the last <think> block
             parts = re.split(r'</?think>', text, flags=re.IGNORECASE)
             if len(parts) > 1:
@@ -155,7 +153,7 @@ class LLMInterface:
             # Use -1 or a very high value to indicate "no limit" (model's context window is the limit)
             # Most Ollama models support 32K-128K context, so we use a high value
             reasoning_tokens = 131072  # 128K - effectively no limit for most models
-            self.logger.debug(f"🧠 Reasoning model: no token limit (using {reasoning_tokens})")
+            self.logger.debug(f" Reasoning model: no token limit (using {reasoning_tokens})")
             return reasoning_tokens
         
         return base_tokens
@@ -357,14 +355,14 @@ class LLMInterface:
         Logs detailed information about what was found for debugging.
         """
         if not text or len(text.strip()) < 10:
-            self.logger.debug(f"❌ Response too short ({len(text) if text else 0} chars) to contain valid predictions")
+            self.logger.debug(f" Response too short ({len(text) if text else 0} chars) to contain valid predictions")
             return False
         
         # For reasoning models, extract the answer first
         if self.is_reasoning_model:
             answer_text, thinking_text = self._extract_reasoning_answer(text)
             if answer_text != text:
-                self.logger.debug(f"🧠 Using extracted answer from reasoning model for validation")
+                self.logger.debug(f" Using extracted answer from reasoning model for validation")
                 text = answer_text
         
         # Try multiple extraction strategies
@@ -380,16 +378,16 @@ class LLMInterface:
                 if result and len(result) > 0:
                     # Validate predictions are 0/1 values
                     if all(isinstance(x, (int, float)) and x in [0, 1] for x in result):
-                        self.logger.debug(f"✅ Valid predictions found using '{strategy_name}' strategy: {len(result)} values")
+                        self.logger.debug(f" Valid predictions found using '{strategy_name}' strategy: {len(result)} values")
                         return True
                     else:
                         invalid_values = [x for x in result if x not in [0, 1]]
-                        self.logger.debug(f"⚠️ Strategy '{strategy_name}' found {len(result)} values but some are invalid: {invalid_values[:5]}")
+                        self.logger.debug(f" Strategy '{strategy_name}' found {len(result)} values but some are invalid: {invalid_values[:5]}")
             except Exception as e:
-                self.logger.debug(f"⚠️ Strategy '{strategy_name}' failed with error: {str(e)[:100]}")
+                self.logger.debug(f" Strategy '{strategy_name}' failed with error: {str(e)[:100]}")
                 continue
         
-        self.logger.debug(f"❌ No valid predictions found in response ({len(text)} chars)")
+        self.logger.debug(f" No valid predictions found in response ({len(text)} chars)")
         return False
     
     def _extract_json_object(self, text: str) -> Optional[List[int]]:
@@ -437,7 +435,7 @@ class LLMInterface:
         if matches:
             # Take the longest match (most likely the full JSON)
             text = max(matches, key=len).strip()
-            self.logger.debug(f"📝 Removed markdown code block, extracted {len(text)} chars")
+            self.logger.debug(f" Removed markdown code block, extracted {len(text)} chars")
             return text
         
         # Strategy 2: Handle simple ``` blocks without regex
@@ -450,7 +448,7 @@ class LLMInterface:
                 if middle.lower().startswith('json'):
                     middle = middle[4:].strip()
                 if middle:
-                    self.logger.debug(f"📝 Extracted content from markdown block: {len(middle)} chars")
+                    self.logger.debug(f" Extracted content from markdown block: {len(middle)} chars")
                     return middle
             elif len(parts) == 2:
                 # Only opening ``` found - take content after it
@@ -458,7 +456,7 @@ class LLMInterface:
                 if content.lower().startswith('json'):
                     content = content[4:].strip()
                 if content:
-                    self.logger.debug(f"📝 Extracted content after opening markdown: {len(content)} chars")
+                    self.logger.debug(f" Extracted content after opening markdown: {len(content)} chars")
                     return content
         
         # Strategy 3: Look for JSON-like content anywhere in the text
@@ -467,7 +465,7 @@ class LLMInterface:
             # Remove the opening marker and any language hint
             text = re.sub(r'^```\w*\s*', '', text)
             text = text.rstrip('`').strip()
-            self.logger.debug(f"📝 Cleaned markdown markers, result: {len(text)} chars")
+            self.logger.debug(f" Cleaned markdown markers, result: {len(text)} chars")
         
         return text
     
@@ -543,41 +541,37 @@ class LLMInterface:
         if previous_errors is None:
             previous_errors = []
         
-        # ============================================================
         # COMPREHENSIVE LOGGING - START OF PARSING
-        # ============================================================
         self.logger.info(f"\n{'='*60}")
-        self.logger.info(f"🔍 PARSING RESPONSE - Building {building_id}, Attempt {attempt + 1}")
+        self.logger.info(f" PARSING RESPONSE - Building {building_id}, Attempt {attempt + 1}")
         self.logger.info(f"{'='*60}")
-        self.logger.info(f"📊 Expected length: {expected_length} predictions")
-        self.logger.info(f"📝 Raw response length: {len(response_content) if response_content else 0} chars")
+        self.logger.info(f" Expected length: {expected_length} predictions")
+        self.logger.info(f" Raw response length: {len(response_content) if response_content else 0} chars")
         
         # Log full raw response for debugging (truncate if very long)
         if response_content:
             if len(response_content) <= 1000:
-                self.logger.info(f"📄 Full raw response:\n{response_content}")
+                self.logger.info(f" Full raw response:\n{response_content}")
             else:
-                self.logger.info(f"📄 Raw response (first 500 chars):\n{response_content[:500]}")
-                self.logger.info(f"📄 Raw response (last 500 chars):\n{response_content[-500:]}")
+                self.logger.info(f" Raw response (first 500 chars):\n{response_content[:500]}")
+                self.logger.info(f" Raw response (last 500 chars):\n{response_content[-500:]}")
         else:
-            self.logger.warning(f"⚠️ Empty response received!")
+            self.logger.warning(f" Empty response received!")
         
-        # ============================================================
         # STEP 1: Handle reasoning models
-        # ============================================================
         working_content = response_content
         thinking_content = None
         
         if self.is_reasoning_model:
-            self.logger.info(f"🧠 REASONING MODEL DETECTED - Extracting answer from <think> tags")
+            self.logger.info(f" REASONING MODEL DETECTED - Extracting answer from <think> tags")
             working_content, thinking_content = self._extract_reasoning_answer(response_content)
             
             if thinking_content:
-                self.logger.info(f"🧠 Extracted thinking: {len(thinking_content)} chars")
-                self.logger.info(f"🧠 Extracted answer: {len(working_content)} chars")
-                self.logger.info(f"🧠 Answer content: {working_content[:500]}..." if len(working_content) > 500 else f"🧠 Answer content: {working_content}")
+                self.logger.info(f" Extracted thinking: {len(thinking_content)} chars")
+                self.logger.info(f" Extracted answer: {len(working_content)} chars")
+                self.logger.info(f" Answer content: {working_content[:500]}..." if len(working_content) > 500 else f" Answer content: {working_content}")
             else:
-                self.logger.info(f"🧠 No <think> tags found, using full response")
+                self.logger.info(f" No <think> tags found, using full response")
         
         try:
             # Clean and extract JSON from response
@@ -585,16 +579,16 @@ class LLMInterface:
             cleaned_json = self._extract_and_clean_json(working_content)
             
             if not cleaned_json:
-                self.logger.info(f"⚠️ No JSON structure found, trying text extraction")
+                self.logger.info(f" No JSON structure found, trying text extraction")
                 
                 # Try to extract predictions directly from text
                 predictions = self._extract_predictions_from_text(working_content)
                 if predictions:
-                    self.logger.info(f"📊 Text extraction found {len(predictions)} values: {predictions[:10]}{'...' if len(predictions) > 10 else ''}")
+                    self.logger.info(f" Text extraction found {len(predictions)} values: {predictions[:10]}{'...' if len(predictions) > 10 else ''}")
                     
                     # CRITICAL: Check if length matches EXACTLY - NO PADDING OR TRUNCATION
                     if len(predictions) == expected_length:
-                        self.logger.info(f"✅ SUCCESS: Got {len(predictions)} predictions (exact match for expected {expected_length})")
+                        self.logger.info(f" SUCCESS: Got {len(predictions)} predictions (exact match for expected {expected_length})")
                         self.logger.info(f"{'='*60}\n")
                         return ParsingResult(
                             success=True,
@@ -609,8 +603,8 @@ class LLMInterface:
                         )
                     else:
                         error_msg = f"Length mismatch: got {len(predictions)}, expected {expected_length}"
-                        self.logger.debug(f"❌ FAILED: {error_msg}")
-                        self.logger.debug(f"📊 Predictions received: {predictions}")
+                        self.logger.debug(f" FAILED: {error_msg}")
+                        self.logger.debug(f" Predictions received: {predictions}")
                         self.logger.info(f"{'='*60}\n")
                         return ParsingResult(
                             success=False,
@@ -624,7 +618,7 @@ class LLMInterface:
                             error_feedback=self._generate_error_feedback([error_msg], expected_length, attempt)
                         )
                 
-                self.logger.warning(f"❌ No valid JSON or prediction list found in response")
+                self.logger.warning(f" No valid JSON or prediction list found in response")
                 self.logger.info(f"{'='*60}\n")
                 return ParsingResult(
                     success=False,
@@ -639,10 +633,10 @@ class LLMInterface:
                 )
             
             # Log the cleaned JSON
-            self.logger.info(f"📦 Cleaned JSON type: {type(cleaned_json).__name__}")
+            self.logger.info(f" Cleaned JSON type: {type(cleaned_json).__name__}")
             actual_list_length = None  # Track actual length for error feedback
             if isinstance(cleaned_json, dict):
-                self.logger.info(f"📦 JSON keys: {list(cleaned_json.keys())}")
+                self.logger.info(f" JSON keys: {list(cleaned_json.keys())}")
                 for key, value in cleaned_json.items():
                     if isinstance(value, list):
                         self.logger.info(f"   - {key}: list with {len(value)} items")
@@ -663,14 +657,14 @@ class LLMInterface:
             if isinstance(cleaned_json, dict) and 'explanations' in cleaned_json:
                 explanations = cleaned_json.get('explanations', [])
                 if explanations:
-                    self.logger.info(f"📝 Extracted {len(explanations)} explanations")
+                    self.logger.info(f" Extracted {len(explanations)} explanations")
             
             if predictions:
-                self.logger.info(f"📊 Extracted {len(predictions)} predictions: {predictions[:10]}{'...' if len(predictions) > 10 else ''}")
+                self.logger.info(f" Extracted {len(predictions)} predictions: {predictions[:10]}{'...' if len(predictions) > 10 else ''}")
                 
                 # CRITICAL: Check if length matches EXACTLY - NO PADDING OR TRUNCATION
                 if len(predictions) == expected_length:
-                    self.logger.info(f"✅ SUCCESS: Got {len(predictions)} predictions (exact match for expected {expected_length})")
+                    self.logger.info(f" SUCCESS: Got {len(predictions)} predictions (exact match for expected {expected_length})")
                     self.logger.info(f"{'='*60}\n")
                     return ParsingResult(
                         success=True,
@@ -686,8 +680,8 @@ class LLMInterface:
                     )
                 else:
                     error_msg = f"Prediction length mismatch: got {len(predictions)}, expected {expected_length}"
-                    self.logger.warning(f"❌ FAILED: {error_msg}")
-                    self.logger.info(f"📊 Full predictions received: {predictions}")
+                    self.logger.warning(f" FAILED: {error_msg}")
+                    self.logger.info(f" Full predictions received: {predictions}")
                     self.logger.info(f"{'='*60}\n")
                     
                     return ParsingResult(
@@ -705,7 +699,7 @@ class LLMInterface:
                 # No predictions extracted - check if it was due to length mismatch
                 if actual_list_length is not None and actual_list_length != expected_length:
                     error_msg = f"Prediction length mismatch: got {actual_list_length}, expected {expected_length}"
-                    self.logger.warning(f"❌ FAILED: {error_msg}")
+                    self.logger.warning(f" FAILED: {error_msg}")
                     self.logger.info(f"{'='*60}\n")
                     return ParsingResult(
                         success=False,
@@ -719,7 +713,7 @@ class LLMInterface:
                         error_feedback=self._generate_error_feedback([error_msg], expected_length, attempt)
                     )
                 else:
-                    self.logger.debug(f"❌ No valid predictions extracted from JSON structure")
+                    self.logger.debug(f" No valid predictions extracted from JSON structure")
                     self.logger.debug(f"{'='*60}\n")
                     return ParsingResult(
                         success=False,
@@ -735,10 +729,10 @@ class LLMInterface:
                     
         except Exception as e:
             error_msg = f"Unexpected parsing error: {str(e)}"
-            self.logger.error(f"💥 EXCEPTION during parsing: {error_msg}")
-            self.logger.error(f"💥 Exception type: {type(e).__name__}")
+            self.logger.error(f" EXCEPTION during parsing: {error_msg}")
+            self.logger.error(f" Exception type: {type(e).__name__}")
             import traceback
-            self.logger.error(f"💥 Traceback:\n{traceback.format_exc()}")
+            self.logger.error(f" Traceback:\n{traceback.format_exc()}")
             self.logger.info(f"{'='*60}\n")
             return ParsingResult(
                 success=False,
@@ -835,10 +829,10 @@ ERROR DETECTED: Your response could not be parsed successfully.
         - Various JSON formatting issues
         """
         if not text or not isinstance(text, str):
-            self.logger.debug("📦 _extract_and_clean_json: Empty or non-string input")
+            self.logger.debug(" _extract_and_clean_json: Empty or non-string input")
             return None
         
-        self.logger.debug(f"📦 JSON extraction starting with {len(text)} chars")
+        self.logger.debug(f" JSON extraction starting with {len(text)} chars")
         original_text = text
         
         # Step 1: Remove common LLM artifacts and formatting
@@ -846,7 +840,7 @@ ERROR DETECTED: Your response could not be parsed successfully.
         
         # Handle markdown code blocks first (common in your outputs)
         if text.startswith('```json') or text.startswith('```'):
-            self.logger.debug("📦 Found markdown code block at start")
+            self.logger.debug(" Found markdown code block at start")
             # Extract content between triple backticks
             parts = text.split('```')
             if len(parts) >= 3:
@@ -855,7 +849,7 @@ ERROR DETECTED: Your response could not be parsed successfully.
                 # Remove leading "json" if present
                 if text.lower().startswith('json'):
                     text = text[4:].strip()
-                self.logger.debug(f"📦 Extracted from markdown: {len(text)} chars")
+                self.logger.debug(f" Extracted from markdown: {len(text)} chars")
         elif "```" in text:
             # Handle cases where backticks are embedded in text
             start_marker = text.find('```')
@@ -864,7 +858,7 @@ ERROR DETECTED: Your response could not be parsed successfully.
                 text = text[start_marker + 3:end_marker].strip()
                 if text.lower().startswith('json'):
                     text = text[4:].strip()
-                self.logger.debug(f"📦 Extracted from embedded markdown: {len(text)} chars")
+                self.logger.debug(f" Extracted from embedded markdown: {len(text)} chars")
         
         # Step 2: Handle newlines and carriage returns
         text = text.replace('\r', ' ')
@@ -872,7 +866,7 @@ ERROR DETECTED: Your response could not be parsed successfully.
         text = text.replace('\\n', ' ')  # Handle escaped newlines
         text = re.sub(r'\s+', ' ', text)  # Collapse multiple spaces
         
-        self.logger.debug(f"📦 After cleaning whitespace: {len(text)} chars")
+        self.logger.debug(f" After cleaning whitespace: {len(text)} chars")
         
         # Step 3: Find JSON-like content
         json_start = -1
@@ -885,8 +879,8 @@ ERROR DETECTED: Your response could not be parsed successfully.
                 break
         
         if json_start == -1:
-            self.logger.debug(f"📦 No JSON start character ({{ or [) found in text")
-            self.logger.debug(f"📦 Text preview: {text[:200]}..." if len(text) > 200 else f"📦 Text: {text}")
+            self.logger.debug(f" No JSON start character ({{ or [) found in text")
+            self.logger.debug(f" Text preview: {text[:200]}..." if len(text) > 200 else f" Text: {text}")
             return None
         
         # Look for closing brace or bracket from the end
@@ -916,33 +910,33 @@ ERROR DETECTED: Your response could not be parsed successfully.
                         break
         
         if json_end == -1:
-            self.logger.debug("📦 No JSON end found in response - trying bracket counting")
+            self.logger.debug(" No JSON end found in response - trying bracket counting")
             return None
         
         json_str = text[json_start:json_end]
-        self.logger.debug(f"📦 Extracted JSON string ({len(json_str)} chars): {json_str[:200]}{'...' if len(json_str) > 200 else ''}")
+        self.logger.debug(f" Extracted JSON string ({len(json_str)} chars): {json_str[:200]}{'...' if len(json_str) > 200 else ''}")
         
         # Step 4: Fix common JSON issues from your specific outputs
         json_str = self._fix_common_json_issues_from_actual_outputs(json_str)
-        self.logger.debug(f"📦 After fixing common issues ({len(json_str)} chars)")
+        self.logger.debug(f" After fixing common issues ({len(json_str)} chars)")
         
         try:
             parsed_json = json.loads(json_str)
-            self.logger.debug(f"📦 Successfully parsed JSON: {type(parsed_json).__name__}")
+            self.logger.debug(f" Successfully parsed JSON: {type(parsed_json).__name__}")
             return parsed_json
         except json.JSONDecodeError as e:
-            self.logger.debug(f"📦 JSON decode error: {str(e)}")
-            self.logger.debug(f"📦 Attempting repair...")
+            self.logger.debug(f" JSON decode error: {str(e)}")
+            self.logger.debug(f" Attempting repair...")
             # Try to repair and parse again
             fixed_json = self._repair_incomplete_json_from_actual_outputs(json_str)
             if fixed_json:
                 try:
                     result = json.loads(fixed_json)
-                    self.logger.debug(f"📦 Successfully parsed after repair")
+                    self.logger.debug(f" Successfully parsed after repair")
                     return result
                 except Exception as repair_error:
-                    self.logger.debug(f"📦 Repair failed: {repair_error}")
-            self.logger.debug(f"📦 Falling back to array extraction")
+                    self.logger.debug(f" Repair failed: {repair_error}")
+            self.logger.debug(f" Falling back to array extraction")
             return self._extract_prediction_array_fallback(text)
     
     def _fix_common_json_issues_from_actual_outputs(self, json_str: str) -> str:
@@ -1068,7 +1062,7 @@ ERROR DETECTED: Your response could not be parsed successfully.
         """
         # Handle direct list response (common from DeepSeek and other reasoning models)
         if isinstance(json_data, list):
-            self.logger.debug(f"📊 _extract_predictions_from_json: Input is a direct list with {len(json_data)} items")
+            self.logger.debug(f" _extract_predictions_from_json: Input is a direct list with {len(json_data)} items")
             cleaned_predictions = []
             for idx, item in enumerate(json_data):
                 try:
@@ -1077,21 +1071,21 @@ ERROR DETECTED: Your response could not be parsed successfully.
                     else:
                         cleaned_predictions.append(1 if float(item) > 0.5 else 0)
                 except (ValueError, TypeError) as e:
-                    self.logger.debug(f"📊 Skipped item at index {idx}: {item} ({e})")
+                    self.logger.debug(f" Skipped item at index {idx}: {item} ({e})")
                     continue
             
             if len(cleaned_predictions) == expected_length:
-                self.logger.debug(f"✅ Direct list matches expected length! Returning {len(cleaned_predictions)} predictions")
+                self.logger.debug(f" Direct list matches expected length! Returning {len(cleaned_predictions)} predictions")
                 return cleaned_predictions
             else:
-                self.logger.debug(f"❌ Direct list length mismatch: got {len(cleaned_predictions)}, expected {expected_length}")
+                self.logger.debug(f" Direct list length mismatch: got {len(cleaned_predictions)}, expected {expected_length}")
                 return None
         
         if not isinstance(json_data, dict):
-            self.logger.debug(f"📊 _extract_predictions_from_json: Input is not a dict or list ({type(json_data).__name__})")
+            self.logger.debug(f" _extract_predictions_from_json: Input is not a dict or list ({type(json_data).__name__})")
             return None
         
-        self.logger.debug(f"📊 Looking for predictions in JSON with keys: {list(json_data.keys())}")
+        self.logger.debug(f" Looking for predictions in JSON with keys: {list(json_data.keys())}")
         
         # Try different key patterns
         key_patterns = [
@@ -1105,10 +1099,10 @@ ERROR DETECTED: Your response could not be parsed successfully.
         for key in key_patterns:
             if key in json_data:
                 value = json_data[key]
-                self.logger.debug(f"📊 Found key '{key}' with value type: {type(value).__name__}")
+                self.logger.debug(f" Found key '{key}' with value type: {type(value).__name__}")
                 
                 if isinstance(value, list):
-                    self.logger.debug(f"📊 List has {len(value)} items")
+                    self.logger.debug(f" List has {len(value)} items")
                     
                     # Validate and clean the list - NO LENGTH ADJUSTMENTS
                     cleaned_predictions = []
@@ -1134,35 +1128,35 @@ ERROR DETECTED: Your response could not be parsed successfully.
                         except (ValueError, TypeError) as e:
                             # If conversion fails, skip this item
                             skipped_items += 1
-                            self.logger.debug(f"📊 Skipped item at index {idx}: {item} ({e})")
+                            self.logger.debug(f" Skipped item at index {idx}: {item} ({e})")
                             continue
                     
                     if skipped_items > 0:
-                        self.logger.debug(f"📊 Skipped {skipped_items} non-numeric items")
+                        self.logger.debug(f" Skipped {skipped_items} non-numeric items")
                     
-                    self.logger.debug(f"📊 Cleaned predictions: {len(cleaned_predictions)} items (expected {expected_length})")
+                    self.logger.debug(f" Cleaned predictions: {len(cleaned_predictions)} items (expected {expected_length})")
                     
                     # CRITICAL: Return predictions ONLY if they have the correct length
                     if len(cleaned_predictions) == expected_length:
-                        self.logger.debug(f"✅ Length matches! Returning predictions")
+                        self.logger.debug(f" Length matches! Returning predictions")
                         return cleaned_predictions
                     else:
                         # Length mismatch - log details and return None
-                        self.logger.debug(f"❌ Length mismatch: got {len(cleaned_predictions)}, expected {expected_length}")
-                        self.logger.debug(f"📊 Full list received: {cleaned_predictions}")
+                        self.logger.debug(f" Length mismatch: got {len(cleaned_predictions)}, expected {expected_length}")
+                        self.logger.debug(f" Full list received: {cleaned_predictions}")
                         return None
         
         # If we get here, try to find any list of numbers in the JSON
-        self.logger.debug(f"📊 Standard keys not found, searching all keys for numeric lists")
+        self.logger.debug(f" Standard keys not found, searching all keys for numeric lists")
         for key, value in json_data.items():
             if isinstance(value, list):
                 numeric_values = [v for v in value if isinstance(v, (int, float))]
-                self.logger.debug(f"📊 Key '{key}' has list with {len(numeric_values)} numeric values")
+                self.logger.debug(f" Key '{key}' has list with {len(numeric_values)} numeric values")
                 if len(numeric_values) == expected_length:  # EXACT MATCH REQUIRED
-                    self.logger.debug(f"✅ Found matching list under key '{key}'")
+                    self.logger.debug(f" Found matching list under key '{key}'")
                     return [1 if float(v) > 0.5 else 0 for v in numeric_values]
         
-        self.logger.debug(f"❌ No valid predictions found in JSON")
+        self.logger.debug(f" No valid predictions found in JSON")
         return None
     
     def create_response_object(self, building_id: int, predictions: List[int], 
@@ -1223,7 +1217,7 @@ ERROR DETECTED: Your response could not be parsed successfully.
         if full_dataset_dir.exists() and full_dataset_dir.is_dir():
             csv_files = list(full_dataset_dir.glob("*.csv"))
             if csv_files:
-                self.logger.info(f"✅ Detected full_dataset format at {full_dataset_dir}")
+                self.logger.info(f" Detected full_dataset format at {full_dataset_dir}")
                 self.logger.info(f"Found {len(csv_files)} CSV files in full_dataset directory")
                 return "full_dataset", full_dataset_dir
         
@@ -1232,7 +1226,7 @@ ERROR DETECTED: Your response could not be parsed successfully.
         train_features_csv = data_dir / "train_features.csv"
         
         if train_csv.exists() and train_features_csv.exists():
-            self.logger.info(f"✅ Detected legacy dataset format with files: {train_csv}, {train_features_csv}")
+            self.logger.info(f" Detected legacy dataset format with files: {train_csv}, {train_features_csv}")
             return "legacy", data_dir
         
         # No valid format found
@@ -1278,7 +1272,7 @@ ERROR DETECTED: Your response could not be parsed successfully.
                 if missing_columns:
                     raise ValueError(f"Missing required columns in full dataset: {missing_columns}")
                 
-                self.logger.info(f"✅ Successfully loaded full dataset with {len(df)} records and {len(df['building_id'].unique())} buildings")
+                self.logger.info(f" Successfully loaded full dataset with {len(df)} records and {len(df['building_id'].unique())} buildings")
                 return self._validate_and_preprocess_data(df)
             
             else:  # legacy format
@@ -1310,7 +1304,7 @@ ERROR DETECTED: Your response could not be parsed successfully.
                 # Sort by building_id and timestamp
                 merged_df = merged_df.sort_values(['building_id', 'timestamp']).reset_index(drop=True)
                 
-                self.logger.info(f"✅ Successfully loaded legacy dataset with {len(merged_df)} records and {len(merged_df['building_id'].unique())} buildings")
+                self.logger.info(f" Successfully loaded legacy dataset with {len(merged_df)} records and {len(merged_df['building_id'].unique())} buildings")
                 return self._validate_and_preprocess_data(merged_df)
                 
         except Exception as e:
@@ -1368,9 +1362,9 @@ ERROR DETECTED: Your response could not be parsed successfully.
         total_records = len(df)
         anomaly_ratio = df['anomaly'].mean()
         
-        self.logger.info(f"✅ Data validation passed. Dataset contains {total_records:,} records from {total_buildings} buildings")
-        self.logger.info(f"📊 Global anomaly ratio: {anomaly_ratio:.4f}")
-        self.logger.info(f"📅 Date range: {df['timestamp'].min()} to {df['timestamp'].max()}")
+        self.logger.info(f" Data validation passed. Dataset contains {total_records:,} records from {total_buildings} buildings")
+        self.logger.info(f" Global anomaly ratio: {anomaly_ratio:.4f}")
+        self.logger.info(f" Date range: {df['timestamp'].min()} to {df['timestamp'].max()}")
         
         return df
 
@@ -1453,7 +1447,7 @@ ERROR DETECTED: Your response could not be parsed successfully.
             if len(excluded_periods) > 5:
                 self.logger.debug(f"... and {len(excluded_periods) - 5} more excluded periods")
         
-        self.logger.info(f"✅ Created {created_windows} valid windows of size {window_size_hours} hours")
+        self.logger.info(f" Created {created_windows} valid windows of size {window_size_hours} hours")
         return windows
 
 

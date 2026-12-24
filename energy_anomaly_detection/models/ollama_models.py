@@ -24,6 +24,17 @@ def get_ollama_base_url() -> str:
     return f"{base}/api/generate"
 
 
+def model_is_available(model_name: str, available_models: List[str]) -> bool:
+    """Match exact Ollama model names, defaulting an omitted tag to ``latest``."""
+    requested = model_name.strip().lower()
+    available = {name.strip().lower() for name in available_models}
+    if requested in available:
+        return True
+    if ":" not in requested:
+        return f"{requested}:latest" in available
+    return False
+
+
 class OllamaModel(LLMInterface):
     """Interface for Ollama local LLMs with Pydantic validation"""
     

@@ -41,7 +41,7 @@ class EnhancedExperimentLogger:
             validation_results: Dict with validation metrics
         """
         self.logger.info("\n" + "="*80)
-        self.logger.info("📊 DATA VALIDATION RESULTS")
+        self.logger.info(" DATA VALIDATION RESULTS")
         self.logger.info("="*80)
         
         total_records = validation_results.get('total_records', 0)
@@ -57,26 +57,26 @@ class EnhancedExperimentLogger:
         expected_daily_windows = 365 * n_buildings
         
         if total_records == expected_hourly:
-            self.logger.info(f"  ✅ Record count matches expected (hourly): {expected_hourly:,}")
+            self.logger.info(f"   Record count matches expected (hourly): {expected_hourly:,}")
         else:
             diff = abs(total_records - expected_hourly)
-            self.logger.warning(f"  ⚠️  Record count mismatch: {diff:,} records difference")
+            self.logger.warning(f"    Record count mismatch: {diff:,} records difference")
         
         self.logger.info(f"  Expected daily windows (365 * {n_buildings}): {expected_daily_windows:,}")
         
         # Per-building consistency
         if validation_results.get('consistent_buildings', True):
-            self.logger.info(f"  ✅ All buildings have consistent record counts")
+            self.logger.info(f"   All buildings have consistent record counts")
         else:
             inconsistent = validation_results.get('inconsistent_building_ids', [])
-            self.logger.warning(f"  ⚠️  Inconsistent buildings: {inconsistent[:10]}")
+            self.logger.warning(f"    Inconsistent buildings: {inconsistent[:10]}")
         
         # Missing buildings
         missing = validation_results.get('missing_buildings', [])
         if not missing:
-            self.logger.info(f"  ✅ All expected buildings present")
+            self.logger.info(f"   All expected buildings present")
         else:
-            self.logger.error(f"  ❌ Missing buildings: {missing}")
+            self.logger.error(f"   Missing buildings: {missing}")
         
         self.logger.info("="*80 + "\n")
     
@@ -104,7 +104,7 @@ class EnhancedExperimentLogger:
         
         # Log progress
         self.logger.info(
-            f"🔄 Building {building_id}: {current}/{total} ({pct:.1f}%) | "
+            f" Building {building_id}: {current}/{total} ({pct:.1f}%) | "
             f"Elapsed: {elapsed:.1f}s | ETA: {eta}"
         )
         
@@ -140,7 +140,7 @@ class EnhancedExperimentLogger:
             'timestamp': datetime.now().isoformat()
         })
         
-        status = "✅ SUCCESS" if success else "❌ FAILED"
+        status = " SUCCESS" if success else " FAILED"
         retry_info = f" (retries: {retry_count})" if retry_count > 0 else ""
         
         self.logger.debug(
@@ -184,7 +184,7 @@ class EnhancedExperimentLogger:
             success_rate = (self.api_call_stats['success'] / 
                           self.api_call_stats['total'] * 100)
             self.logger.info(
-                f"📞 API Success Rate: {success_rate:.1f}% "
+                f" API Success Rate: {success_rate:.1f}% "
                 f"({self.api_call_stats['success']}/{self.api_call_stats['total']})"
             )
     
@@ -208,14 +208,14 @@ class EnhancedExperimentLogger:
         self.memory_snapshots.append(snapshot)
         
         self.logger.debug(
-            f"💾 Memory: {memory_mb:.1f} MB | CPU: {cpu_percent:.1f}%"
+            f" Memory: {memory_mb:.1f} MB | CPU: {cpu_percent:.1f}%"
             f"{' - ' + context if context else ''}"
         )
         
         # Warn if memory is high
         if memory_mb > 4096:  # > 4GB
             self.logger.warning(
-                f"⚠️  High memory usage: {memory_mb:.1f} MB"
+                f"  High memory usage: {memory_mb:.1f} MB"
             )
     
     def log_retry_attempt(self, building_id: int, window_idx: int, 
@@ -241,7 +241,7 @@ class EnhancedExperimentLogger:
         })
         
         self.logger.warning(
-            f"🔄 Retry {attempt}/{max_attempts} - Building {building_id} "
+            f" Retry {attempt}/{max_attempts} - Building {building_id} "
             f"Window {window_idx}: {reason}"
         )
     
@@ -252,11 +252,11 @@ class EnhancedExperimentLogger:
         duration = datetime.now() - self.start_time
         
         self.logger.info("\n" + "="*80)
-        self.logger.info("📋 EXPERIMENT SUMMARY")
+        self.logger.info(" EXPERIMENT SUMMARY")
         self.logger.info("="*80)
         
         # Duration
-        self.logger.info(f"\n⏱️  Duration: {duration}")
+        self.logger.info(f"\n⏱  Duration: {duration}")
         self.logger.info(f"  Total seconds: {duration.total_seconds():.2f}s")
         
         # Window statistics
@@ -265,7 +265,7 @@ class EnhancedExperimentLogger:
             successful_windows = sum(1 for w in self.window_timings if w['success'])
             avg_duration = sum(w['duration'] for w in self.window_timings) / total_windows
             
-            self.logger.info(f"\n📊 Window Processing:")
+            self.logger.info(f"\n Window Processing:")
             self.logger.info(f"  Total windows: {total_windows}")
             self.logger.info(f"  Successful: {successful_windows} ({successful_windows/total_windows*100:.1f}%)")
             self.logger.info(f"  Failed: {total_windows - successful_windows}")
@@ -275,7 +275,7 @@ class EnhancedExperimentLogger:
         if self.api_call_stats['total'] > 0:
             success_rate = (self.api_call_stats['success'] / 
                           self.api_call_stats['total'] * 100)
-            self.logger.info(f"\n📞 API Call Statistics:")
+            self.logger.info(f"\n API Call Statistics:")
             self.logger.info(f"  Total calls: {self.api_call_stats['total']}")
             self.logger.info(f"  Successful: {self.api_call_stats['success']}")
             self.logger.info(f"  Failed: {self.api_call_stats['failure']}")
@@ -283,7 +283,7 @@ class EnhancedExperimentLogger:
         
         # Error summary
         if self.error_counts:
-            self.logger.info(f"\n❌ Error Summary:")
+            self.logger.info(f"\n Error Summary:")
             for error_type, count in sorted(self.error_counts.items(), 
                                           key=lambda x: x[1], reverse=True):
                 self.logger.info(f"  {error_type}: {count}")
@@ -291,7 +291,7 @@ class EnhancedExperimentLogger:
         # Retry summary
         if self.retry_stats:
             total_retries = sum(len(attempts) for attempts in self.retry_stats.values())
-            self.logger.info(f"\n🔄 Retry Summary:")
+            self.logger.info(f"\n Retry Summary:")
             self.logger.info(f"  Windows requiring retries: {len(self.retry_stats)}")
             self.logger.info(f"  Total retry attempts: {total_retries}")
         
@@ -299,7 +299,7 @@ class EnhancedExperimentLogger:
         if self.memory_snapshots:
             avg_memory = sum(s['memory_mb'] for s in self.memory_snapshots) / len(self.memory_snapshots)
             max_memory = max(s['memory_mb'] for s in self.memory_snapshots)
-            self.logger.info(f"\n💾 Memory Usage:")
+            self.logger.info(f"\n Memory Usage:")
             self.logger.info(f"  Average: {avg_memory:.1f} MB")
             self.logger.info(f"  Peak: {max_memory:.1f} MB")
         
@@ -346,4 +346,4 @@ class EnhancedExperimentLogger:
         with open(log_file, 'w') as f:
             json.dump(detailed_logs, f, indent=2)
         
-        self.logger.info(f"📝 Detailed logs saved to: {log_file}")
+        self.logger.info(f" Detailed logs saved to: {log_file}")

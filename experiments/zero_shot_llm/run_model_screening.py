@@ -75,9 +75,7 @@ from energy_anomaly_detection.models.ollama_models import OllamaModel
 from energy_anomaly_detection.prompts.prompt_builder import PromptBuilder
 
 
-# ============================================================================
 # HELPER FUNCTIONS
-# ============================================================================
 
 def select_windows_with_anomalies(
     building_data: pd.DataFrame,
@@ -171,9 +169,7 @@ def calculate_metrics(true_labels: List[int], predictions: List[int]) -> Dict:
     }
 
 
-# ============================================================================
 # MAIN SCREENING FUNCTION
-# ============================================================================
 
 def run_model_screening(
     models: List[str],
@@ -241,7 +237,7 @@ def run_model_screening(
     logger.experiment_start(config)
     
     # Load data
-    logger.logger.info("\n📂 Loading data...")
+    logger.logger.info("\n Loading data...")
     data_dir = PROJECT_ROOT / "data" / "final"
     data_loader = DataLoader(data_dir=data_dir, logger=logger.logger)
     
@@ -253,7 +249,7 @@ def run_model_screening(
     logger.logger.info("   Loaded %d records, %d buildings", len(train_data), train_data['building_id'].nunique())
     
     # Select buildings with sufficient anomalies
-    logger.logger.info("\n🏢 Selecting buildings with anomalies...")
+    logger.logger.info("\n Selecting buildings with anomalies...")
     building_stats = train_data.groupby('building_id').agg({
         'anomaly': ['mean', 'sum', 'count']
     })
@@ -275,7 +271,7 @@ def run_model_screening(
     logger.logger.info("   Selected %d buildings: %s", len(selected_buildings), selected_buildings[:10])
     
     # Prepare windows for each building
-    logger.logger.info("\n🪟 Preparing windows for each building...")
+    logger.logger.info("\n Preparing windows for each building...")
     building_windows = {}
     for bid in selected_buildings:
         bdata = train_data[train_data['building_id'] == bid]
@@ -532,7 +528,7 @@ def run_model_screening(
     
     # Print ranked results
     print("\n" + "=" * 100)
-    print("📊 MODEL RANKING BY F1 SCORE")
+    print(" MODEL RANKING BY F1 SCORE")
     print("=" * 100)
     
     # Create ranking dataframe
@@ -557,7 +553,7 @@ def run_model_screening(
     # Save ranking
     ranking_file = logger.get_run_directory() / "model_ranking.csv"
     df_ranking.to_csv(ranking_file, index=False)
-    print(f"\n✓ Ranking saved to: {ranking_file}")
+    print(f"\n Ranking saved to: {ranking_file}")
     
     return {
         'results': [asdict(r) for r in all_results],
@@ -566,9 +562,7 @@ def run_model_screening(
     }
 
 
-# ============================================================================
 # MAIN ENTRY POINT
-# ============================================================================
 
 def main():
     parser = argparse.ArgumentParser(
@@ -645,13 +639,13 @@ Examples:
         models = ['llama3:8b', 'mistral:latest', 'deepseek-r1:8b']
         num_buildings = 3
         windows_per_building = 3
-        print("🚀 Running QUICK test mode")
+        print(" Running QUICK test mode")
     elif args.standard:
         # Standard screening config
         models = get_all_model_names()
         num_buildings = 10
         windows_per_building = 5
-        print("🚀 Running STANDARD screening mode")
+        print(" Running STANDARD screening mode")
     else:
         # Custom config
         if args.models:
@@ -662,7 +656,7 @@ Examples:
             models = ['llama3:8b', 'mistral:latest', 'deepseek-r1:8b', 'phi4-reasoning:14b', 'gemma3:12b']
         num_buildings = args.buildings
         windows_per_building = args.windows
-        print(f"🚀 Running CUSTOM screening: {len(models)} models, {num_buildings} buildings, {windows_per_building} windows")
+        print(f" Running CUSTOM screening: {len(models)} models, {num_buildings} buildings, {windows_per_building} windows")
     
     # Parse feature modes
     mode_mapping = {
@@ -701,7 +695,7 @@ Examples:
     
     # Final output
     print("\n" + "=" * 100)
-    print("✅ SCREENING COMPLETE")
+    print(" SCREENING COMPLETE")
     print("=" * 100)
     print(f"Output directory: {results['output_dir']}")
     
