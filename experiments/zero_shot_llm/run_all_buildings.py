@@ -80,7 +80,7 @@ load_dotenv()
 
 from energy_anomaly_detection.data.data_loader import DataLoader
 from energy_anomaly_detection.data.temporal_filter import TemporalFilter
-from energy_anomaly_detection.models.ollama_models import OllamaModel
+from energy_anomaly_detection.models.ollama_models import OllamaModel, model_is_available
 from energy_anomaly_detection.models.api_models import APIModel
 from energy_anomaly_detection.prompts.prompt_builder import PromptBuilder
 from energy_anomaly_detection.utils.enhanced_experiment_logger import (
@@ -98,9 +98,7 @@ from energy_anomaly_detection.evaluation.advanced_metrics import (
 from config import TEMPERATURE_BASE, TEMPERATURE_COT, PromptTechnique
 
 
-# ============================================================================
 # METRIC FORMATTING UTILITIES
-# ============================================================================
 # Evaluation metrics use 4 decimal places for display
 # Other numerical values keep full precision
 
@@ -166,9 +164,7 @@ def format_row_metrics(row: Dict[str, Any]) -> Dict[str, Any]:
     return {k: format_metric_value(v, k) for k, v in row.items()}
 
 
-# ============================================================================
 # OLLAMA MANAGEMENT FUNCTIONS (AUTOMATIC - NO ARGUMENTS NEEDED)
-# ============================================================================
 
 # Support custom Ollama port via OLLAMA_HOST environment variable
 # Example: OLLAMA_HOST=localhost:11435 python run_all_buildings.py ...
@@ -236,7 +232,7 @@ def get_available_models(port: int = OLLAMA_PORT) -> List[str]:
 
 def stop_ollama() -> bool:
     """Stop all Ollama instances and free GPU memory"""
-    print("🛑 Stopping existing Ollama instances...", end=' ', flush=True)
+    print(" Stopping existing Ollama instances...", end=' ', flush=True)
     try:
         subprocess.run(['pkill', '-9', '-f', 'ollama'], capture_output=True, timeout=10)
         time.sleep(2)
@@ -244,20 +240,20 @@ def stop_ollama() -> bool:
         if check.returncode == 0:
             subprocess.run(['pkill', '-9', 'ollama'], capture_output=True)
             time.sleep(2)
-        print("✅")
+        print("")
         return True
     except Exception as e:
-        print(f"⚠️ ({e})")
+        print(f" ({e})")
         return False
 
 
 def start_ollama(port: int = OLLAMA_PORT) -> bool:
     """Start Ollama server with optimized settings"""
     if check_ollama_running(port):
-        print(f"✅ Ollama already running on port {port}")
+        print(f" Ollama already running on port {port}")
         return True
     
-    print(f"🚀 Starting Ollama on port {port}...", end=' ', flush=True)
+    print(f" Starting Ollama on port {port}...", end=' ', flush=True)
     
     env = os.environ.copy()
     env['OLLAMA_HOST'] = f'0.0.0.0:{port}'
@@ -276,25 +272,24 @@ def start_ollama(port: int = OLLAMA_PORT) -> bool:
         for _ in range(30):
             time.sleep(1)
             if check_ollama_running(port):
-                print("✅")
+                print("")
                 return True
         
-        print("❌ (timeout)")
+        print(" (timeout)")
         return False
     except Exception as e:
-        print(f"❌ ({e})")
+        print(f" ({e})")
         return False
 
 
 def pull_model(model_name: str, port: int = OLLAMA_PORT) -> bool:
     """Pull/download a model if not already available"""
     available = get_available_models(port)
-    model_base = model_name.split(':')[0] if ':' in model_name else model_name
-    if any(model_name in m or model_base in m for m in available):
-        print(f"✅ Model {model_name} already available")
+    if model_is_available(model_name, available):
+        print(f" Model {model_name} already available")
         return True
     
-    print(f"📥 Pulling model {model_name}...", flush=True)
+    print(f" Pulling model {model_name}...", flush=True)
     env = os.environ.copy()
     env['OLLAMA_HOST'] = f'localhost:{port}'
     
@@ -307,22 +302,22 @@ def pull_model(model_name: str, port: int = OLLAMA_PORT) -> bool:
             timeout=600
         )
         if result.returncode == 0:
-            print(f"✅ Model {model_name} pulled successfully")
+            print(f" Model {model_name} pulled successfully")
             return True
         else:
-            print(f"❌ Failed to pull model: {result.stderr}")
+            print(f" Failed to pull model: {result.stderr}")
             return False
     except subprocess.TimeoutExpired:
-        print(f"❌ Timeout pulling model {model_name}")
+        print(f" Timeout pulling model {model_name}")
         return False
     except Exception as e:
-        print(f"❌ Error pulling model: {e}")
+        print(f" Error pulling model: {e}")
         return False
 
 
 def warm_up_model(model_name: str, port: int = OLLAMA_PORT) -> bool:
     """Warm up model by sending a simple request"""
-    print(f"🔥 Warming up {model_name}...", end=' ', flush=True)
+    print(f" Warming up {model_name}...", end=' ', flush=True)
     try:
         response = requests.post(
             f"http://localhost:{port}/api/generate",
@@ -335,13 +330,13 @@ def warm_up_model(model_name: str, port: int = OLLAMA_PORT) -> bool:
             timeout=120
         )
         if response.status_code == 200:
-            print("✅")
+            print("")
             return True
         else:
-            print(f"⚠️ (status {response.status_code})")
+            print(f" (status {response.status_code})")
             return False
     except Exception as e:
-        print(f"⚠️ ({e})")
+        print(f" ({e})")
         return False
 
 
@@ -349,25 +344,25 @@ def ensure_ollama_ready(model_name: str) -> bool:
     """Ensure Ollama is running and model is ready (AUTOMATIC)"""
     console = Console()
     console.print(f"\n[bold cyan]{'='*60}[/bold cyan]")
-    console.print("[bold green]🔌 OLLAMA SETUP (AUTOMATIC)[/bold green]")
+    console.print("[bold green] OLLAMA SETUP (AUTOMATIC)[/bold green]")
     console.print(f"[bold cyan]{'='*60}[/bold cyan]")
     
     if not check_ollama_running(OLLAMA_PORT):
         console.print(f"[yellow]Ollama not running on port {OLLAMA_PORT}[/yellow]")
         if not start_ollama(OLLAMA_PORT):
-            console.print("[red]❌ Failed to start Ollama![/red]")
+            console.print("[red] Failed to start Ollama![/red]")
             console.print(f"[yellow]Please start manually:[/yellow]")
             console.print(f"  OLLAMA_HOST=0.0.0.0:{OLLAMA_PORT} OLLAMA_KEEP_ALIVE={OLLAMA_KEEP_ALIVE} OLLAMA_NUM_PARALLEL={OLLAMA_NUM_PARALLEL} ollama serve")
             return False
     else:
-        console.print(f"[green]✅ Ollama running on port {OLLAMA_PORT}[/green]")
+        console.print(f"[green] Ollama running on port {OLLAMA_PORT}[/green]")
     
     if not pull_model(model_name, OLLAMA_PORT):
-        console.print(f"[red]❌ Failed to pull model {model_name}![/red]")
+        console.print(f"[red] Failed to pull model {model_name}![/red]")
         return False
     
     if not warm_up_model(model_name, OLLAMA_PORT):
-        console.print(f"[yellow]⚠️ Model warm-up failed, but continuing...[/yellow]")
+        console.print(f"[yellow] Model warm-up failed, but continuing...[/yellow]")
     
     available = get_available_models(OLLAMA_PORT)
     console.print(f"\n[cyan]Available models ({len(available)}):[/cyan]")
@@ -375,14 +370,12 @@ def ensure_ollama_ready(model_name: str) -> bool:
         marker = "→" if model_name in m else " "
         console.print(f"  {marker} {m}")
     
-    console.print(f"\n[bold green]✅ Ollama ready with {model_name}[/bold green]")
+    console.print(f"\n[bold green] Ollama ready with {model_name}[/bold green]")
     console.print(f"[bold cyan]{'='*60}[/bold cyan]\n")
     return True
 
 
-# ============================================================================
 # WINDOW SIZE CONFIGURATIONS
-# ============================================================================
 
 WINDOW_SIZES = {
     '1day': 24,
@@ -392,9 +385,7 @@ WINDOW_SIZES = {
 }
 
 
-# ============================================================================
 # BUILDING-SPECIFIC LOGGER CLASS (Like run_single_building.py)
-# ============================================================================
 
 class BuildingSpecificLogger:
     """
@@ -505,7 +496,7 @@ NO LIMITS APPLIED:
         
         # Also log to main logger for visibility
         self.main_logger.warning(
-            f"🔴 MISALIGNMENT: Building {misalignment_log.building_id} | "
+            f" MISALIGNMENT: Building {misalignment_log.building_id} | "
             f"Window {misalignment_log.window_index} | "
             f"Expected {misalignment_log.expected_length} predictions, got {misalignment_log.received_length}"
         )
@@ -670,9 +661,7 @@ NO LIMITS APPLIED:
         return self.stats.copy()
 
 
-# ============================================================================
 # LOGGING SETUP
-# ============================================================================
 
 def setup_logging(experiment_name: str, log_dir: Path) -> logging.Logger:
     """Setup main Python logger"""
@@ -697,9 +686,7 @@ def setup_logging(experiment_name: str, log_dir: Path) -> logging.Logger:
     return logger
 
 
-# ============================================================================
 # HELPER FUNCTIONS
-# ============================================================================
 
 def get_building_windows(building_data: pd.DataFrame, window_size: int, 
                         stride: Optional[int] = None,
@@ -750,11 +737,11 @@ def has_anomalies(window: pd.DataFrame) -> bool:
 
 def clean_previous_results(output_dir: Path, console: Console):
     """Clean all previous logs and results for fresh start"""
-    console.print("\n[cyan]🧹 Cleaning previous results...[/cyan]")
+    console.print("\n[cyan] Cleaning previous results...[/cyan]")
     
     if output_dir.exists():
         shutil.rmtree(output_dir)
-        console.print(f"[green]✓ Removed: {output_dir}[/green]")
+        console.print(f"[green] Removed: {output_dir}[/green]")
     
     # Also clean any related directories
     project_root = Path(__file__).parent.parent.parent
@@ -767,14 +754,12 @@ def clean_previous_results(output_dir: Path, console: Console):
     for d in related_dirs:
         if d.exists():
             shutil.rmtree(d)
-            console.print(f"[green]✓ Removed: {d}[/green]")
+            console.print(f"[green] Removed: {d}[/green]")
     
-    console.print("[green]✓ Previous results cleaned[/green]\n")
+    console.print("[green] Previous results cleaned[/green]\n")
 
 
-# ============================================================================
 # WINDOW PROCESSING
-# ============================================================================
 
 def process_window(window: pd.DataFrame, window_index: int, building_id: int,
                    model: OllamaModel, prompt_builder: PromptBuilder,
@@ -928,7 +913,7 @@ def process_window(window: pd.DataFrame, window_index: int, building_id: int,
             if not parsing_result.success or (parsing_result.predictions and len(parsing_result.predictions) != len(true_labels)):
                 retry_attempted = True
                 if parsing_result.error_feedback:
-                    logger.warning(f"⚠️  Misalignment detected (Building {building_id}, Window {window_index}). Retrying with error feedback...")
+                    logger.warning(f"  Misalignment detected (Building {building_id}, Window {window_index}). Retrying with error feedback...")
                     
                     # Retry with error feedback
                     retry_response = model.generate_response_with_error_feedback(
@@ -949,7 +934,7 @@ def process_window(window: pd.DataFrame, window_index: int, building_id: int,
                         llm_log.raw_response = retry_response.get('content', '')
                         llm_log.inference_time = retry_response.get('inference_time', 0)
                         llm_log.completion_tokens = retry_response.get('completion_tokens', 0)
-                        logger.info(f"✅ Retry successful for Building {building_id}, Window {window_index}")
+                        logger.info(f" Retry successful for Building {building_id}, Window {window_index}")
             
             # Track if response was misaligned
             is_misaligned = False
@@ -1075,9 +1060,7 @@ def process_window(window: pd.DataFrame, window_index: int, building_id: int,
     return window_log, is_misaligned, misalignment_log
 
 
-# ============================================================================
 # PARALLEL WINDOW PROCESSING (for DeepSeek API)
-# ============================================================================
 
 # Thread-local storage for per-thread model instances (needed for parallel API calls)
 _thread_local = threading.local()
@@ -1272,7 +1255,7 @@ def process_windows_parallel(
         retry_count += len(batch_failed)
         wait_time = retry_delay * (2 ** (current_retry - 1))
         
-        console.print(f"  [yellow]⚠️ {len(batch_failed)} windows failed. Retry {current_retry}/{max_retries} after {wait_time:.1f}s...[/yellow]")
+        console.print(f"  [yellow] {len(batch_failed)} windows failed. Retry {current_retry}/{max_retries} after {wait_time:.1f}s...[/yellow]")
         time.sleep(wait_time)
         
         # Build retry args
@@ -1291,14 +1274,12 @@ def process_windows_parallel(
     success_count = sum(1 for r in results if r is not None and (r[1].success or r[1].was_skipped))
     fail_count = sum(1 for r in results if r is not None and not r[1].success and not r[1].was_skipped)
     
-    console.print(f"  [green]✓ Completed: {success_count} success, {windows_skipped} skipped, {fail_count} failed, {retry_count} retries[/green]")
+    console.print(f"  [green] Completed: {success_count} success, {windows_skipped} skipped, {fail_count} failed, {retry_count} retries[/green]")
     
     return results
 
 
-# ============================================================================
 # BUILDING PROCESSING
-# ============================================================================
 
 def process_building(building_id: int, building_data: pd.DataFrame,
                     model: OllamaModel, prompt_builder: PromptBuilder,
@@ -1400,9 +1381,7 @@ def process_building(building_id: int, building_data: pd.DataFrame,
     all_true_labels = []
     all_predictions = []
     
-    # =========================================================================
     # PARALLEL vs SEQUENTIAL PROCESSING
-    # =========================================================================
     if parallel_windows > 1:
         # PARALLEL PROCESSING MODE (for DeepSeek API)
         console.print(f"[cyan]Building {building_id}: Parallel mode ({parallel_windows} concurrent)[/cyan]")
@@ -1664,9 +1643,7 @@ def process_building(building_id: int, building_data: pd.DataFrame,
     return building_log
 
 
-# ============================================================================
 # CSV EXPORT FUNCTIONS - FULL PRECISION, NO LIMITS
-# ============================================================================
 
 def export_building_metrics_csv(building_results: List[BuildingLog], output_path: Path) -> Path:
     """Export building-wise metrics to CSV with 4 decimal precision for evaluation metrics
@@ -2106,9 +2083,7 @@ def generate_robustness_recommendations_json(building_results: List[BuildingLog]
     return json_path
 
 
-# ============================================================================
 # MAIN FUNCTION
-# ============================================================================
 
 def main():
     """Main execution - process all buildings"""
@@ -2234,7 +2209,7 @@ def main():
     # Validate API key for cloud providers
     if args.provider in ['openrouter', 'gemini'] and not api_key:
         console = Console()
-        console.print(f"[red]❌ API key required for {args.provider}![/red]")
+        console.print(f"[red] API key required for {args.provider}![/red]")
         console.print(f"[yellow]Set {args.provider.upper()}_API_KEY in .env or use --api-key[/yellow]")
         return
     
@@ -2272,7 +2247,7 @@ def main():
     
     # Display header
     console.print(f"\n[bold cyan]{'='*100}[/bold cyan]")
-    console.print("[bold green]🚀 ALL BUILDINGS LLM ANOMALY DETECTION TEST - NO LIMITS[/bold green]")
+    console.print("[bold green] ALL BUILDINGS LLM ANOMALY DETECTION TEST - NO LIMITS[/bold green]")
     console.print(f"[bold cyan]{'='*100}[/bold cyan]")
     console.print(f"[yellow]Experiment:[/yellow] {experiment_name}")
     console.print(f"[yellow]Provider:[/yellow] {args.provider}")
@@ -2324,11 +2299,11 @@ def main():
     if args.provider == 'ollama':
         console.print("[cyan]Setting up Ollama...[/cyan]")
         if not ensure_ollama_ready(args.model):
-            console.print("[red]❌ Failed to setup Ollama! Aborting.[/red]")
+            console.print("[red] Failed to setup Ollama! Aborting.[/red]")
             return
     else:
         console.print(f"[cyan]Using {args.provider} API provider...[/cyan]")
-        console.print(f"[green]✓ {args.provider.upper()} API ready[/green]")
+        console.print(f"[green] {args.provider.upper()} API ready[/green]")
     
     # Save master config
     config = {
@@ -2419,7 +2394,7 @@ def main():
         all_buildings = all_buildings[:args.max_buildings]
     
     total_buildings = len(all_buildings)
-    console.print(f"[green]✓ Loaded data for {total_buildings} buildings[/green]\n")
+    console.print(f"[green] Loaded data for {total_buildings} buildings[/green]\n")
     logger.info(f"Processing {total_buildings} buildings")
     
     # Initialize model and prompt builder (shared across buildings)
@@ -2529,17 +2504,17 @@ def main():
     
     # 1. All buildings metrics CSV
     building_csv = export_building_metrics_csv(building_results, experiment_dir)
-    console.print(f"[green]✓ All buildings metrics: {building_csv}[/green]")
+    console.print(f"[green] All buildings metrics: {building_csv}[/green]")
     
     # 2. Experiment summary JSON (comprehensive)
     summary_json = export_experiment_summary_json(building_results, experiment_dir, config, start_time)
-    console.print(f"[green]✓ Experiment summary: {summary_json}[/green]")
+    console.print(f"[green] Experiment summary: {summary_json}[/green]")
     
     # Display final summary
     successful = [b for b in building_results if b.windows_processed > 0]
     
     console.print(f"\n[bold cyan]{'='*100}[/bold cyan]")
-    console.print("[bold green]✅ EXPERIMENT COMPLETED - NO LIMITS[/bold green]")
+    console.print("[bold green] EXPERIMENT COMPLETED - NO LIMITS[/bold green]")
     console.print(f"[bold cyan]{'='*100}[/bold cyan]")
     
     if successful:
@@ -2585,7 +2560,7 @@ def main():
     logger.info("="*100)
     
     # Cleanup
-    console.print("ℹ️ Ollama kept running for subsequent experiments (KEEP_ALIVE=48h)")
+    console.print("ℹ Ollama kept running for subsequent experiments (KEEP_ALIVE=48h)")
 
 
 if __name__ == "__main__":

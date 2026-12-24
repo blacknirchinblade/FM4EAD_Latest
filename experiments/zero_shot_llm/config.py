@@ -20,9 +20,7 @@ from enum import Enum
 import json
 
 
-# ============================================================================
 # ENUMS AND CONSTANTS
-# ============================================================================
 
 class ModelSize(Enum):
     """Model size categories for ablation analysis"""
@@ -50,9 +48,7 @@ class PromptTechnique(Enum):
     FEW_SHOT = "few_shot"          # Few-shot examples from YAML config
 
 
-# ============================================================================
 # TEMPERATURE CONFIGURATION
-# ============================================================================
 # Temperature settings:
 # - Base prompts (0.1): Near-deterministic for consistent classification
 # - CoT prompts (0.2): Slightly higher to allow reasoning exploration
@@ -71,9 +67,7 @@ def get_temperature(prompt_technique: PromptTechnique = PromptTechnique.BASE) ->
     return TEMPERATURE_BASE
 
 
-# ============================================================================
 # MODEL CONFIGURATION
-# ============================================================================
 
 @dataclass
 class ModelConfig:
@@ -188,9 +182,7 @@ def get_reasoning_models() -> List[str]:
     return [name for name, config in MODEL_REGISTRY.items() if config.is_reasoning]
 
 
-# ============================================================================
 # FEATURE CONFIGURATION
-# ============================================================================
 
 # Complete feature categorization (57 columns total):
 # 
@@ -253,9 +245,7 @@ def get_feature_categories(mode: FeatureMode) -> List[str]:
     return FEATURE_CATEGORY_MAPPING.get(mode, [])
 
 
-# ============================================================================
 # EXPERIMENT CONFIGURATION
-# ============================================================================
 
 @dataclass
 class ExperimentConfig:

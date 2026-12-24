@@ -194,9 +194,7 @@ Engineered Features (GTE):
 """
         }
     
-    # =========================================================================
     # CACHE MANAGEMENT
-    # =========================================================================
     
     def _cache_put(self, key: str, value: str):
         """Add a prompt to the cache."""
@@ -230,9 +228,7 @@ Engineered Features (GTE):
         categories_key = ",".join(sorted(selected_categories))
         return f"{building_id}:{readings_hash}:{window_size}:{prompt_technique}:{categories_key}:{num_few_shot}:{include_explanation}"
     
-    # =========================================================================
     # MAIN BUILD METHODS
-    # =========================================================================
     
     def build_prompt(
         self,
@@ -474,9 +470,7 @@ Engineered Features (GTE):
         except (KeyError, IndexError, ValueError):
             return None
     
-    # =========================================================================
     # PROMPT TYPE BUILDERS
-    # =========================================================================
     
     def _build_base_prompt(
         self,
@@ -986,9 +980,7 @@ Engineered Features (GTE):
             meter_readings=formatted_readings,
         )
     
-    # =========================================================================
     # HELPER METHODS
-    # =========================================================================
     
     @staticmethod
     def format_meter_readings(
@@ -1226,9 +1218,7 @@ Engineered Features (GTE):
         
         return default
     
-    # =========================================================================
     # FEATURE EXTRACTION
-    # =========================================================================
     
     @staticmethod
     def extract_feature_data(
@@ -1563,9 +1553,7 @@ Engineered Features (GTE):
         else:
             return "Evening"
     
-    # =========================================================================
     # RESPONSE PARSING
-    # =========================================================================
     
     def parse_response(
         self,
@@ -1689,9 +1677,7 @@ Engineered Features (GTE):
         
         return None
     
-    # =========================================================================
     # UTILITY METHODS
-    # =========================================================================
     
     def get_available_techniques(self) -> List[str]:
         """Get list of available prompt techniques."""
@@ -1724,9 +1710,7 @@ Engineered Features (GTE):
             self.category_templates = self.loader.get_all_category_templates()
 
 
-# =============================================================================
 # CONVENIENCE FUNCTIONS
-# =============================================================================
 
 def create_prompt_builder(config_dir: Optional[str] = None) -> PromptBuilder:
     """Create a new PromptBuilder instance."""

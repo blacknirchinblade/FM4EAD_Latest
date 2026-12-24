@@ -61,7 +61,7 @@ try:
     RICH_AVAILABLE = True
 except ImportError:
     RICH_AVAILABLE = False
-    print("⚠️  Install 'rich' for better progress bars: pip install rich")
+    print("  Install 'rich' for better progress bars: pip install rich")
 
 warnings.filterwarnings('ignore')
 
@@ -75,9 +75,9 @@ def display_intro_banner(console: 'Console', num_models: int, num_buildings: int
         return
     
     banner_text = Text()
-    banner_text.append("🔬 ", style="bold cyan")
+    banner_text.append(" ", style="bold cyan")
     banner_text.append("COMPREHENSIVE ABLATION STUDY", style="bold white")
-    banner_text.append(" 🔬", style="bold cyan")
+    banner_text.append(" ", style="bold cyan")
     
     subtitle = Text()
     subtitle.append("LLM-Based Building Energy Anomaly Detection", style="italic dim")
@@ -93,9 +93,9 @@ def display_intro_banner(console: 'Console', num_models: int, num_buildings: int
     
     # Quick stats row
     stats = Columns([
-        Panel(f"[bold cyan]🤖 {num_models}[/]\n[dim]Models[/]", expand=True, box=box.ROUNDED),
-        Panel(f"[bold green]🏢 {num_buildings}[/]\n[dim]Buildings[/]", expand=True, box=box.ROUNDED),
-        Panel(f"[bold yellow]⏱️ {window_size}h[/]\n[dim]Window Size[/]", expand=True, box=box.ROUNDED),
+        Panel(f"[bold cyan] {num_models}[/]\n[dim]Models[/]", expand=True, box=box.ROUNDED),
+        Panel(f"[bold green] {num_buildings}[/]\n[dim]Buildings[/]", expand=True, box=box.ROUNDED),
+        Panel(f"[bold yellow]⏱ {window_size}h[/]\n[dim]Window Size[/]", expand=True, box=box.ROUNDED),
     ], equal=True, expand=True)
     console.print(stats)
     console.print()
@@ -112,9 +112,9 @@ def display_system_status(console: 'Console', ports: list, gpu_info: str = None)
     
     # Ollama status
     if ports:
-        status_table.add_row("🟢 Ollama Instances", f"{len(ports)} active: {', '.join(map(str, ports))}")
+        status_table.add_row(" Ollama Instances", f"{len(ports)} active: {', '.join(map(str, ports))}")
     else:
-        status_table.add_row("🔴 Ollama Instances", "None found!")
+        status_table.add_row(" Ollama Instances", "None found!")
     
     # GPU status (try to get info)
     try:
@@ -127,7 +127,7 @@ def display_system_status(console: 'Console', ports: list, gpu_info: str = None)
                 parts = [p.strip() for p in line.split(',')]
                 if len(parts) >= 4:
                     name, used, total, util = parts[:4]
-                    status_table.add_row(f"🎮 GPU {i}", f"{name} | {used}/{total}MB ({util}% util)")
+                    status_table.add_row(f" GPU {i}", f"{name} | {used}/{total}MB ({util}% util)")
     except:
         pass
     
@@ -207,22 +207,22 @@ class RichProgressTracker:
         # === EXPERIMENT PROGRESS ===
         overall_pct = (self.current_test / self.total_tests * 100) if self.total_tests > 0 else 0
         overall_bar = self._create_progress_bar(self.current_test, self.total_tests, 25, "cyan")
-        lines.append(f"[bold cyan]🎯 EXPERIMENT[/] [{overall_bar}] [bold]{self.current_test}/{self.total_tests}[/] ({overall_pct:.0f}%) [cyan]⏱️ {self._format_time(elapsed)}[/] → [dim]{eta_str}[/]")
+        lines.append(f"[bold cyan] EXPERIMENT[/] [{overall_bar}] [bold]{self.current_test}/{self.total_tests}[/] ({overall_pct:.0f}%) [cyan]⏱ {self._format_time(elapsed)}[/] → [dim]{eta_str}[/]")
         
         # === STATS LINE ===
         best_info = f"[cyan]{self.best_model[:25]}[/] [yellow]F1:{self.best_f1:.4f}[/]" if self.best_model else "[dim]—[/]"
-        lines.append(f"   [green]✅ {self.tests_successful}[/] [red]❌ {self.tests_failed}[/] │ [yellow]🏆 Best:[/] {best_info}")
+        lines.append(f"   [green] {self.tests_successful}[/] [red] {self.tests_failed}[/] │ [yellow] Best:[/] {best_info}")
         
         # === OLLAMA STATUS ===
         if self.ollama_ports:
-            lines.append(f"   [green]🔌 Ollama: {self.ollama_status}[/] on ports [cyan]{self.ollama_ports}[/]")
+            lines.append(f"   [green] Ollama: {self.ollama_status}[/] on ports [cyan]{self.ollama_ports}[/]")
         else:
-            lines.append(f"   [yellow]🔌 Ollama: {self.ollama_status}[/]")
+            lines.append(f"   [yellow] Ollama: {self.ollama_status}[/]")
         
         # === CURRENT TEST ===
         if self.current_model:
             lines.append("")
-            lines.append(f"[bold magenta]📌 TEST {self.current_test}/{self.total_tests}[/] │ [cyan]🤖 {self.current_model}[/] ([yellow]{self.current_mode}[/])")
+            lines.append(f"[bold magenta] TEST {self.current_test}/{self.total_tests}[/] │ [cyan] {self.current_model}[/] ([yellow]{self.current_mode}[/])")
             
             # Building progress
             test_elapsed = time.time() - self.test_start
@@ -235,19 +235,19 @@ class RichProgressTracker:
             
             bld_bar = self._create_progress_bar(self.buildings_completed, self.total_buildings, 25, "blue")
             bld_pct = (self.buildings_completed / self.total_buildings * 100) if self.total_buildings > 0 else 0
-            lines.append(f"   [blue]🏢[/] [{bld_bar}] [bold]{self.buildings_completed}/{self.total_buildings}[/] ({bld_pct:.0f}%) [green]✓{self.buildings_successful}[/] [red]✗{self.buildings_failed}[/] │ [dim]{self._format_time(test_elapsed)}→{bld_eta}[/]")
+            lines.append(f"   [blue][/] [{bld_bar}] [bold]{self.buildings_completed}/{self.total_buildings}[/] ({bld_pct:.0f}%) [green]{self.buildings_successful}[/] [red]{self.buildings_failed}[/] │ [dim]{self._format_time(test_elapsed)}→{bld_eta}[/]")
             
             # Windows progress
             total_win = self.total_buildings * self.windows_per_building
             win_bar = self._create_progress_bar(self.windows_processed, total_win, 25, "green")
             win_success = (self.windows_successful / self.windows_processed * 100) if self.windows_processed > 0 else 0
             win_color = "green" if win_success > 80 else "yellow"
-            lines.append(f"   [green]📊[/] [{win_bar}] {self.windows_processed:,}/{total_win:,} │ Success: [{win_color}]{win_success:.0f}%[/]")
+            lines.append(f"   [green][/] [{win_bar}] {self.windows_processed:,}/{total_win:,} │ Success: [{win_color}]{win_success:.0f}%[/]")
             
             # Metrics
             rate = self.buildings_completed / (test_elapsed / 60) if test_elapsed > 0 else 0
             f1_color = "green" if self.current_f1 > 0.7 else ("yellow" if self.current_f1 > 0.5 else "red")
-            lines.append(f"   [yellow]📈[/] F1: [{f1_color}][bold]{self.current_f1:.4f}[/][/] │ P: {self.current_precision:.4f} │ R: {self.current_recall:.4f} │ [dim]{rate:.1f} bld/min[/]")
+            lines.append(f"   [yellow][/] F1: [{f1_color}][bold]{self.current_f1:.4f}[/][/] │ P: {self.current_precision:.4f} │ R: {self.current_recall:.4f} │ [dim]{rate:.1f} bld/min[/]")
         
         content = "\n".join(lines)
         return Panel(content, border_style="cyan", box=box.ROUNDED, padding=(0, 1))
@@ -339,9 +339,7 @@ from energy_anomaly_detection.models.ollama_models import OllamaModel
 from energy_anomaly_detection.prompts.prompt_builder import PromptBuilder
 
 
-# ============================================================================
 # MODEL CONFIGURATIONS - Size Categories and Memory Requirements
-# ============================================================================
 
 @dataclass
 class ModelConfig:
@@ -397,9 +395,7 @@ ALL_MODELS = [
 OLLAMA_PORTS = [11434, 11435, 11436, 11437, 11438, 11439]
 
 
-# ============================================================================
 # FEATURE CATEGORIES (from existing codebase)
-# ============================================================================
 
 FEATURE_CATEGORIES = {
     'building_characteristics': [
@@ -439,9 +435,7 @@ def get_all_features() -> List[str]:
     return all_features
 
 
-# ============================================================================
 # DATA CLASSES FOR RESULTS
-# ============================================================================
 
 @dataclass
 class WindowResult:
@@ -533,9 +527,7 @@ class ModelResult:
     total_fn: int = 0
 
 
-# ============================================================================
 # LOGGING SETUP
-# ============================================================================
 
 class AblationLogger:
     """Comprehensive logging for ablation study"""
@@ -585,7 +577,7 @@ class AblationLogger:
     
     def model_start(self, model_name: str, config: ModelConfig, feature_mode: str):
         """Log model test start"""
-        reasoning_emoji = "🧠" if config.is_reasoning else "📝"
+        reasoning_emoji = "" if config.is_reasoning else ""
         self.logger.info(f"\n{'═' * 100}")
         self.logger.info(f"{reasoning_emoji} MODEL: {model_name}")
         self.logger.info(f"   Size: {config.size_gb}GB ({config.size_category})")
@@ -597,7 +589,7 @@ class AblationLogger:
     def model_complete(self, result: ModelResult, elapsed: float):
         """Log model test completion"""
         self.logger.info(f"\n{'─' * 80}")
-        self.logger.info(f"✅ MODEL COMPLETE: {result.model_name} ({result.feature_mode})")
+        self.logger.info(f" MODEL COMPLETE: {result.model_name} ({result.feature_mode})")
         self.logger.info(f"   Buildings: {result.successful_buildings}/{result.total_buildings}")
         self.logger.info(f"   Windows: {result.successful_windows}/{result.total_windows}")
         self.logger.info(f"   Time: {elapsed:.2f}s ({elapsed/result.total_buildings:.2f}s/building)")
@@ -634,12 +626,12 @@ class AblationLogger:
     
     def building_progress(self, building_id: int, success: bool, f1: float, time_s: float):
         """Log building progress (debug level)"""
-        status = "✓" if success else "✗"
+        status = "" if success else ""
         self.logger.debug(f"   {status} Building {building_id}: F1={f1:.4f}, Time={time_s:.2f}s")
     
     def error(self, message: str, exception: Optional[Exception] = None):
         """Log an error"""
-        self.logger.error(f"❌ ERROR: {message}")
+        self.logger.error(f" ERROR: {message}")
         if exception:
             self.logger.error(f"   Exception: {str(exception)}")
             self.logger.debug(f"   Traceback:\n{traceback.format_exc()}")
@@ -663,9 +655,7 @@ class AblationLogger:
                 json.dump(self.errors_log, f, indent=2)
 
 
-# ============================================================================
 # WORKER FUNCTIONS
-# ============================================================================
 
 # Global shared data
 _shared_train_data = None
@@ -809,9 +799,7 @@ def process_building(args: Tuple) -> Optional[Dict]:
         return None
 
 
-# ============================================================================
 # MAIN EXPERIMENT RUNNER
-# ============================================================================
 
 def run_model_test(
     model_name: str,
@@ -847,7 +835,7 @@ def run_model_test(
     
     # Setup ports based on instances - dynamically ensure instances are running
     num_instances = model_config.recommended_instances
-    logger.logger.info(f"   🔧 Setting up {num_instances} instance(s) with {model_config.workers_per_instance} workers each")
+    logger.logger.info(f"    Setting up {num_instances} instance(s) with {model_config.workers_per_instance} workers each")
     
     # Ensure Ollama instances are running with model pre-loaded
     ports = ensure_ollama_instances(num_instances, model_name)
@@ -856,7 +844,7 @@ def run_model_test(
         return None
     
     max_workers = len(ports) * model_config.workers_per_instance
-    logger.logger.info(f"   ✅ Using ports {ports} with {max_workers} total workers")
+    logger.logger.info(f"    Using ports {ports} with {max_workers} total workers")
     
     # Create tasks - distribute buildings across ports
     tasks = [
@@ -988,23 +976,23 @@ def create_stats_panel(completed_tests: int, total_tests: int, current_model: st
     time_str = f"{hours:02d}:{mins:02d}:{secs:02d}"
     
     stats_table.add_row(
-        "📊 Progress", f"{completed_tests}/{total_tests} tests",
-        "⏱️ Elapsed", time_str
+        " Progress", f"{completed_tests}/{total_tests} tests",
+        "⏱ Elapsed", time_str
     )
     stats_table.add_row(
-        "🤖 Current", current_model[:25] if current_model else "—",
-        "📈 Current F1", f"{current_f1:.4f}" if current_f1 > 0 else "—"
+        " Current", current_model[:25] if current_model else "—",
+        " Current F1", f"{current_f1:.4f}" if current_f1 > 0 else "—"
     )
     stats_table.add_row(
-        "🏆 Best Model", best_model[:25] if best_model else "—",
+        " Best Model", best_model[:25] if best_model else "—",
         "⭐ Best F1", f"{best_f1:.4f}" if best_f1 > 0 else "—"
     )
     stats_table.add_row(
-        "✅ Successful", str(successful),
-        "❌ Failed", str(failed)
+        " Successful", str(successful),
+        " Failed", str(failed)
     )
     
-    return Panel(stats_table, title="[bold white]📈 Live Statistics[/]", border_style="green", box=box.ROUNDED)
+    return Panel(stats_table, title="[bold white] Live Statistics[/]", border_style="green", box=box.ROUNDED)
 
 
 def preload_model(model_name: str, port: int = 11434) -> bool:
@@ -1090,7 +1078,7 @@ def preload_model_on_port(model_name: str, port: int, timeout: int = 300) -> boo
     import subprocess
     import os
     
-    print(f"   📥 Pulling {model_name} on port {port}...", end=' ', flush=True)
+    print(f"    Pulling {model_name} on port {port}...", end=' ', flush=True)
     
     try:
         env = os.environ.copy()
@@ -1106,17 +1094,17 @@ def preload_model_on_port(model_name: str, port: int, timeout: int = 300) -> boo
         )
         
         if result.returncode == 0:
-            print("✅")
+            print("")
             return True
         else:
-            print(f"❌ ({result.stderr.strip()[:50]})")
+            print(f" ({result.stderr.strip()[:50]})")
             return False
             
     except subprocess.TimeoutExpired:
-        print("❌ (timeout)")
+        print(" (timeout)")
         return False
     except Exception as e:
-        print(f"❌ ({e})")
+        print(f" ({e})")
         return False
 
 
@@ -1124,7 +1112,7 @@ def warm_up_model_on_port(model_name: str, port: int) -> bool:
     """Warm up the model by running a simple inference"""
     import requests
     
-    print(f"   🔥 Warming up {model_name} on port {port}...", end=' ', flush=True)
+    print(f"    Warming up {model_name} on port {port}...", end=' ', flush=True)
     
     try:
         response = requests.post(
@@ -1139,14 +1127,14 @@ def warm_up_model_on_port(model_name: str, port: int) -> bool:
         )
         
         if response.status_code == 200:
-            print("✅")
+            print("")
             return True
         else:
-            print(f"❌ (status {response.status_code})")
+            print(f" (status {response.status_code})")
             return False
             
     except Exception as e:
-        print(f"❌ ({e})")
+        print(f" ({e})")
         return False
 
 
@@ -1159,7 +1147,7 @@ def ensure_ollama_instances(num_instances: int, model_name: str = None) -> List[
     available_ports = check_ollama_ports()
     
     if not available_ports:
-        print("\n❌ No Ollama instances running!")
+        print("\n No Ollama instances running!")
         print("   Start with: OLLAMA_HOST=0.0.0.0:11434 OLLAMA_KEEP_ALIVE=48h OLLAMA_NUM_PARALLEL=8 ollama serve &")
         return []
     
@@ -1189,14 +1177,14 @@ def start_ollama_instances(ports: List[int] = [11434, 11435]) -> List[int]:
             import requests
             response = requests.get(f"http://localhost:{port}/api/tags", timeout=2)
             if response.status_code == 200:
-                print(f"   ✅ Ollama already running on port {port}")
+                print(f"    Ollama already running on port {port}")
                 started_ports.append(port)
                 continue
         except:
             pass
         
         # Start new instance
-        print(f"   🚀 Starting Ollama on port {port}...", end=' ', flush=True)
+        print(f"    Starting Ollama on port {port}...", end=' ', flush=True)
         
         env = os.environ.copy()
         env['OLLAMA_HOST'] = f'0.0.0.0:{port}'
@@ -1220,15 +1208,15 @@ def start_ollama_instances(ports: List[int] = [11434, 11435]) -> List[int]:
                     import requests
                     response = requests.get(f"http://localhost:{port}/api/tags", timeout=2)
                     if response.status_code == 200:
-                        print("✅")
+                        print("")
                         started_ports.append(port)
                         break
                 except:
                     pass
             else:
-                print("❌ (timeout)")
+                print(" (timeout)")
         except Exception as e:
-            print(f"❌ ({e})")
+            print(f" ({e})")
     
     return started_ports
 
@@ -1238,7 +1226,7 @@ def stop_all_ollama():
     import subprocess
     import time as t
     
-    print("\n🛑 Stopping all Ollama instances...")
+    print("\n Stopping all Ollama instances...")
     
     try:
         # Kill all ollama processes
@@ -1248,17 +1236,17 @@ def stop_all_ollama():
         # Verify all stopped
         check = subprocess.run(['pgrep', '-f', 'ollama'], capture_output=True)
         if check.returncode == 0:
-            print("   ⚠️  Some Ollama processes still running")
+            print("     Some Ollama processes still running")
             # Force kill again
             subprocess.run(['pkill', '-9', 'ollama'], capture_output=True)
             t.sleep(2)
         
-        print("   ✅ All Ollama instances stopped")
-        print("   💾 GPU memory freed")
+        print("    All Ollama instances stopped")
+        print("    GPU memory freed")
         return True
         
     except Exception as e:
-        print(f"   ❌ Error stopping Ollama: {e}")
+        print(f"    Error stopping Ollama: {e}")
         return False
 
 
@@ -1266,7 +1254,7 @@ def unload_all_models():
     """Unload all models from all Ollama instances"""
     import requests
     
-    print("   🗑️  Unloading models from memory...", end=' ', flush=True)
+    print("     Unloading models from memory...", end=' ', flush=True)
     
     try:
         for port in [11434, 11435]:
@@ -1280,10 +1268,10 @@ def unload_all_models():
             except:
                 pass
         
-        print("✅")
+        print("")
         return True
     except Exception as e:
-        print(f"❌ ({e})")
+        print(f" ({e})")
         return False
 
 
@@ -1297,7 +1285,7 @@ def clear_gpu_memory():
     # Wait for GPU to clear
     print("   ⏳ Waiting for GPU to clear...", end=' ', flush=True)
     t.sleep(3)
-    print("✅")
+    print("")
     
     return True
 
@@ -1307,20 +1295,20 @@ def setup_ollama_for_experiment() -> List[int]:
     import subprocess
     import os
     
-    print("\n🔌 Setting up Ollama instances...")
+    print("\n Setting up Ollama instances...")
     
     # First check what's already running
     available = check_ollama_ports()
     
     if len(available) >= 2:
-        print(f"   ✅ Found {len(available)} instances already running: {available}")
+        print(f"    Found {len(available)} instances already running: {available}")
         return available
     
     # Need to start instances
     ports_to_start = [11434, 11435]
     
     # Kill any existing ollama processes to get a clean start
-    print("   🔄 Ensuring clean Ollama state...")
+    print("    Ensuring clean Ollama state...")
     subprocess.run(['pkill', '-f', 'ollama serve'], capture_output=True)
     import time as t
     t.sleep(2)
@@ -1329,13 +1317,13 @@ def setup_ollama_for_experiment() -> List[int]:
     started = start_ollama_instances(ports_to_start)
     
     if not started:
-        print("\n❌ Failed to start Ollama instances!")
+        print("\n Failed to start Ollama instances!")
         print("   Please start manually:")
         print("   Terminal 1: OLLAMA_HOST=0.0.0.0:11434 OLLAMA_KEEP_ALIVE=48h OLLAMA_NUM_PARALLEL=8 ollama serve")
         print("   Terminal 2: OLLAMA_HOST=0.0.0.0:11435 OLLAMA_KEEP_ALIVE=48h OLLAMA_NUM_PARALLEL=8 ollama serve")
         return []
     
-    print(f"   ✅ Ollama ready on ports: {started}")
+    print(f"    Ollama ready on ports: {started}")
     return started
 
 
@@ -1343,7 +1331,7 @@ def setup_model_for_test(model_name: str, model_config: ModelConfig) -> List[int
     """Setup Ollama with specific model - clear previous, start fresh instances"""
     import time as t
     
-    print(f"\n🔄 Setting up {model_name}...")
+    print(f"\n Setting up {model_name}...")
     
     # Step 1: Stop all Ollama and clear GPU
     clear_gpu_memory()
@@ -1352,28 +1340,28 @@ def setup_model_for_test(model_name: str, model_config: ModelConfig) -> List[int
     num_instances = model_config.recommended_instances
     ports_needed = [11434, 11435][:num_instances]
     
-    print(f"   📊 Model config: {model_config.size_gb:.1f}GB, {num_instances} instance(s), {model_config.total_workers} workers")
+    print(f"    Model config: {model_config.size_gb:.1f}GB, {num_instances} instance(s), {model_config.total_workers} workers")
     
     # Step 3: Start required Ollama instances
-    print(f"   🚀 Starting {num_instances} Ollama instance(s)...")
+    print(f"    Starting {num_instances} Ollama instance(s)...")
     started_ports = start_ollama_instances(ports_needed)
     
     if not started_ports:
-        print("   ❌ Failed to start Ollama instances!")
+        print("    Failed to start Ollama instances!")
         return []
     
     # Step 4: Pull/load the model on each instance
-    print(f"   📥 Loading {model_name} on all instances...")
+    print(f"    Loading {model_name} on all instances...")
     for port in started_ports:
         if not preload_model_on_port(model_name, port):
-            print(f"   ⚠️  Failed to load on port {port}")
+            print(f"     Failed to load on port {port}")
     
     # Step 5: Warm up each instance
-    print(f"   🔥 Warming up instances...")
+    print(f"    Warming up instances...")
     for port in started_ports:
         warm_up_model_on_port(model_name, port)
     
-    print(f"   ✅ {model_name} ready on {len(started_ports)} instance(s): {started_ports}")
+    print(f"    {model_name} ready on {len(started_ports)} instance(s): {started_ports}")
     return started_ports
 
 
@@ -1412,9 +1400,9 @@ def main():
     import subprocess
     try:
         result = subprocess.run(['ollama', '--version'], capture_output=True, text=True)
-        print(f"✅ Ollama found: {result.stdout.strip()}")
+        print(f" Ollama found: {result.stdout.strip()}")
     except FileNotFoundError:
-        print("❌ Ollama not found! Please install Ollama first:")
+        print(" Ollama not found! Please install Ollama first:")
         print("   curl -fsSL https://ollama.com/install.sh | sh")
         return
     
@@ -1433,7 +1421,7 @@ def main():
         if model in MODEL_CONFIGS:
             valid_models.append(model)
         else:
-            print(f"🔍 Creating dynamic config for: {model}")
+            print(f" Creating dynamic config for: {model}")
             MODEL_CONFIGS[model] = create_dynamic_model_config(model)
             valid_models.append(model)
     
@@ -1458,27 +1446,27 @@ def main():
     
     # Header for log file
     logger.header("COMPREHENSIVE ABLATION STUDY - LLM ANOMALY DETECTION")
-    logger.logger.info(f"📊 Models to test: {len(valid_models)}")
-    logger.logger.info(f"🏢 Buildings: {args.num_buildings}")
-    logger.logger.info(f"⏱️ Window size: {args.window_size}h")
-    logger.logger.info(f"🎲 Random seed: {args.seed}")
-    logger.logger.info(f"📁 Output: {output_dir}")
+    logger.logger.info(f" Models to test: {len(valid_models)}")
+    logger.logger.info(f" Buildings: {args.num_buildings}")
+    logger.logger.info(f"⏱ Window size: {args.window_size}h")
+    logger.logger.info(f" Random seed: {args.seed}")
+    logger.logger.info(f" Output: {output_dir}")
     logger.logger.info(f"")
     
     # List models with rich table
     if RICH_AVAILABLE:
-        console.print(Rule("[bold cyan]🤖 Models to Test[/]", style="cyan"))
+        console.print(Rule("[bold cyan] Models to Test[/]", style="cyan"))
         console.print()
     logger.section("MODELS TO TEST")
     for model in valid_models:
         config = MODEL_CONFIGS[model]
-        emoji = "🧠" if config.is_reasoning else "📝"
+        emoji = "" if config.is_reasoning else ""
         logger.logger.info(f"   {emoji} {model:25s} | {config.size_gb:5.1f}GB | {config.size_category:8s} | {config.total_workers} workers")
     
     # Load data with progress
     if RICH_AVAILABLE:
         console.print()
-        console.print(Rule("[bold green]📂 Loading Data[/]", style="green"))
+        console.print(Rule("[bold green] Loading Data[/]", style="green"))
         console.print()
         with Progress(
             SpinnerColumn(spinner_name="dots"),
@@ -1492,7 +1480,7 @@ def main():
             if not data_loader.load_data():
                 logger.error("Failed to load data!")
                 return
-        console.print(f"[green]✅ Data loaded:[/] {len(data_loader.train_data):,} records")
+        console.print(f"[green] Data loaded:[/] {len(data_loader.train_data):,} records")
     else:
         logger.section("LOADING DATA")
         data_path = project_root / 'data' / 'final'
@@ -1500,7 +1488,7 @@ def main():
         if not data_loader.load_data():
             logger.error("Failed to load data!")
             return
-        logger.logger.info(f"✅ Data loaded: {len(data_loader.train_data)} records")
+        logger.logger.info(f" Data loaded: {len(data_loader.train_data)} records")
     
     # Select random buildings
     all_building_ids = data_loader.train_data['building_id'].unique().tolist()
@@ -1509,14 +1497,14 @@ def main():
     selected_buildings.sort()
     
     if RICH_AVAILABLE:
-        console.print(f"[green]✅ Selected buildings:[/] {len(selected_buildings)} (seed={args.seed})")
-    logger.logger.info(f"✅ Selected {len(selected_buildings)} buildings (seed={args.seed})")
+        console.print(f"[green] Selected buildings:[/] {len(selected_buildings)} (seed={args.seed})")
+    logger.logger.info(f" Selected {len(selected_buildings)} buildings (seed={args.seed})")
     logger.logger.info(f"   Buildings: {selected_buildings[:10]}{'...' if len(selected_buildings) > 10 else ''}")
     
     # Pre-load building windows with progress
     if RICH_AVAILABLE:
         console.print()
-        console.print(Rule("[bold yellow]🏗️ Pre-loading Building Windows[/]", style="yellow"))
+        console.print(Rule("[bold yellow] Pre-loading Building Windows[/]", style="yellow"))
         console.print()
     logger.section("PRE-LOADING BUILDING WINDOWS")
     building_windows = {}
@@ -1541,7 +1529,7 @@ def main():
     if RICH_AVAILABLE:
         with Progress(
             SpinnerColumn(spinner_name="dots"),
-            TextColumn("[bold cyan]🏗️ Loading buildings"),
+            TextColumn("[bold cyan] Loading buildings"),
             BarColumn(bar_width=50, complete_style="cyan", finished_style="green"),
             MofNCompleteColumn(),
             TextColumn("•"),
@@ -1567,7 +1555,7 @@ def main():
                         }
                         total_windows_loaded += len(windows_limited)
                 progress.update(task, advance=1, windows=total_windows_loaded)
-        console.print(f"[green]✅ Pre-loaded {len(building_windows)} buildings with {total_windows_loaded:,} total windows[/]")
+        console.print(f"[green] Pre-loaded {len(building_windows)} buildings with {total_windows_loaded:,} total windows[/]")
     else:
         for i, bid in enumerate(selected_buildings, 1):
             bdata = data_loader.get_building_data(bid)
@@ -1587,7 +1575,7 @@ def main():
             print(f"\r  Pre-loading: {i}/{len(selected_buildings)} ({pct:.0f}%)", end='', flush=True)
         print()
     
-    logger.logger.info(f"✅ Pre-loaded {len(building_windows)} buildings with {total_windows_loaded:,} windows")
+    logger.logger.info(f" Pre-loaded {len(building_windows)} buildings with {total_windows_loaded:,} windows")
     
     # Prepare shared data
     shared_data = {
@@ -1606,11 +1594,11 @@ def main():
     # Display initial overview table if rich is available
     if RICH_AVAILABLE:
         console.print()
-        console.print(Rule("[bold magenta]🚀 Starting Ablation Study[/]", style="magenta"))
+        console.print(Rule("[bold magenta] Starting Ablation Study[/]", style="magenta"))
         console.print()
         
         # Overview table
-        overview_table = Table(title="📊 Experiment Overview", box=box.ROUNDED, border_style="cyan")
+        overview_table = Table(title=" Experiment Overview", box=box.ROUNDED, border_style="cyan")
         overview_table.add_column("Setting", style="cyan", no_wrap=True)
         overview_table.add_column("Value", style="green")
         overview_table.add_row("Models", str(len(valid_models)))
@@ -1624,7 +1612,7 @@ def main():
         console.print()
         
         # Model details table
-        model_table = Table(title="🤖 Models to Test", box=box.ROUNDED, border_style="blue")
+        model_table = Table(title=" Models to Test", box=box.ROUNDED, border_style="blue")
         model_table.add_column("#", style="dim", width=3)
         model_table.add_column("Model", style="cyan")
         model_table.add_column("Size", justify="right", style="yellow")
@@ -1634,7 +1622,7 @@ def main():
         
         for idx, model in enumerate(valid_models, 1):
             config = MODEL_CONFIGS[model]
-            model_type = "🧠 Reasoning" if config.is_reasoning else "📝 Standard"
+            model_type = " Reasoning" if config.is_reasoning else " Standard"
             model_table.add_row(
                 str(idx),
                 model,
@@ -1666,7 +1654,7 @@ def main():
     
     # Show experiment start
     if RICH_AVAILABLE:
-        console.print(Rule("[bold green]🔬 Running Experiments[/]", style="green"))
+        console.print(Rule("[bold green] Running Experiments[/]", style="green"))
         console.print()
     
     # Create Rich progress tracker
@@ -1755,7 +1743,7 @@ def main():
     # Print final results
     print()
     print("=" * 70)
-    print("🎉 ABLATION STUDY COMPLETE")
+    print(" ABLATION STUDY COMPLETE")
     print("=" * 70)
     
     total_time = time.time() - experiment_start
@@ -1771,20 +1759,20 @@ def main():
         mins = int((total_time % 3600) // 60)
         secs = int(total_time % 60)
         
-        final_stats.add_row("⏱️ Total Duration", f"{hours:02d}:{mins:02d}:{secs:02d} ({total_time:.1f}s)")
-        final_stats.add_row("✅ Successful Tests", f"[bold green]{total_successful_tests}[/]/{total_tests}")
-        final_stats.add_row("❌ Failed Tests", f"[bold red]{total_failed_tests}[/]" if total_failed_tests > 0 else "0")
-        final_stats.add_row("🏆 Best Model", f"[bold cyan]{best_model}[/]")
+        final_stats.add_row("⏱ Total Duration", f"{hours:02d}:{mins:02d}:{secs:02d} ({total_time:.1f}s)")
+        final_stats.add_row(" Successful Tests", f"[bold green]{total_successful_tests}[/]/{total_tests}")
+        final_stats.add_row(" Failed Tests", f"[bold red]{total_failed_tests}[/]" if total_failed_tests > 0 else "0")
+        final_stats.add_row(" Best Model", f"[bold cyan]{best_model}[/]")
         final_stats.add_row("⭐ Best F1 Score", f"[bold yellow]{best_f1:.4f}[/]")
-        final_stats.add_row("📁 Results Saved", str(output_dir))
+        final_stats.add_row(" Results Saved", str(output_dir))
         
-        console.print(Panel(final_stats, title="[bold]📊 Final Results[/]", border_style="green"))
+        console.print(Panel(final_stats, title="[bold] Final Results[/]", border_style="green"))
         console.print()
     
     logger.header("ABLATION STUDY COMPLETE")
-    logger.logger.info(f"⏱️ Total time: {total_time/3600:.2f} hours ({total_time:.1f}s)")
-    logger.logger.info(f"✅ Successful tests: {len(all_results)}/{total_tests}")
-    logger.logger.info(f"🏆 Best: {best_model} with F1={best_f1:.4f}")
+    logger.logger.info(f"⏱ Total time: {total_time/3600:.2f} hours ({total_time:.1f}s)")
+    logger.logger.info(f" Successful tests: {len(all_results)}/{total_tests}")
+    logger.logger.info(f" Best: {best_model} with F1={best_f1:.4f}")
     logger.logger.info("")
     
     # Save final results
@@ -1797,7 +1785,7 @@ def main():
     if all_results:
         generate_summary_tables(all_results, output_dir, logger)
     
-    logger.logger.info(f"\n📁 Results saved to: {output_dir}/")
+    logger.logger.info(f"\n Results saved to: {output_dir}/")
     logger.logger.info(f"   • results_final.json")
     logger.logger.info(f"   • ablation_{timestamp}_metrics.csv")
     logger.logger.info(f"   • summary_by_model.csv")
@@ -1837,7 +1825,7 @@ def generate_summary_tables(results: List[Dict], output_dir: Path, logger: Ablat
     df = pd.DataFrame(summary_data)
     
     # 1. Summary by model (comparing no_features vs all_features)
-    logger.logger.info("\n📊 TABLE 1: Summary by Model")
+    logger.logger.info("\n TABLE 1: Summary by Model")
     pivot_df = df.pivot_table(
         index=['model', 'size_category', 'size_gb', 'is_reasoning'],
         columns='feature_mode',
@@ -1854,7 +1842,7 @@ def generate_summary_tables(results: List[Dict], output_dir: Path, logger: Ablat
     logger.logger.info(pivot_df.to_string(index=False))
     
     # 2. Summary by model size category
-    logger.logger.info("\n📊 TABLE 2: Summary by Model Size Category")
+    logger.logger.info("\n TABLE 2: Summary by Model Size Category")
     size_summary = df.groupby(['size_category', 'feature_mode']).agg({
         'mean_f1': ['mean', 'std'],
         'mean_precision': 'mean',
@@ -1867,7 +1855,7 @@ def generate_summary_tables(results: List[Dict], output_dir: Path, logger: Ablat
     logger.logger.info(size_summary.to_string(index=False))
     
     # 3. Feature impact analysis
-    logger.logger.info("\n📊 TABLE 3: Feature Impact Analysis")
+    logger.logger.info("\n TABLE 3: Feature Impact Analysis")
     no_feat = df[df['feature_mode'] == 'no_features'].set_index('model')
     all_feat = df[df['feature_mode'] == 'all_features'].set_index('model')
     
@@ -1887,14 +1875,14 @@ def generate_summary_tables(results: List[Dict], output_dir: Path, logger: Ablat
     logger.logger.info(feature_impact.to_string(index=False))
     
     # 4. Best models summary
-    logger.logger.info("\n🏆 TOP 5 MODELS (by mean F1 with all_features):")
+    logger.logger.info("\n TOP 5 MODELS (by mean F1 with all_features):")
     top_models = df[df['feature_mode'] == 'all_features'].nlargest(5, 'mean_f1')
     for _, row in top_models.iterrows():
-        emoji = "🧠" if row['is_reasoning'] else "📝"
+        emoji = "" if row['is_reasoning'] else ""
         logger.logger.info(f"   {emoji} {row['model']:25s} | F1={row['mean_f1']:.4f} | {row['size_category']}")
     
     # 5. Reasoning vs Standard comparison
-    logger.logger.info("\n🔬 REASONING vs STANDARD MODELS:")
+    logger.logger.info("\n REASONING vs STANDARD MODELS:")
     reasoning_df = df[df['is_reasoning'] == True]
     standard_df = df[df['is_reasoning'] == False]
     
@@ -1905,7 +1893,7 @@ def generate_summary_tables(results: List[Dict], output_dir: Path, logger: Ablat
             logger.logger.info(f"   {mode:15s}: Reasoning={r_f1:.4f}, Standard={s_f1:.4f}, Δ={r_f1-s_f1:+.4f}")
     
     # Note: Ollama instances are kept alive for future use
-    print("\n✅ Experiment complete! Ollama instances remain running for future experiments.")
+    print("\n Experiment complete! Ollama instances remain running for future experiments.")
 
 
 if __name__ == '__main__':

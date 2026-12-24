@@ -1,8 +1,6 @@
 #!/bin/bash
 # Author: Ganesh | Edge Intelligence Lab, IISc
-# ==============================================================================
 # All Buildings LLM Anomaly Detection Test Runner - NO LIMITS
-# ==============================================================================
 # Runs LLM anomaly detection on ALL buildings with comprehensive logging
 # 
 # Features:
@@ -25,7 +23,6 @@
 #   ./run_all_buildings.sh qwen2:7b 24 10              # Test with 10 buildings only
 #   ./run_all_buildings.sh llama3:8b 24 "" clean       # Clean previous results first
 #   ./run_all_buildings.sh llama3:8b 24 "" "" explain  # Enable explanation mode
-# ==============================================================================
 
 set -e
 
@@ -42,7 +39,7 @@ PROJECT_ROOT="$(cd "${SCRIPT_DIR}/../.." && pwd)"
 
 # Display header
 echo "========================================================================"
-echo "🚀 ALL BUILDINGS LLM ANOMALY DETECTION TEST - NO LIMITS"
+echo " ALL BUILDINGS LLM ANOMALY DETECTION TEST - NO LIMITS"
 echo "========================================================================"
 echo ""
 echo "Configuration:"
@@ -70,17 +67,17 @@ CMD="${CMD} --features none"
 
 if [ -n "${MAX_BUILDINGS}" ]; then
     CMD="${CMD} --max-buildings ${MAX_BUILDINGS}"
-    echo "⚠️  Limited to ${MAX_BUILDINGS} buildings for testing"
+    echo "  Limited to ${MAX_BUILDINGS} buildings for testing"
 fi
 
 if [ "${CLEAN_FLAG}" = "clean" ] || [ "${4}" = "clean" ]; then
     CMD="${CMD} --clean"
-    echo "🧹 Will clean previous results before running"
+    echo " Will clean previous results before running"
 fi
 
 if [ "${EXPLANATION_NEEDED}" = "explain" ] || [ "${5}" = "explain" ]; then
     CMD="${CMD} --explanation-needed"
-    echo "📝 Explanation mode enabled (uses 'explanation' prompt technique)"
+    echo " Explanation mode enabled (uses 'explanation' prompt technique)"
 fi
 
 echo ""
@@ -96,7 +93,7 @@ ${CMD}
 
 echo ""
 echo "========================================================================"
-echo "✅ Test completed!"
+echo " Test completed!"
 echo ""
 echo "Output structure:"
 echo "  results/all_buildings_llm/<experiment_name>/"

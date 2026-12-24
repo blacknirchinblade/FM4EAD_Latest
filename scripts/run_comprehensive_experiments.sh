@@ -1,8 +1,6 @@
 #!/bin/bash
 # Author: Ganesh | Edge Intelligence Lab, IISc
-# ============================================================================
 # COMPREHENSIVE LLM EXPERIMENT SCRIPT
-# ============================================================================
 # Full experiment suite for LLM-based building energy anomaly detection.
 # 
 # EXPERIMENTS:
@@ -19,14 +17,11 @@
 #   - Large: qwen2.5:32b
 #
 # TOP 5 BUILDINGS: 1189, 1110, 1319, 1258, 439
-# ============================================================================
 
 set -e
 PROJECT_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 
-# ============================================================================
 # CONFIGURATION
-# ============================================================================
 
 # Top 5 buildings by anomaly count
 TOP5_BUILDINGS="1189"
@@ -62,9 +57,7 @@ BASE_PROMPTS=("base" "chain_of_thought")
 FEW_SHOT_COUNTS=(1 3 5)
 REASONING_VARIANTS=("universal" "compact" "structured")
 
-# ============================================================================
 # MODEL DEFINITIONS
-# ============================================================================
 
 # Text models (use base, chain_of_thought, few_shot prompts)
 TEXT_MODELS=(
@@ -97,9 +90,7 @@ LARGE_MODELS=(
     "qwen2.5:32b"
 )
 
-# ============================================================================
 # LOGGING
-# ============================================================================
 
 LOG_DIR="${OUTPUT_BASE}/logs"
 mkdir -p "$LOG_DIR"
@@ -117,9 +108,7 @@ log_section() {
     echo "" | tee -a "$MAIN_LOG"
 }
 
-# ============================================================================
 # HELPER FUNCTIONS
-# ============================================================================
 
 safe_model_name() {
     local model=$1
@@ -158,22 +147,20 @@ run_experiment() {
     # Falls back to direct execution if script command fails
     if command -v script &> /dev/null; then
         script -q -c "$cmd" /dev/null 2>&1 | tee -a "$MAIN_LOG" || {
-            log "⚠️  Experiment failed for $model with $prompt_technique"
+            log "  Experiment failed for $model with $prompt_technique"
             return 1
         }
     else
         eval $cmd 2>&1 | tee -a "$MAIN_LOG" || {
-            log "⚠️  Experiment failed for $model with $prompt_technique"
+            log "  Experiment failed for $model with $prompt_technique"
             return 1
         }
     fi
     
-    log "✅ Completed: $output_dir"
+    log " Completed: $output_dir"
 }
 
-# ============================================================================
 # EXPERIMENT 1: WINDOW SIZE ANALYSIS (Top 5 Buildings)
-# ============================================================================
 
 run_exp1_window_size() {
     log_section "EXPERIMENT 1: WINDOW SIZE ANALYSIS (Top 5 Buildings)"
@@ -208,12 +195,10 @@ run_exp1_window_size() {
         done
     done
     
-    log "✅ Experiment 1 completed"
+    log " Experiment 1 completed"
 }
 
-# ============================================================================
 # EXPERIMENT 2: FEATURE ABLATION (Top 5 Buildings, fixed window=24h)
-# ============================================================================
 
 run_exp2_feature_ablation() {
     log_section "EXPERIMENT 2: FEATURE ABLATION STUDY (Top 5 Buildings)"
@@ -242,12 +227,10 @@ run_exp2_feature_ablation() {
         done
     done
     
-    log "✅ Experiment 2 completed"
+    log " Experiment 2 completed"
 }
 
-# ============================================================================
 # EXPERIMENT 3: PROMPT TECHNIQUE COMPARISON (Top 5 Buildings)
-# ============================================================================
 
 run_exp3_prompts() {
     log_section "EXPERIMENT 3: PROMPT TECHNIQUE COMPARISON (Top 5 Buildings)"
@@ -285,12 +268,10 @@ run_exp3_prompts() {
         run_experiment "$model" "ollama" "multimodal" "none" "$ws" "$TOP5_BUILDINGS" "${output_suffix}/multimodal" "" || true
     done
     
-    log "✅ Experiment 3 completed"
+    log " Experiment 3 completed"
 }
 
-# ============================================================================
 # EXPERIMENT 4: COMBINED PROMPT × FEATURE MATRIX (Top 5 Buildings)
-# ============================================================================
 
 run_exp4_prompt_feature_matrix() {
     log_section "EXPERIMENT 4: PROMPT × FEATURE MATRIX (Top 5 Buildings)"
@@ -332,12 +313,10 @@ run_exp4_prompt_feature_matrix() {
         done
     done
     
-    log "✅ Experiment 4 completed"
+    log " Experiment 4 completed"
 }
 
-# ============================================================================
 # EXPERIMENT 5: DL-LLM COMPARISON (All 406 Buildings, Last 30%)
-# ============================================================================
 
 run_exp5_dl_comparison() {
     log_section "EXPERIMENT 5: DL-LLM COMPARISON (All 406 Buildings, Last 30%)"
@@ -384,12 +363,10 @@ run_exp5_dl_comparison() {
         done
     done
     
-    log "✅ Experiment 5 completed"
+    log " Experiment 5 completed"
 }
 
-# ============================================================================
 # MAIN EXECUTION
-# ============================================================================
 
 main() {
     log_section "COMPREHENSIVE LLM EXPERIMENT SUITE"

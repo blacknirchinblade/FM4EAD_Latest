@@ -24,35 +24,35 @@ def parse_building_ids(building_id_str: str, data_loader, logger: logging.Logger
         Either "all" string or list of integer building IDs
     """
     if building_id_str.lower() == 'all':
-        logger.info("📍 Selected: ALL buildings in dataset")
+        logger.info(" Selected: ALL buildings in dataset")
         return 'all'
     elif ',' in building_id_str:
         building_ids = [int(bid.strip()) for bid in building_id_str.split(',') if bid.strip()]
-        logger.info(f"📍 Selected: {len(building_ids)} specific buildings: {building_ids}")
+        logger.info(f" Selected: {len(building_ids)} specific buildings: {building_ids}")
         
         # Validate all building IDs exist
         available_buildings = set(data_loader.train_data['building_id'].unique())
         invalid_buildings = [bid for bid in building_ids if bid not in available_buildings]
         
         if invalid_buildings:
-            logger.warning(f"⚠️  Invalid building IDs (not in dataset): {invalid_buildings}")
+            logger.warning(f"  Invalid building IDs (not in dataset): {invalid_buildings}")
             building_ids = [bid for bid in building_ids if bid in available_buildings]
-            logger.info(f"📍 Valid buildings after filtering: {building_ids}")
+            logger.info(f" Valid buildings after filtering: {building_ids}")
         
         return building_ids
     else:
         try:
             building_id = int(building_id_str)
-            logger.info(f"📍 Selected: SINGLE building: {building_id}")
+            logger.info(f" Selected: SINGLE building: {building_id}")
             
             # Validate building exists
             if building_id not in data_loader.train_data['building_id'].unique():
-                logger.error(f"❌ Building {building_id} not found in dataset")
+                logger.error(f" Building {building_id} not found in dataset")
                 raise ValueError(f"Building {building_id} not in dataset")
             
             return building_id
         except ValueError as e:
-            logger.error(f"❌ Invalid building_id parameter: {building_id_str}")
+            logger.error(f" Invalid building_id parameter: {building_id_str}")
             raise
 
 
@@ -109,7 +109,7 @@ def validate_and_preprocess_data(data_loader, logger: logging.Logger) -> bool:
         bool: True if validation passed, False otherwise
     """
     logger.info("\n" + "="*80)
-    logger.info("🔍 VALIDATING DATA INTEGRITY")
+    logger.info(" VALIDATING DATA INTEGRITY")
     logger.info("="*80)
     
     df = data_loader.train_data
@@ -119,58 +119,58 @@ def validate_and_preprocess_data(data_loader, logger: logging.Logger) -> bool:
     missing_columns = [col for col in required_columns if col not in df.columns]
     
     if missing_columns:
-        logger.error(f"❌ Missing required columns: {missing_columns}")
+        logger.error(f" Missing required columns: {missing_columns}")
         return False
     
-    logger.info(f"✅ All required columns present: {required_columns}")
+    logger.info(f" All required columns present: {required_columns}")
     
     # Check for missing values
     missing_counts = df[required_columns].isnull().sum()
     total_missing = missing_counts.sum()
     
     if total_missing > 0:
-        logger.warning(f"⚠️  Missing values detected:")
+        logger.warning(f"  Missing values detected:")
         for col, count in missing_counts[missing_counts > 0].items():
             pct = (count / len(df)) * 100
             logger.warning(f"    • {col}: {count:,} ({pct:.2f}%)")
         
-        logger.info("🔧 Attempting to handle missing values...")
+        logger.info(" Attempting to handle missing values...")
         # Handle missing values if preprocessing logic exists
         # For now, just log
     else:
-        logger.info(f"✅ No missing values in required columns")
+        logger.info(f" No missing values in required columns")
     
     # Check anomaly label distribution
     anomaly_counts = df['anomaly'].value_counts()
     total_records = len(df)
     
-    logger.info("\n📊 ANOMALY DISTRIBUTION:")
+    logger.info("\n ANOMALY DISTRIBUTION:")
     logger.info(f"  • Normal (0): {anomaly_counts.get(0, 0):,} ({(anomaly_counts.get(0, 0)/total_records)*100:.2f}%)")
     logger.info(f"  • Anomaly (1): {anomaly_counts.get(1, 0):,} ({(anomaly_counts.get(1, 0)/total_records)*100:.2f}%)")
     
     anomaly_rate = (anomaly_counts.get(1, 0) / total_records) * 100
     
     if anomaly_rate < 0.1:
-        logger.warning(f"⚠️  Very low anomaly rate ({anomaly_rate:.4f}%). Check data labeling.")
+        logger.warning(f"  Very low anomaly rate ({anomaly_rate:.4f}%). Check data labeling.")
     elif anomaly_rate > 50:
-        logger.warning(f"⚠️  Very high anomaly rate ({anomaly_rate:.2f}%). Check data labeling.")
+        logger.warning(f"  Very high anomaly rate ({anomaly_rate:.2f}%). Check data labeling.")
     else:
-        logger.info(f"✅ Anomaly rate is reasonable: {anomaly_rate:.2f}%")
+        logger.info(f" Anomaly rate is reasonable: {anomaly_rate:.2f}%")
     
     # Check temporal continuity
-    logger.info("\n📅 TEMPORAL COVERAGE:")
+    logger.info("\n TEMPORAL COVERAGE:")
     logger.info(f"  • Start date: {df['timestamp'].min()}")
     logger.info(f"  • End date: {df['timestamp'].max()}")
     logger.info(f"  • Date range: {(df['timestamp'].max() - df['timestamp'].min()).days} days")
     
     # Check buildings
     n_buildings = df['building_id'].nunique()
-    logger.info(f"\n🏢 BUILDINGS:")
+    logger.info(f"\n BUILDINGS:")
     logger.info(f"  • Unique buildings: {n_buildings}")
     logger.info(f"  • Building IDs: {sorted(df['building_id'].unique())[:10]}{'...' if n_buildings > 10 else ''}")
     
     # Check meter readings
-    logger.info(f"\n📈 METER READINGS:")
+    logger.info(f"\n METER READINGS:")
     logger.info(f"  • Min: {df['meter_reading'].min():.2f}")
     logger.info(f"  • Max: {df['meter_reading'].max():.2f}")
     logger.info(f"  • Mean: {df['meter_reading'].mean():.2f}")
@@ -179,12 +179,12 @@ def validate_and_preprocess_data(data_loader, logger: logging.Logger) -> bool:
     # Check for negative values
     negative_readings = (df['meter_reading'] < 0).sum()
     if negative_readings > 0:
-        logger.warning(f"⚠️  Found {negative_readings} negative meter readings")
+        logger.warning(f"  Found {negative_readings} negative meter readings")
     else:
-        logger.info(f"✅ No negative meter readings")
+        logger.info(f" No negative meter readings")
     
     logger.info("\n" + "="*80)
-    logger.info("✅ DATA VALIDATION COMPLETE")
+    logger.info(" DATA VALIDATION COMPLETE")
     logger.info("="*80)
     
     return True
@@ -199,19 +199,19 @@ def perform_data_exploration(data_loader, logger: logging.Logger):
         logger: Logger instance
     """
     logger.info("\n" + "="*80)
-    logger.info("📊 EXPLORATORY DATA ANALYSIS")
+    logger.info(" EXPLORATORY DATA ANALYSIS")
     logger.info("="*80)
     
     df = data_loader.train_data
     
     # Basic statistics
-    logger.info("\n📋 DATASET OVERVIEW:")
+    logger.info("\n DATASET OVERVIEW:")
     logger.info(f"  • Total records: {len(df):,}")
     logger.info(f"  • Total columns: {len(df.columns)}")
     logger.info(f"  • Memory usage: {df.memory_usage(deep=True).sum() / 1024**2:.2f} MB")
     
     # Per-building statistics
-    logger.info("\n🏢 PER-BUILDING STATISTICS:")
+    logger.info("\n PER-BUILDING STATISTICS:")
     building_stats = df.groupby('building_id').agg({
         'meter_reading': ['count', 'mean', 'std', 'min', 'max'],
         'anomaly': 'mean'
@@ -223,7 +223,7 @@ def perform_data_exploration(data_loader, logger: logging.Logger):
         logger.info(f"\n... ({len(building_stats) - 10} more buildings)")
     
     # Temporal patterns
-    logger.info("\n📅 TEMPORAL PATTERNS:")
+    logger.info("\n TEMPORAL PATTERNS:")
     
     if 'timestamp' in df.columns:
         df['hour'] = pd.to_datetime(df['timestamp']).dt.hour
@@ -236,12 +236,12 @@ def perform_data_exploration(data_loader, logger: logging.Logger):
         
         daily_anomaly_rate = df.groupby('day_of_week')['anomaly'].mean()
         days = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun']
-        logger.info("\n  📆 Anomaly Rate by Day:")
+        logger.info("\n   Anomaly Rate by Day:")
         for day_idx, rate in daily_anomaly_rate.items():
             logger.info(f"    {days[int(day_idx)]} - {rate*100:.2f}%")
     
     # Feature availability
-    logger.info("\n🔍 AVAILABLE FEATURES:")
+    logger.info("\n AVAILABLE FEATURES:")
     feature_categories = {
         'core': ['building_id', 'timestamp', 'meter_reading', 'anomaly'],
         'weather': [col for col in df.columns if any(w in col.lower() for w in ['temp', 'wind', 'precip', 'cloud', 'humidity'])],
@@ -256,5 +256,5 @@ def perform_data_exploration(data_loader, logger: logging.Logger):
             logger.info(f"    {cols[:5]}{'...' if len(cols) > 5 else ''}")
     
     logger.info("\n" + "="*80)
-    logger.info("✅ EXPLORATORY DATA ANALYSIS COMPLETE")
+    logger.info(" EXPLORATORY DATA ANALYSIS COMPLETE")
     logger.info("="*80)

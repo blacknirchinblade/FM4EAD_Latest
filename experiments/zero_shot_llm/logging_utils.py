@@ -35,9 +35,7 @@ import pandas as pd
 import numpy as np
 
 
-# ============================================================================
 # LOGGING FORMATTERS
-# ============================================================================
 
 class ColoredFormatter(logging.Formatter):
     """Custom formatter with colors for console output"""
@@ -75,9 +73,7 @@ class JSONFormatter(logging.Formatter):
         return json.dumps(log_obj)
 
 
-# ============================================================================
 # DATA CLASSES FOR STRUCTURED LOGGING
-# ============================================================================
 
 @dataclass
 class WindowLogEntry:
@@ -202,9 +198,7 @@ class ModelLogEntry:
     building_results: List[Dict] = field(default_factory=list)
 
 
-# ============================================================================
 # EXPERIMENT LOGGER CLASS
-# ============================================================================
 
 class ExperimentLogger:
     """
@@ -298,22 +292,20 @@ class ExperimentLogger:
             with open(self.json_log_file, 'a') as f:
                 f.write(json.dumps(entry) + '\n')
     
-    # ========================================================================
     # EXPERIMENT LEVEL LOGGING
-    # ========================================================================
     
     def experiment_start(self, config: Dict):
         """Log experiment start"""
         self.start_time = datetime.now()
         
         self.logger.info("=" * 100)
-        self.logger.info("🚀 EXPERIMENT START: %s", self.experiment_name)
+        self.logger.info(" EXPERIMENT START: %s", self.experiment_name)
         self.logger.info("=" * 100)
         self.logger.info("Run ID: %s", self.run_id)
         self.logger.info("Output Directory: %s", self.run_dir)
         self.logger.info("Start Time: %s", self.start_time.strftime("%Y-%m-%d %H:%M:%S"))
         
-        self.logger.info("\n📋 Configuration:")
+        self.logger.info("\n Configuration:")
         for key, value in config.items():
             if isinstance(value, list) and len(value) > 5:
                 self.logger.info("   %s: %s... (%d items)", key, value[:5], len(value))
@@ -327,7 +319,7 @@ class ExperimentLogger:
         with open(config_file, 'w') as f:
             json.dump(config, f, indent=2, default=str)
         
-        self.logger.info("\n✓ Configuration saved to: %s", config_file)
+        self.logger.info("\n Configuration saved to: %s", config_file)
     
     def experiment_end(self, summary: Dict):
         """Log experiment completion"""
@@ -335,12 +327,12 @@ class ExperimentLogger:
         duration = (end_time - self.start_time).total_seconds()
         
         self.logger.info("\n" + "=" * 100)
-        self.logger.info("🏁 EXPERIMENT COMPLETE: %s", self.experiment_name)
+        self.logger.info(" EXPERIMENT COMPLETE: %s", self.experiment_name)
         self.logger.info("=" * 100)
         self.logger.info("End Time: %s", end_time.strftime("%Y-%m-%d %H:%M:%S"))
         self.logger.info("Total Duration: %.2f seconds (%.2f minutes)", duration, duration/60)
         
-        self.logger.info("\n📊 Summary:")
+        self.logger.info("\n Summary:")
         for key, value in summary.items():
             self.logger.info("   %s: %s", key, value)
         
@@ -349,9 +341,7 @@ class ExperimentLogger:
         # Save all results
         self._save_all_results()
     
-    # ========================================================================
     # MODEL LEVEL LOGGING
-    # ========================================================================
     
     def model_start(
         self,
@@ -367,7 +357,7 @@ class ExperimentLogger:
         size_gb = model_config.get('size_gb', 0)
         size_cat = model_config.get('size_category', 'unknown')
         
-        emoji = "🧠" if is_reasoning else "📝"
+        emoji = "" if is_reasoning else ""
         
         self.logger.info("\n" + "═" * 100)
         self.logger.info("%s MODEL: %s", emoji, model_name)
@@ -407,44 +397,42 @@ class ExperimentLogger:
         self.model_results.append(result)
         
         self.logger.info("\n" + "─" * 80)
-        self.logger.info("✅ MODEL COMPLETE: %s (%s)", result.model_name, result.feature_mode)
+        self.logger.info(" MODEL COMPLETE: %s (%s)", result.model_name, result.feature_mode)
         self.logger.info("─" * 80)
         self.logger.info("   Duration: %.2f seconds", result.total_duration_seconds)
         self.logger.info("   Buildings: %d/%d successful", result.successful_buildings, result.total_buildings)
         self.logger.info("   Windows: %d/%d successful", result.successful_windows, result.total_windows)
         
-        self.logger.info("\n   📊 Performance Metrics:")
+        self.logger.info("\n    Performance Metrics:")
         self.logger.info("      Overall F1: %.4f", result.overall_f1)
         self.logger.info("      Overall Precision: %.4f", result.overall_precision)
         self.logger.info("      Overall Recall: %.4f", result.overall_recall)
         self.logger.info("      Overall Accuracy: %.4f", result.overall_accuracy)
         
-        self.logger.info("\n   📈 Per-Building F1 Statistics:")
+        self.logger.info("\n    Per-Building F1 Statistics:")
         self.logger.info("      Mean: %.4f ± %.4f", result.mean_building_f1, result.std_building_f1)
         self.logger.info("      Median: %.4f", result.median_building_f1)
         self.logger.info("      Range: [%.4f, %.4f]", result.min_building_f1, result.max_building_f1)
         
-        self.logger.info("\n   🔢 Confusion Matrix Totals:")
+        self.logger.info("\n    Confusion Matrix Totals:")
         self.logger.info("      TP: %d | FP: %d", result.total_tp, result.total_fp)
         self.logger.info("      FN: %d | TN: %d", result.total_fn, result.total_tn)
         
         self._log_json('model_complete', asdict(result))
     
-    # ========================================================================
     # BUILDING LEVEL LOGGING
-    # ========================================================================
     
     def building_start(self, building_id: int, num_windows: int, anomaly_ratio: float):
         """Log building processing start"""
         self.current_building = building_id
         self.logger.debug(
-            "   🏢 Building %d: %d windows, %.2f%% anomaly rate",
+            "    Building %d: %d windows, %.2f%% anomaly rate",
             building_id, num_windows, anomaly_ratio * 100
         )
     
     def building_complete(self, result: BuildingLogEntry):
         """Log building completion"""
-        status = "✓" if result.successful_windows > 0 else "✗"
+        status = "" if result.successful_windows > 0 else ""
         self.logger.debug(
             "   %s Building %d: F1=%.4f, Windows=%d/%d, Time=%.2fs",
             status, result.building_id, result.mean_f1,
@@ -454,9 +442,7 @@ class ExperimentLogger:
         
         self._log_json('building_complete', asdict(result))
     
-    # ========================================================================
     # WINDOW LEVEL LOGGING
-    # ========================================================================
     
     def window_result(self, result: WindowLogEntry):
         """Log window prediction result"""
@@ -481,13 +467,11 @@ class ExperimentLogger:
         
         self._log_json('window_result', asdict(result))
     
-    # ========================================================================
     # ERROR LOGGING
-    # ========================================================================
     
     def error(self, message: str, exception: Optional[Exception] = None, context: Optional[Dict] = None):
         """Log an error with context"""
-        self.logger.error("❌ ERROR: %s", message)
+        self.logger.error(" ERROR: %s", message)
         if exception:
             self.logger.error("   Exception: %s", str(exception))
             self.logger.debug("   Traceback:\n%s", traceback.format_exc())
@@ -506,12 +490,10 @@ class ExperimentLogger:
     
     def warning(self, message: str, context: Optional[Dict] = None):
         """Log a warning"""
-        self.logger.warning("⚠️  %s", message)
+        self.logger.warning("  %s", message)
         self._log_json('warning', {'message': message, 'context': context})
     
-    # ========================================================================
     # RESULTS OUTPUT
-    # ========================================================================
     
     def _save_all_results(self):
         """Save all collected results to files"""
@@ -519,7 +501,7 @@ class ExperimentLogger:
         results_json = self.run_dir / f"{self.run_id}_results.json"
         with open(results_json, 'w') as f:
             json.dump([asdict(r) for r in self.model_results], f, indent=2, default=str)
-        self.logger.info("✓ Results saved to: %s", results_json)
+        self.logger.info(" Results saved to: %s", results_json)
         
         # Save model comparison CSV
         if self.model_results:
@@ -554,14 +536,14 @@ class ExperimentLogger:
             df = pd.DataFrame(comparison_data)
             csv_file = self.run_dir / f"{self.run_id}_comparison.csv"
             df.to_csv(csv_file, index=False)
-            self.logger.info("✓ Comparison CSV saved to: %s", csv_file)
+            self.logger.info(" Comparison CSV saved to: %s", csv_file)
         
         # Save errors log
         if self.errors:
             errors_file = self.run_dir / f"{self.run_id}_errors.json"
             with open(errors_file, 'w') as f:
                 json.dump(self.errors, f, indent=2)
-            self.logger.info("✓ Errors log saved to: %s", errors_file)
+            self.logger.info(" Errors log saved to: %s", errors_file)
     
     def get_run_directory(self) -> Path:
         """Get the run-specific output directory"""
@@ -612,5 +594,5 @@ if __name__ == "__main__":
         logger.error("Test error", ValueError("test exception"))
         logger.experiment_end({'status': 'complete'})
         
-        print(f"\n✓ Test logs written to: {logger.run_dir}")
+        print(f"\n Test logs written to: {logger.run_dir}")
         print(f"Files: {list(logger.run_dir.iterdir())}")

@@ -40,12 +40,12 @@ def create_all_splits():
 
     # Check if dataset exists
     if not DATASET_PATH.exists():
-        logger.error("❌ dataset.csv not found!")
+        logger.error(" dataset.csv not found!")
         logger.error("   Run './start.sh data build' first")
         sys.exit(1)
 
     # Initialize splitter
-    logger.info("🔧 Initializing data splitter...")
+    logger.info(" Initializing data splitter...")
     splitter = DataSplitter(DATASET_PATH)
 
     # Strategy 1: Temporal split
@@ -104,20 +104,20 @@ def create_all_splits():
 
     # Summary
     logger.info("\n" + "="*80)
-    logger.info("✅ ALL SPLITS CREATED SUCCESSFULLY!")
+    logger.info(" ALL SPLITS CREATED SUCCESSFULLY!")
     logger.info("="*80)
-    logger.info("\n📁 Directory structure:")
+    logger.info("\n Directory structure:")
     logger.info("splits/")
     logger.info("├── temporal/          # Strategy 1: train.csv, val.csv, test.csv")
     logger.info("├── temporal_kfold/    # Strategy 1b: fold_1/, fold_2/, ..., fold_5/")
     logger.info("├── building/          # Strategy 2: train.csv, val.csv, test.csv")
     logger.info("├── hybrid/            # Strategy 3: train.csv, val.csv, test.csv")
     logger.info("└── hybrid_kfold/      # Strategy 3b: fold_1/, fold_2/, ..., fold_5/")
-    logger.info("\n🎯 Next steps:")
+    logger.info("\n Next steps:")
     logger.info("   1. Choose splitting strategy based on your model type")
     logger.info("   2. Load appropriate train/val/test files")
     logger.info("   3. Train your models!")
-    logger.info("\n📖 See README.md for detailed usage instructions")
+    logger.info("\n See README.md for detailed usage instructions")
     logger.info("="*80)
 
 
@@ -130,7 +130,7 @@ def create_single_strategy(strategy: str):
     """
 
     if not DATASET_PATH.exists():
-        logger.error("❌ dataset.csv not found! Run './start.sh data build' first")
+        logger.error(" dataset.csv not found! Run './start.sh data build' first")
         sys.exit(1)
 
     splitter = DataSplitter(DATASET_PATH)
@@ -144,13 +144,13 @@ def create_single_strategy(strategy: str):
     }
 
     if strategy not in strategies:
-        logger.error(f"❌ Unknown strategy: {strategy}")
+        logger.error(f" Unknown strategy: {strategy}")
         logger.error(f"   Available: {', '.join(strategies.keys())}")
         sys.exit(1)
 
     logger.info(f"Creating {strategy} split...")
     strategies[strategy]()
-    logger.info(f"✅ {strategy} split created!")
+    logger.info(f" {strategy} split created!")
 
 
 if __name__ == '__main__':
@@ -199,5 +199,5 @@ Available strategies:
         create_single_strategy(args.strategy)
     else:
         parser.print_help()
-        print("\n❌ Error: Must specify --all or --strategy")
+        print("\n Error: Must specify --all or --strategy")
         sys.exit(1)

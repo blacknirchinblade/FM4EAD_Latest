@@ -174,9 +174,7 @@ class PromptConfigLoader:
         for key in self.DEFAULT_FILES:
             self._get_cached(key)
     
-    # =========================================================================
     # PUBLIC API: Configuration Access
-    # =========================================================================
     
     @property
     def master_config(self) -> Dict[str, Any]:
@@ -203,9 +201,7 @@ class PromptConfigLoader:
         """Get default experiment settings."""
         return self.master_config.get("experiment_settings", {})
     
-    # =========================================================================
     # PUBLIC API: Prompt Retrieval
-    # =========================================================================
     
     def get_prompt(
         self,
@@ -256,9 +252,7 @@ class PromptConfigLoader:
         user = prompt.get("user", prompt.get("template", ""))
         return system, user
     
-    # =========================================================================
     # PUBLIC API: Category Templates
-    # =========================================================================
     
     def get_category_template(self, category: str) -> str:
         """
@@ -291,9 +285,7 @@ class PromptConfigLoader:
                 result[key] = data[key].get("template", "")
         return result
     
-    # =========================================================================
     # PUBLIC API: Few-Shot Examples
-    # =========================================================================
     
     def get_few_shot_examples(
         self,
@@ -465,9 +457,7 @@ Output: {{"building_{building}_status": {predictions}}}"""
         
         return "\n\n".join(formatted_parts)
     
-    # =========================================================================
     # PUBLIC API: Explanation Templates
-    # =========================================================================
     
     def get_explanation_template(self, variant: str = "default") -> Dict[str, Any]:
         """Get an explanation generation template."""
@@ -490,9 +480,7 @@ Output: {{"building_{building}_status": {predictions}}}"""
         self.logger.warning("Explanation variant %s not found; using explanation_base", variant)
         return fallback if isinstance(fallback, dict) else {}
     
-    # =========================================================================
     # PUBLIC API: Reasoning Response Parsing
-    # =========================================================================
     
     def get_reasoning_parser_config(self) -> Dict[str, Any]:
         """Get the universal reasoning response parser configuration."""
@@ -614,9 +602,7 @@ Output: {{"building_{building}_status": {predictions}}}"""
         
         return thinking, json_part
     
-    # =========================================================================
     # PUBLIC API: Utilities
-    # =========================================================================
     
     def get_recommended_settings(
         self,
@@ -669,9 +655,7 @@ Output: {{"building_{building}_status": {predictions}}}"""
         self.logger.info("Prompt configurations reloaded")
 
 
-# ==============================================================================
 # CONVENIENCE FUNCTIONS
-# ==============================================================================
 
 _loaders: Dict[Optional[Path], PromptConfigLoader] = {}
 

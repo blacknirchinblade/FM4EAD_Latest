@@ -36,7 +36,7 @@ class DataSplitter:
         Args:
             dataset_path: Path to unified dataset.csv
         """
-        logger.info(f"📂 Loading dataset: {dataset_path}")
+        logger.info(f" Loading dataset: {dataset_path}")
         self.df = pd.read_csv(dataset_path)
         self.df['timestamp'] = pd.to_datetime(self.df['timestamp'])
         self.df = self.df.sort_values(['building_id', 'timestamp']).reset_index(drop=True)
@@ -129,7 +129,7 @@ class DataSplitter:
         folds = []
 
         for fold_idx in range(n_splits):
-            logger.info(f"\n📁 Fold {fold_idx + 1}/{n_splits}")
+            logger.info(f"\n Fold {fold_idx + 1}/{n_splits}")
 
             # Test set: fold_idx * fold_size to (fold_idx+1) * fold_size
             test_start = fold_idx * fold_size
@@ -140,7 +140,7 @@ class DataSplitter:
             test_df = df_sorted.iloc[test_start:test_end].copy()
 
             if len(train_df) == 0:
-                logger.warning(f"   ⚠️  Fold {fold_idx + 1} has no training data, skipping...")
+                logger.warning(f"     Fold {fold_idx + 1} has no training data, skipping...")
                 continue
 
             self._print_split_stats(f'TRAIN (Fold {fold_idx+1})', train_df)
@@ -152,7 +152,7 @@ class DataSplitter:
             fold_dir = Path(output_dir) / f'fold_{fold_idx+1}'
             self._save_splits({'train': train_df, 'test': test_df}, str(fold_dir))
 
-        logger.info(f"\n✅ Created {len(folds)} folds")
+        logger.info(f"\n Created {len(folds)} folds")
         return folds
 
 
@@ -227,7 +227,7 @@ class DataSplitter:
             val_buildings = buildings[n_train:n_train + n_val]
             test_buildings = buildings[n_train + n_val:]
 
-        logger.info(f"\n🏢 Building distribution:")
+        logger.info(f"\n Building distribution:")
         logger.info(f"   • Train: {len(train_buildings)} buildings")
         logger.info(f"   • Val:   {len(val_buildings)} buildings")
         logger.info(f"   • Test:  {len(test_buildings)} buildings")
@@ -315,7 +315,7 @@ class DataSplitter:
         train_val_buildings = buildings[:n_train_buildings]
         test_buildings = buildings[n_train_buildings:]
 
-        logger.info(f"\n🏢 Building distribution:")
+        logger.info(f"\n Building distribution:")
         logger.info(f"   • Train+Val buildings: {len(train_val_buildings)}")
         logger.info(f"   • Test buildings: {len(test_buildings)}")
 
@@ -392,7 +392,7 @@ class DataSplitter:
         folds = []
 
         for fold_idx, (train_building_idx, test_building_idx) in enumerate(kf.split(buildings)):
-            logger.info(f"\n📁 Fold {fold_idx + 1}/{n_splits}")
+            logger.info(f"\n Fold {fold_idx + 1}/{n_splits}")
 
             train_buildings = buildings[train_building_idx]
             test_buildings = buildings[test_building_idx]
@@ -430,7 +430,7 @@ class DataSplitter:
             fold_dir = Path(output_dir) / f'fold_{fold_idx+1}'
             self._save_splits({'train': train_df, 'val': val_df, 'test': test_df}, str(fold_dir))
 
-        logger.info(f"\n✅ Created {len(folds)} folds")
+        logger.info(f"\n Created {len(folds)} folds")
         return folds
 
 
@@ -439,7 +439,7 @@ class DataSplitter:
         anomaly_count = df['anomaly'].sum()
         anomaly_pct = (anomaly_count / len(df)) * 100 if len(df) > 0 else 0
 
-        logger.info(f"\n📊 {name} Statistics:")
+        logger.info(f"\n {name} Statistics:")
         logger.info(f"   • Records: {len(df):,}")
         logger.info(f"   • Buildings: {df['building_id'].nunique()}")
         logger.info(f"   • Date range: {df['timestamp'].min()} to {df['timestamp'].max()}")
@@ -452,7 +452,7 @@ class DataSplitter:
         output_path = Path(output_dir)
         output_path.mkdir(parents=True, exist_ok=True)
 
-        logger.info(f"\n💾 Saving splits to: {output_dir}")
+        logger.info(f"\n Saving splits to: {output_dir}")
         for split_name, split_df in splits.items():
             filepath = output_path / f'{split_name}.csv'
             split_df.to_csv(filepath, index=False)
