@@ -16,6 +16,7 @@ COMMANDS = {
     "experiment screen": EXPERIMENTS / "run_model_screening.py",
     "experiment ablation": EXPERIMENTS / "run_ablation_study.py",
     "experiment single": EXPERIMENTS / "single_building_test.py",
+    "experiment validate": EXPERIMENTS / "validate_setup.py",
     "evaluate": PROJECT_ROOT / "scripts" / "recalculate_vus_metrics.py",
     "data validate": PROJECT_ROOT / "scripts" / "data_preparation" / "validate_data.py",
     "data build": PROJECT_ROOT / "scripts" / "data_preparation" / "build_dataset.py",
@@ -68,17 +69,14 @@ def main(argv: Sequence[str] | None = None) -> int:
     else:
         key = parsed.workflow or ""
 
-    if parsed.workflow == "train":
-        parser.error(
-            "this repository has no model-training pipeline; it evaluates LLM anomaly "
-            "detection and provides data preparation and evaluation workflows"
-        )
     if parsed.workflow == "test":
         return _run([sys.executable, "-m", "pytest", *args])
     if parsed.workflow == "exec":
         if not args:
             parser.error("exec requires a command after --")
         return _run(args)
+    if parsed.workflow == "train":
+        parser.error("this project uses zero-shot LLM inference and has no training workflow")
 
     script = COMMANDS.get(key)
     if script is None:

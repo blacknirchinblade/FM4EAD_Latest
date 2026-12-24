@@ -28,6 +28,7 @@ Set provider credentials in a local `.env` file. Keep that file private. Local O
 ./start.sh experiment screen -- --quick
 ./start.sh experiment ablation -- --quick
 ./start.sh experiment single -- --building 1189 --model llama3:8b
+./start.sh experiment validate -- --help
 
 # Data checks/preparation and evaluation
 ./start.sh data validate -- --help
@@ -39,7 +40,7 @@ Set provider credentials in a local `.env` file. Keep that file private. Local O
 ./start.sh exec -- python -m pytest
 ```
 
-The repository contains no model training pipeline. The `train` command reports this explicitly instead of implying that an experiment is training.
+The project uses zero-shot LLM inference and has no training workflow. `evaluate` runs the existing result-metric recalculation workflow.
 
 ## Project layout
 

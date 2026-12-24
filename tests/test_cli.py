@@ -19,6 +19,15 @@ def test_experiment_command_forwards_arguments(monkeypatch):
     assert observed[1].endswith("run_all_buildings_test.py")
 
 
+def test_experiment_validation_routes_to_existing_runner(monkeypatch):
+    observed = []
+    monkeypatch.setattr(cli, "_run", lambda command: observed.extend(command) or 0)
+
+    assert cli.main(["experiment", "validate", "--", "--quick"]) == 0
+    assert observed[1].endswith("validate_setup.py")
+    assert observed[-1] == "--quick"
+
+
 def test_evaluate_command_routes_to_metric_script(monkeypatch):
     observed = []
     monkeypatch.setattr(cli, "_run", lambda command: observed.extend(command) or 0)
