@@ -33,8 +33,6 @@ logs/
 
 # Research datasets and generated experiment outputs (keep local)
 data/
-new_data/dataset.csv
-new_data/splits/
 old_results_split_30/
 outputs/
 results/

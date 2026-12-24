@@ -22,4 +22,4 @@ if [[ "${1:-}" == "setup" ]]; then
   exit 0
 fi
 
-exec uv run --locked python -m robust_anomaly_detection.cli "$@"
+exec uv run --locked python -m energy_anomaly_detection.cli "$@"

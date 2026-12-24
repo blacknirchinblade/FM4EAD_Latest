@@ -1,6 +1,6 @@
 # Experiment workflows
 
-The maintained experiment runners are in [`01_llm_experiments/`](01_llm_experiments/). Use the project startup CLI from the repository root so the uv environment is initialized first:
+The maintained experiment runners are in [`llm_anomaly_detection/`](llm_anomaly_detection/). Use the project startup CLI from the repository root so the uv environment is initialized first:
 
 ```bash
 ./start.sh experiment run -- --help

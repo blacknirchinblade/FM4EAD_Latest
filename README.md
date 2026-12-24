@@ -43,12 +43,13 @@ The repository contains no model training pipeline. The `train` command reports 
 
 ## Project layout
 
-- `robust_anomaly_detection/` — data loading, prompts, model adapters, schemas, metrics, utilities, and CLI
-- `experiments/01_llm_experiments/` — experiment runners and their configuration
+- `src/energy_anomaly_detection/` — installable package: data loading, prompts, model adapters, schemas, metrics, utilities, and CLI
+- `experiments/llm_anomaly_detection/` — experiment runners and their configuration
 - `configs/prompts/` — prompt templates
-- `new_data/` — dataset construction and splitting utilities
-- `scripts/` — validation and result-processing utilities
+- `scripts/data_preparation/` — dataset construction, splitting, and validation; generated datasets and splits live under ignored `data/derived/` and `data/splits/`
+- `scripts/` — command-line utilities and result processing
 - `notebooks/` — exploratory analysis and experiment notebooks
+- `notebooks/archive/legacy_workflows/` — preserved notebooks that import retired modules and need restoration before they can run
 - `data/` — local research data and processed datasets; intentionally excluded from Git
 
 Experiment results are written to the output path selected by each runner. Keep raw logs and result files with the research record; do not commit credentials or generated caches.

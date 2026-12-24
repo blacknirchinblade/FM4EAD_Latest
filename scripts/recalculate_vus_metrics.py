@@ -44,7 +44,7 @@ console = Console(force_terminal=True, color_system="truecolor")
 # Add project root to path
 sys.path.insert(0, str(Path(__file__).parent.parent))
 
-from robust_anomaly_detection.evaluation.advanced_metrics import (
+from energy_anomaly_detection.evaluation.advanced_metrics import (
     compute_vus_pr, compute_vus_roc, compute_auc_pr, compute_auc_roc
 )
 

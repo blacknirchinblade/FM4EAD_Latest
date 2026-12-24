@@ -28,14 +28,15 @@ notebooks = ["jupyter>=1.0", "ipykernel>=6.0"]
 dev = ["pytest>=8.0"]
 
 [project.scripts]
-energy-anomaly = "robust_anomaly_detection.cli:main"
+energy-anomaly = "energy_anomaly_detection.cli:main"
 
 [build-system]
 requires = ["setuptools>=68"]
 build-backend = "setuptools.build_meta"
 
 [tool.setuptools.packages.find]
-include = ["robust_anomaly_detection*"]
+where = ["src"]
+include = ["energy_anomaly_detection*"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
