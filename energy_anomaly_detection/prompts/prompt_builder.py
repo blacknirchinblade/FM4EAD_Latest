@@ -13,7 +13,7 @@ Key Features:
 - Prompt caching for performance
 
 Usage:
-    from energy_anomaly_detection.core.prompt_builder import PromptBuilder
+    from energy_anomaly_detection.prompts.prompt_builder import PromptBuilder
     
     builder = PromptBuilder()
     
@@ -49,7 +49,7 @@ from typing import Dict, List, Optional, Any, Tuple
 
 import pandas as pd
 
-from energy_anomaly_detection.core.prompt_loader import PromptConfigLoader
+from energy_anomaly_detection.prompts.prompt_loader import PromptConfigLoader
 
 
 class PromptBuilder:

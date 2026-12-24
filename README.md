@@ -44,14 +44,27 @@ The project uses zero-shot LLM inference and has no training workflow. `evaluate
 
 ## Project layout
 
-- `energy_anomaly_detection/` — installable Python package: data loading, prompts, model adapters, schemas, metrics, utilities, and CLI
-- `experiments/llm_anomaly_detection/` — experiment runners and their configuration
-- `configs/prompts/` — prompt templates
-- `scripts/data_preparation/` — dataset construction, splitting, and validation; generated datasets and splits live under ignored `data/derived/` and `data/splits/`
-- `scripts/` — command-line utilities and result processing
-- `notebooks/` — exploratory analysis and experiment notebooks
-- `notebooks/archive/legacy_workflows/` — preserved notebooks that import retired modules and need restoration before they can run
-- `data/` — local research data and processed datasets; intentionally excluded from Git
+```text
+energy_anomaly_detection/       installable package
+  data/                         data loading, filtering, and feature selection
+  prompts/                      prompt loading and construction
+  models/                       LLM provider adapters
+  evaluation/                   anomaly metrics and evaluation
+  schemas/                      response validation
+  utils/                        logging and result utilities
+experiments/zero_shot_llm/      zero-shot experiment runners
+configs/prompts/                prompt templates
+scripts/dataset/                dataset build, split, and validation tools
+scripts/                        evaluation and result utilities
+tests/                          automated project checks
+notebooks/                      exploratory analysis
+notebooks/archive/              preserved legacy notebooks
+data/                           local research data (not tracked)
+results/                        local experiment outputs (not tracked)
+logs/                           local runtime logs (not tracked)
+```
+
+Generated datasets and splits are stored under ignored `data/derived/` and `data/splits/`.
 
 Experiment results are written to the output path selected by each runner. Keep raw logs and result files with the research record; do not commit credentials or generated caches.
 

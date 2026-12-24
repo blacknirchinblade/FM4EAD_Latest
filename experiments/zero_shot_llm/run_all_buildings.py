@@ -8,7 +8,7 @@ Processes ALL buildings with comprehensive logging:
 - Window-level predictions with timestamps (all data preserved)
 - LLM prompt/response logging (complete - no truncation)
 - Smart window selection (always ON - skip non-anomalous windows)
-- Building-specific log directories (like single_building_test.py)
+- Building-specific log directories (like run_single_building.py)
 - CSV exports with building-wise metrics and timestamp-level predictions
 - Complete folder structure for organized outputs
 
@@ -25,9 +25,9 @@ Automatic Ollama management:
 - Keeps model alive for entire experiment
 
 Usage:
-    python run_all_buildings_test.py --model llama3:8b
-    python run_all_buildings_test.py --model llama3:8b --max-buildings 10
-    python run_all_buildings_test.py --model mistral:latest --window-size 48
+    python run_all_buildings.py --model llama3:8b
+    python run_all_buildings.py --model llama3:8b --max-buildings 10
+    python run_all_buildings.py --model mistral:latest --window-size 48
 """
 
 import sys
@@ -75,15 +75,15 @@ from dotenv import load_dotenv
 # Load environment variables
 load_dotenv()
 
-from energy_anomaly_detection.core.data_loader import DataLoader
-from energy_anomaly_detection.core.temporal_filter import TemporalFilter
+from energy_anomaly_detection.data.data_loader import DataLoader
+from energy_anomaly_detection.data.temporal_filter import TemporalFilter
 from energy_anomaly_detection.models.ollama_models import OllamaModel
 from energy_anomaly_detection.models.api_models import APIModel
-from energy_anomaly_detection.core.prompt_builder import PromptBuilder
+from energy_anomaly_detection.prompts.prompt_builder import PromptBuilder
 from energy_anomaly_detection.utils.enhanced_experiment_logger import (
     EnhancedExperimentLogger, WindowLog, BuildingLog, LLMInteractionLog, MisalignmentLog
 )
-from energy_anomaly_detection.core.feature_registry import (
+from energy_anomaly_detection.data.feature_registry import (
     FeatureRegistry, PromptRegistry, print_available_options
 )
 # Import advanced metrics
@@ -168,7 +168,7 @@ def format_row_metrics(row: Dict[str, Any]) -> Dict[str, Any]:
 # ============================================================================
 
 # Support custom Ollama port via OLLAMA_HOST environment variable
-# Example: OLLAMA_HOST=localhost:11435 python run_all_buildings_test.py ...
+# Example: OLLAMA_HOST=localhost:11435 python run_all_buildings.py ...
 def get_ollama_port() -> int:
     """Get Ollama port from OLLAMA_HOST env var or default to 11434"""
     ollama_host = os.environ.get('OLLAMA_HOST', 'localhost:11434')
@@ -390,13 +390,13 @@ WINDOW_SIZES = {
 
 
 # ============================================================================
-# BUILDING-SPECIFIC LOGGER CLASS (Like single_building_test.py)
+# BUILDING-SPECIFIC LOGGER CLASS (Like run_single_building.py)
 # ============================================================================
 
 class BuildingSpecificLogger:
     """
     Creates separate log directories and files for each building.
-    Mirrors the structure of single_building_test.py
+    Mirrors the structure of run_single_building.py
     """
     
     def __init__(self, building_id: int, base_experiment_dir: Path, 
@@ -420,7 +420,7 @@ class BuildingSpecificLogger:
         self.building_dir = base_experiment_dir / f"building_{building_id}"
         self.building_dir.mkdir(parents=True, exist_ok=True)
         
-        # Define log file paths (same structure as single_building_test.py)
+        # Define log file paths (same structure as run_single_building.py)
         self.window_log_path = self.building_dir / "window_predictions.jsonl"
         self.building_log_path = self.building_dir / "building_summary.json"
         self.llm_log_path = self.building_dir / "llm_interactions.jsonl"

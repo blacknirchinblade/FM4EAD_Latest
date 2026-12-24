@@ -10,7 +10,7 @@ This enables runtime configuration without hardcoding options,
 making it easy to add new features/techniques by simply updating PromptBuilder.
 
 Usage:
-    from energy_anomaly_detection.core.feature_registry import FeatureRegistry, PromptRegistry
+    from energy_anomaly_detection.data.feature_registry import FeatureRegistry, PromptRegistry
     
     # Get available features
     features = FeatureRegistry.get_available_categories()
@@ -47,7 +47,7 @@ class FeatureRegistry:
     @classmethod
     def _get_prompt_builder(cls):
         """Lazy import to avoid circular dependencies"""
-        from energy_anomaly_detection.core.prompt_builder import PromptBuilder
+        from energy_anomaly_detection.prompts.prompt_builder import PromptBuilder
         return PromptBuilder()
     
     @classmethod
@@ -232,7 +232,7 @@ class PromptRegistry:
     @classmethod
     def _get_prompt_builder(cls):
         """Lazy import to avoid circular dependencies"""
-        from energy_anomaly_detection.core.prompt_builder import PromptBuilder
+        from energy_anomaly_detection.prompts.prompt_builder import PromptBuilder
         return PromptBuilder()
     
     @classmethod

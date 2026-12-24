@@ -86,7 +86,7 @@ def validate_imports():
     
     # Main codebase imports
     try:
-        from energy_anomaly_detection.core.data_loader import DataLoader
+        from energy_anomaly_detection.data.data_loader import DataLoader
         print_result("DataLoader", True)
         checks.append(True)
     except Exception as e:
@@ -94,7 +94,7 @@ def validate_imports():
         checks.append(False)
     
     try:
-        from energy_anomaly_detection.core.prompt_builder import PromptBuilder
+        from energy_anomaly_detection.prompts.prompt_builder import PromptBuilder
         print_result("PromptBuilder", True)
         checks.append(True)
     except Exception as e:
@@ -157,7 +157,7 @@ def validate_data():
         import logging
         logging.getLogger().setLevel(logging.ERROR)  # Suppress logs
         
-        from energy_anomaly_detection.core.data_loader import DataLoader
+        from energy_anomaly_detection.data.data_loader import DataLoader
         loader = DataLoader(data_dir=data_dir, logger=logging.getLogger())
         
         if loader.load_data():
@@ -326,7 +326,7 @@ def validate_prompt_building():
         import logging
         logging.getLogger().setLevel(logging.ERROR)
         
-        from energy_anomaly_detection.core.prompt_builder import PromptBuilder
+        from energy_anomaly_detection.prompts.prompt_builder import PromptBuilder
         from config import get_feature_categories, FeatureMode
         import pandas as pd
         import numpy as np
@@ -430,8 +430,8 @@ def validate_full_pipeline(port: int = 11434):
         import logging
         logging.getLogger().setLevel(logging.ERROR)
         
-        from energy_anomaly_detection.core.data_loader import DataLoader
-        from energy_anomaly_detection.core.prompt_builder import PromptBuilder
+        from energy_anomaly_detection.data.data_loader import DataLoader
+        from energy_anomaly_detection.prompts.prompt_builder import PromptBuilder
         from energy_anomaly_detection.models.ollama_models import OllamaModel
         from config import MODEL_REGISTRY, FeatureMode, get_feature_categories
         import pandas as pd

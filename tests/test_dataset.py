@@ -2,7 +2,7 @@
 
 import pandas as pd
 
-from scripts.data_preparation import build_dataset
+from scripts.dataset import build_dataset
 
 
 def test_dataset_builder_uses_project_data_layout(tmp_path, monkeypatch):

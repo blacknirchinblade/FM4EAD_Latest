@@ -66,9 +66,9 @@ from logging_utils import (
 )
 
 # Import from main codebase
-from energy_anomaly_detection.core.data_loader import DataLoader
+from energy_anomaly_detection.data.data_loader import DataLoader
 from energy_anomaly_detection.models.ollama_models import OllamaModel
-from energy_anomaly_detection.core.prompt_builder import PromptBuilder
+from energy_anomaly_detection.prompts.prompt_builder import PromptBuilder
 
 
 # ============================================================================

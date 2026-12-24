@@ -9,18 +9,18 @@ from pathlib import Path
 from typing import Sequence
 
 PROJECT_ROOT = Path(__file__).resolve().parents[1]
-EXPERIMENTS = PROJECT_ROOT / "experiments" / "llm_anomaly_detection"
+EXPERIMENTS = PROJECT_ROOT / "experiments" / "zero_shot_llm"
 
 COMMANDS = {
-    "experiment run": EXPERIMENTS / "run_all_buildings_test.py",
+    "experiment run": EXPERIMENTS / "run_all_buildings.py",
     "experiment screen": EXPERIMENTS / "run_model_screening.py",
     "experiment ablation": EXPERIMENTS / "run_ablation_study.py",
-    "experiment single": EXPERIMENTS / "single_building_test.py",
+    "experiment single": EXPERIMENTS / "run_single_building.py",
     "experiment validate": EXPERIMENTS / "validate_setup.py",
     "evaluate": PROJECT_ROOT / "scripts" / "recalculate_vus_metrics.py",
-    "data validate": PROJECT_ROOT / "scripts" / "data_preparation" / "validate_data.py",
-    "data build": PROJECT_ROOT / "scripts" / "data_preparation" / "build_dataset.py",
-    "data split": PROJECT_ROOT / "scripts" / "data_preparation" / "split_dataset.py",
+    "data validate": PROJECT_ROOT / "scripts" / "dataset" / "validate_data.py",
+    "data build": PROJECT_ROOT / "scripts" / "dataset" / "build_dataset.py",
+    "data split": PROJECT_ROOT / "scripts" / "dataset" / "split_dataset.py",
 }
 
 

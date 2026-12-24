@@ -8,7 +8,7 @@
 #   - Automatic Ollama management (no manual setup needed)
 #   - Smart window selection (always ON - skip non-anomalous windows)
 #   - Building-wise F1 score calculation (aggregated, not per-window)
-#   - Building-specific log directories (like single_building_test.py)
+#   - Building-specific log directories (like run_single_building.py)
 #   - Comprehensive logging: window_predictions.jsonl, building_summary.json
 #   - CSV exports: all_buildings_metrics.csv, predictions_detailed.csv per building
 #

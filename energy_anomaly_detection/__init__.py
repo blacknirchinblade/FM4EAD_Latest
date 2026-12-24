@@ -6,21 +6,23 @@ A comprehensive framework for LLM-based time series anomaly detection
 in building energy consumption data.
 
 Modules:
-    core: Core functionality (data loading, prompt building, feature registry)
+    data: Dataset loading, temporal filtering, and feature selection
+    prompts: Prompt configuration and construction
     models: LLM model interfaces (Ollama, OpenRouter, etc.)
     evaluation: Metrics and evaluation utilities
     utils: Helper utilities (logging, visualization)
     experiments: Experiment runners and configurations
 """
 
-__version__ = "3.0.0"
-__author__ = "Anomaly Detection Research Team"
+__version__ = "0.1.0"
+__author__ = "Ganesh"
+__affiliation__ = "Edge Intelligence Lab, IISc"
 
-from energy_anomaly_detection.core.prompt_builder import PromptBuilder
-from energy_anomaly_detection.core.prompt_loader import PromptConfigLoader
-from energy_anomaly_detection.core.data_loader import DataLoader
-from energy_anomaly_detection.core.feature_registry import FeatureRegistry, PromptRegistry
-from energy_anomaly_detection.core.temporal_filter import TemporalFilter
+from energy_anomaly_detection.prompts.prompt_builder import PromptBuilder
+from energy_anomaly_detection.prompts.prompt_loader import PromptConfigLoader
+from energy_anomaly_detection.data.data_loader import DataLoader
+from energy_anomaly_detection.data.feature_registry import FeatureRegistry, PromptRegistry
+from energy_anomaly_detection.data.temporal_filter import TemporalFilter
 
 __all__ = [
     "PromptBuilder",

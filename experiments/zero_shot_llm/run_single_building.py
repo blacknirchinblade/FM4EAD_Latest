@@ -12,9 +12,9 @@ Tests a single building with full logging capabilities:
 - NO memory or computational constraints - processes all data
 
 Usage:
-    python single_building_test.py --building 1 --window-size 24 --model llama3:8b
-    python single_building_test.py --building 1 --window-size 48 --smart-selection
-    python single_building_test.py --building 1 --window-size 168 --feature-mode all_features
+    python run_single_building.py --building 1 --window-size 24 --model llama3:8b
+    python run_single_building.py --building 1 --window-size 48 --smart-selection
+    python run_single_building.py --building 1 --window-size 168 --feature-mode all_features
 """
 
 import sys
@@ -50,15 +50,15 @@ import os
 project_root = Path(__file__).parent.parent.parent
 sys.path.insert(0, str(project_root))
 
-from energy_anomaly_detection.core.data_loader import DataLoader
-from energy_anomaly_detection.core.temporal_filter import TemporalFilter
+from energy_anomaly_detection.data.data_loader import DataLoader
+from energy_anomaly_detection.data.temporal_filter import TemporalFilter
 from energy_anomaly_detection.models.ollama_models import OllamaModel
 from energy_anomaly_detection.models.api_models import APIModel
-from energy_anomaly_detection.core.prompt_builder import PromptBuilder
+from energy_anomaly_detection.prompts.prompt_builder import PromptBuilder
 from energy_anomaly_detection.utils.enhanced_experiment_logger import (
     EnhancedExperimentLogger, WindowLog, BuildingLog, LLMInteractionLog
 )
-from energy_anomaly_detection.core.feature_registry import (
+from energy_anomaly_detection.data.feature_registry import (
     FeatureRegistry, PromptRegistry, print_available_options
 )
 

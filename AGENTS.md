@@ -7,3 +7,4 @@
 - Keep credentials in local environment files; never commit them or print their values.
 - Run Python commands through `./start.sh` so the uv environment is initialized first.
 - Keep the installable `energy_anomaly_detection/` package at the repository root; do not add a redundant `src/` wrapper directory.
+- Keep experiment runners under `experiments/zero_shot_llm/`, dataset workflows under `scripts/dataset/`, and package modules grouped by responsibility (`data/`, `prompts/`, `models/`, `evaluation/`, `schemas/`, `utils/`).

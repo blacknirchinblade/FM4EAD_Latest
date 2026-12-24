@@ -16,7 +16,7 @@ File Structure Expected (under configs/prompts/):
 - category_templates.yaml : Feature injection templates
 
 Usage:
-    from energy_anomaly_detection.core.prompt_loader import PromptConfigLoader
+    from energy_anomaly_detection.prompts.prompt_loader import PromptConfigLoader
     
     loader = PromptConfigLoader()  # Auto-finds configs/prompts/
     

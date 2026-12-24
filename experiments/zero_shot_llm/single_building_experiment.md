@@ -161,23 +161,23 @@ logs/single_building_tests/
 
 ```bash
 # Test single building with default settings (24h windows, all features)
-python single_building_test.py --building 1 --model llama3:8b
+python run_single_building.py --building 1 --model llama3:8b
 
 # With smart selection (skip non-anomalous windows)
-python single_building_test.py --building 1 --model llama3:8b --smart-selection
+python run_single_building.py --building 1 --model llama3:8b --smart-selection
 
 # With 2-day windows
-python single_building_test.py --building 1 --window-size 48 --smart-selection
+python run_single_building.py --building 1 --window-size 48 --smart-selection
 
 # With 1-week windows
-python single_building_test.py --building 1 --window-size 1week --smart-selection
+python run_single_building.py --building 1 --window-size 1week --smart-selection
 ```
 
 ### Advanced Usage
 
 ```bash
 # Test with minimal features
-python single_building_test.py \
+python run_single_building.py \
     --building 1 \
     --model phi4-reasoning:14b \
     --window-size 72 \
@@ -185,14 +185,14 @@ python single_building_test.py \
     --smart-selection
 
 # Quick test with limited windows
-python single_building_test.py \
+python run_single_building.py \
     --building 1 \
     --model llama3:8b \
     --max-windows 10 \
     --smart-selection
 
 # Custom data path and output directory
-python single_building_test.py \
+python run_single_building.py \
     --building 1 \
     --model llama3:8b \
     --data-path data/final/train_features_cleaned.csv \
@@ -214,13 +214,13 @@ python single_building_test.py \
 | `--max-windows` | Limit number of windows (testing) | `None` | Any integer |
 | `--stride` | Window stride in hours | Same as window_size | Any integer |
 | `--data-path` | Path to data file | `data/final/train_features_cleaned.csv` | Any valid path |
-| `--output-dir` | Output directory for logs | `experiments/llm_anomaly_detection/results` | Any valid path |
+| `--output-dir` | Output directory for logs | `logs/single_building_tests` | Any valid path |
 
 ### With Explanation Mode
 
 ```bash
 # Enable explanations for anomaly detection
-python single_building_test.py \
+python run_single_building.py \
     --building 1 \
     --model llama3:8b \
     --explanation-needed
@@ -343,7 +343,7 @@ ollama serve  # Start Ollama if not running
 
 **Solution**: Use smaller windows or smart selection
 ```bash
-python single_building_test.py --building 1 --window-size 24 --smart-selection --max-windows 20
+python run_single_building.py --building 1 --window-size 24 --smart-selection --max-windows 20
 ```
 
 ## Next Steps
