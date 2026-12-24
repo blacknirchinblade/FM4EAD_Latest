@@ -135,45 +135,23 @@ quick_start:
 # ================================================================================
 
 python_usage: |
-  import yaml
-  from pathlib import Path
-  
-  # Load configurations
-  prompts_dir = Path("configs/prompts")
-  
-  with open(prompts_dir / "prompt_config.yaml") as f:
-      config = yaml.safe_load(f)
-  
-  with open(prompts_dir / "category_templates.yaml") as f:
-      templates = yaml.safe_load(f)
-  
-  with open(prompts_dir / "chain_of_thought.yaml") as f:
-      cot_prompts = yaml.safe_load(f)
-  
-  with open(prompts_dir / "few_shot_examples.yaml") as f:
-      examples = yaml.safe_load(f)
-  
-  # Build prompt for experiment
-  def build_prompt(technique="cot_zero_shot", feature_combo="building_temporal", 
-                   window_size=24, n_shots=0, explanation=False):
-      
-      # Get base prompt
-      prompt_template = cot_prompts["prompts"][technique]
-      
-      # Get context template
-      combo = config["feature_combinations"][feature_combo]
-      contexts = []
-      for cat in combo["categories"]:
-          contexts.append(templates["categories"][cat]["template"])
-      
-      # Get examples if few-shot
-      if n_shots > 0:
-          example_key = f"examples_{window_size}h"
-          shot_examples = list(examples.get(example_key, {}).values())[:n_shots]
-      
-      # Combine and format
-      # ... (implementation details)
-      return formatted_prompt
+  from energy_anomaly_detection.prompts.prompt_loader import PromptConfigLoader
+  from energy_anomaly_detection.prompts.prompt_builder import PromptBuilder
+
+  loader = PromptConfigLoader()  # Uses YAML templates bundled with the package
+  base_template = loader.get_prompt("base", "zero_shot")
+  temporal_context = loader.get_category_template("temporal")
+  examples = loader.get_few_shot_examples(window_size=24, num_examples=2)
+
+  builder = PromptBuilder()
+  prompt = builder.build_prompt(
+      building_id=7,
+      meter_readings=[100.0] * 24,
+      selected_categories=[],
+      window_size=24,
+      prompt_technique="base",
+      num_few_shot=0,
+  )
 
 # ================================================================================
 # FEATURE COMBINATION REFERENCE

@@ -18,7 +18,8 @@
 #   4. Structured output format - strict JSON specification
 #   5. Few-shot learning - real examples from dataset
 #
-# Author: Anomaly Detection Research Team
+# Author: Ganesh
+# Affiliation: Edge Intelligence Lab, IISc
 # Version: 3.0.0
 # Updated: 2026-01-15
 # ================================================================================
@@ -28,7 +29,7 @@ version: "3.0.0"
 # ============================================================================
 # FILE REFERENCES
 # ============================================================================
-# All prompt files are relative to configs/prompts/
+# All prompt files are relative to this templates/ directory.
 
 prompt_files:
   base_prompts: "base_prompts.yaml"
@@ -261,7 +262,8 @@ defaults:
 metadata:
   created: "2026-01-15"
   updated: "2026-01-15"
-  author: "Anomaly Detection Research Team"
+  author: "Ganesh"
+  affiliation: "Edge Intelligence Lab, IISc"
   description: "Master configuration for prompt engineering experiments"
   
   # Paper references

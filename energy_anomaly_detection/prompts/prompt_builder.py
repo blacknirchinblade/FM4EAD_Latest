@@ -6,7 +6,7 @@ Builds prompts using modular YAML configuration files.
 Supports all prompt techniques: base, chain_of_thought, reasoning, multimodal.
 
 Key Features:
-- Loads templates from configs/prompts/*.yaml files
+- Loads templates from energy_anomaly_detection/prompts/templates/*.yaml
 - Supports 16 feature category combinations
 - Integrates few-shot examples by window size
 - Universal reasoning model support (any <think> format)
@@ -75,7 +75,7 @@ class PromptBuilder:
         Initialize the PromptBuilder.
         
         Args:
-            config_dir: Path to configs/prompts/ directory
+            config_dir: Optional directory containing prompt YAML overrides
             logger: Optional logger
             use_yaml_templates: If True, load from YAML files. If False, use legacy templates.
         """
@@ -100,7 +100,7 @@ class PromptBuilder:
     
     def _init_legacy_templates(self):
         """Initialize legacy templates (minimal fallback only - use YAML configs)."""
-        # Minimal fallback - actual templates are in configs/prompts/*.yaml
+        # Minimal fallback - canonical templates are in this package's templates/ directory
         self.BASE_PROMPT_TEMPLATE = """Role: Energy anomaly detector.
 Task: Classify {window_size} readings for building {building_id} as 0 (normal) or 1 (anomaly).
 {time_period}
@@ -300,7 +300,8 @@ Engineered Features (GTE):
         if prompt_technique == "reasoning":
             prompt = self._build_reasoning_prompt(
                 building_id, window_size, formatted_readings,
-                feature_context, few_shot_section, reasoning_variant, stats
+                feature_context, few_shot_section, reasoning_variant, stats,
+                feature_data, meter_readings, building_anomaly_ratio
             )
         elif prompt_technique == "chain_of_thought":
             prompt = self._build_cot_prompt(
@@ -311,12 +312,13 @@ Engineered Features (GTE):
         elif prompt_technique == "multimodal":
             prompt = self._build_multimodal_prompt(
                 building_id, window_size, formatted_readings,
-                feature_context, few_shot_section, stats
+                feature_context, few_shot_section, stats,
+                feature_data, meter_readings
             )
         elif prompt_technique == "few_shot" or num_few_shot > 0:
             prompt = self._build_few_shot_prompt(
                 building_id, window_size, formatted_readings,
-                feature_context, few_shot_section, feature_data
+                feature_context, few_shot_section, feature_data, num_few_shot
             )
         else:  # base
             prompt = self._build_base_prompt(
@@ -441,6 +443,33 @@ Engineered Features (GTE):
             "mean": mean_val,
             "std": (sum((x - mean_val) ** 2 for x in readings) / n) ** 0.5
         }
+
+    @staticmethod
+    def _render_yaml_prompt(prompt_data: Dict[str, Any], values: Dict[str, Any]) -> Optional[str]:
+        """Render a prompt entry and its nested YAML components with shared values."""
+        render_values = {**prompt_data, **values}
+        for key in (
+            "examples_header",
+            "reasoning_instruction",
+            "input_template",
+            "new_data_template",
+            "pattern_description_template",
+            "output_format",
+        ):
+            component = prompt_data.get(key)
+            if isinstance(component, str):
+                try:
+                    render_values[key] = component.format(**render_values)
+                except (KeyError, IndexError, ValueError):
+                    return None
+
+        template = prompt_data.get("template")
+        if not isinstance(template, str) or not template:
+            return None
+        try:
+            return template.format(**render_values)
+        except (KeyError, IndexError, ValueError):
+            return None
     
     # =========================================================================
     # PROMPT TYPE BUILDERS
@@ -457,7 +486,7 @@ Engineered Features (GTE):
         meter_readings: Optional[List[float]] = None,
         selected_categories: Optional[List[str]] = None
     ) -> str:
-        """Build base prompt using YAML template from configs/prompts/base_prompts.yaml."""
+        """Build a base prompt using bundled YAML template data."""
         
         # Build dynamic context-aware reasoning hints for base prompt
         context_hints = ""
@@ -569,7 +598,8 @@ Engineered Features (GTE):
         formatted_readings: str,
         feature_context: str,
         few_shot_section: str,
-        feature_data: Optional[Dict[str, Any]] = None
+        feature_data: Optional[Dict[str, Any]] = None,
+        num_examples: int = 0
     ) -> str:
         """
         Build prompt with few-shot examples.
@@ -584,16 +614,26 @@ Engineered Features (GTE):
         """
         if self._yaml_available:
             prompt_data = self.loader.get_prompt("base", "few_shot")
-            template = prompt_data.get("user", "")
-            
-            if template and "{few_shot_examples}" in template:
-                return template.format(
-                    building_id=building_id,
-                    window_size=window_size,
-                    feature_context=feature_context.strip(),
-                    meter_readings=formatted_readings,
-                    few_shot_examples=few_shot_section
-                )
+            feature_data = feature_data or {}
+            start_hour = int(feature_data.get("start_hour", 0))
+            end_hour = int(feature_data.get("end_hour", 23))
+            values = {
+                "building_id": building_id,
+                "window_size": window_size,
+                "num_examples": num_examples,
+                "feature_context": feature_context.strip(),
+                "meter_readings": formatted_readings,
+                "examples": few_shot_section,
+                "start_weekday_name": feature_data.get("start_weekday_name", "Unknown"),
+                "end_weekday_name": feature_data.get("end_weekday_name", "Unknown"),
+                "start_date": feature_data.get("start_date", "Unknown"),
+                "end_date": feature_data.get("end_date", "Unknown"),
+                "start_hour_range": feature_data.get("start_hour_range", f"{start_hour:02d}:00"),
+                "end_hour_range": feature_data.get("end_hour_range", f"{end_hour:02d}:00"),
+            }
+            rendered = self._render_yaml_prompt(prompt_data, values)
+            if rendered:
+                return rendered
         
         # Get time context from feature_data if available
         time_period_str = ""
@@ -676,7 +716,7 @@ Engineered Features (GTE):
         stats: Dict[str, float],
         selected_categories: Optional[List[str]] = None
     ) -> str:
-        """Build chain-of-thought prompt using YAML template from configs/prompts/chain_of_thought.yaml."""
+        """Build a chain-of-thought prompt using bundled YAML template data."""
         
         # Build dynamic context-aware reasoning hints
         context_hints = ""
@@ -816,34 +856,56 @@ Engineered Features (GTE):
         feature_context: str,
         few_shot_section: str,
         variant: str,
-        stats: Dict[str, float]
+        stats: Dict[str, float],
+        feature_data: Optional[Dict[str, Any]] = None,
+        meter_readings: Optional[List[float]] = None,
+        building_anomaly_ratio: float = 0.0,
     ) -> str:
         """Build prompt for reasoning models (universal format)."""
         if self._yaml_available:
-            prompt_data = self.loader.get_prompt("reasoning", variant)
-            template = prompt_data.get("user", self.REASONING_TEMPLATE)
-        else:
-            template = self.REASONING_TEMPLATE
-        
-        try:
-            return template.format(
-                building_id=building_id,
+            prompt_data = self.loader.get_prompt(
+                "reasoning", variant, with_few_shot=bool(few_shot_section)
+            )
+            feature_data = feature_data or {}
+            meter_readings = meter_readings or []
+            start_hour = int(feature_data.get("start_hour", 0))
+            end_hour = int(feature_data.get("end_hour", 23))
+            values = {
+                "building_id": building_id,
+                "window_size": window_size,
+                "primary_use": feature_data.get("primary_use", "Unknown"),
+                "start_weekday_name": feature_data.get("start_weekday_name", "Unknown"),
+                "end_weekday_name": feature_data.get("end_weekday_name", "Unknown"),
+                "start_date": feature_data.get("start_date", "Unknown"),
+                "end_date": feature_data.get("end_date", "Unknown"),
+                "start_hour_range": feature_data.get("start_hour_range", f"{start_hour:02d}:00"),
+                "end_hour_range": feature_data.get("end_hour_range", f"{end_hour:02d}:00"),
+                "start_day_period": feature_data.get("start_day_period", "Unknown"),
+                "end_day_period": feature_data.get("end_day_period", "Unknown"),
+                "weekend_hours": feature_data.get("weekend_hours", 0),
+                "feature_context": feature_context.strip(),
+                "meter_readings": formatted_readings,
+                "indexed_readings": self.format_indexed_readings(meter_readings, feature_data),
+                "examples": few_shot_section,
+                "building_anomaly_rate": building_anomaly_ratio,
+                "min_reading": stats["min"],
+                "max_reading": stats["max"],
+                "median_reading": stats["median"],
+                "mean_reading": stats["mean"],
+                "std_reading": stats["std"],
+                "threshold_low": stats["median"] - 2 * stats["std"],
+                "threshold_high": stats["median"] + 2 * stats["std"],
+            }
+            rendered = self._render_yaml_prompt(prompt_data, values)
+            if rendered:
+                return rendered
+
+        return self.REASONING_TEMPLATE.format(
+            building_id=building_id,
                 window_size=window_size,
                 feature_context=feature_context.strip(),
                 meter_readings=formatted_readings,
-                few_shot_examples=few_shot_section if few_shot_section else "",
-                min_reading=stats["min"],
-                max_reading=stats["max"],
-                median_reading=stats["median"],
-                std_reading=stats["std"],
-            )
-        except KeyError:
-            return self.REASONING_TEMPLATE.format(
-                building_id=building_id,
-                window_size=window_size,
-                feature_context=feature_context.strip(),
-                meter_readings=formatted_readings,
-            )
+        )
     
     def _build_multimodal_prompt(
         self,
@@ -852,21 +914,73 @@ Engineered Features (GTE):
         formatted_readings: str,
         feature_context: str,
         few_shot_section: str,
-        stats: Dict[str, float]
+        stats: Dict[str, float],
+        feature_data: Optional[Dict[str, Any]] = None,
+        meter_readings: Optional[List[float]] = None,
     ) -> str:
         """Build prompt for multimodal/visual analysis."""
         if self._yaml_available:
-            prompt_data = self.loader.get_prompt("multimodal", "visual")
-            template = prompt_data.get("user", self.BASE_PROMPT_TEMPLATE)
-        else:
-            template = self.BASE_PROMPT_TEMPLATE
-        
-        return template.format(
+            prompt_data = self.loader.get_prompt(
+                "multimodal", "visual", with_few_shot=bool(few_shot_section)
+            )
+            feature_data = feature_data or {}
+            meter_readings = meter_readings or []
+            start_hour = int(feature_data.get("start_hour", 0))
+            end_hour = int(feature_data.get("end_hour", 23))
+            mean = stats["mean"]
+            variability = stats["std"] / abs(mean) if mean else 0.0
+            delta = meter_readings[-1] - meter_readings[0] if len(meter_readings) > 1 else 0.0
+            if abs(delta) <= stats["std"]:
+                trend = "relatively stable"
+            elif delta > 0:
+                trend = "increasing"
+            else:
+                trend = "decreasing"
+            variability_label = "high" if variability >= 0.5 else "moderate" if variability >= 0.2 else "low"
+            pattern_description = (
+                f"Overall trend: {trend}. Variability: {variability_label} "
+                f"(coefficient of variation {variability:.2f}). Pattern type: "
+                f"{trend} trend with {variability_label} variability. "
+                f"Observed range {stats['min']:.2f} to {stats['max']:.2f}; "
+                f"median {stats['median']:.2f}. Review readings that depart sharply from this range."
+            )
+            values = {
+                "building_id": building_id,
+                "window_size": window_size,
+                "primary_use": feature_data.get("primary_use", "Unknown"),
+                "start_weekday_name": feature_data.get("start_weekday_name", "Unknown"),
+                "end_weekday_name": feature_data.get("end_weekday_name", "Unknown"),
+                "start_hour_range": feature_data.get("start_hour_range", f"{start_hour:02d}:00"),
+                "end_hour_range": feature_data.get("end_hour_range", f"{end_hour:02d}:00"),
+                "last_index": max(window_size - 1, 0),
+                "feature_context": feature_context.strip(),
+                "indexed_readings": self.format_indexed_readings(meter_readings, feature_data),
+                "meter_readings": formatted_readings,
+                "few_shot_examples": few_shot_section,
+                "examples": few_shot_section,
+                "pattern_description": pattern_description,
+                "min_reading": stats["min"],
+                "max_reading": stats["max"],
+                "median_reading": stats["median"],
+                "mean_reading": mean,
+                "std_reading": stats["std"],
+                "cv": variability,
+                "trend_description": trend,
+                "variability_description": f"{variability_label} variability",
+                "pattern_type": f"{trend} trend with {variability_label} variability",
+                "visual_features": pattern_description,
+                "anomaly_indicators": "Inspect sharp spikes, drops, and departures from the typical range.",
+            }
+            rendered = self._render_yaml_prompt(prompt_data, values)
+            if rendered:
+                return rendered
+
+        return self.BASE_PROMPT_TEMPLATE.format(
             building_id=building_id,
             window_size=window_size,
+            time_period=f"{window_size} hourly readings",
             feature_context=feature_context.strip(),
             meter_readings=formatted_readings,
-            few_shot_examples=few_shot_section,
         )
     
     # =========================================================================

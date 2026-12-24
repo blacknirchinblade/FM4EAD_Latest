@@ -15,7 +15,8 @@ Outputs:
 - Structured JSON logs for analysis
 - CSV metrics for visualization
 
-Author: Anomaly Detection Research Team
+Author: Ganesh
+Affiliation: Edge Intelligence Lab, IISc
 Date: January 2026
 """
 

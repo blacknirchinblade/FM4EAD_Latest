@@ -5,7 +5,7 @@ Prompt Configuration Loader
 Loads all modular YAML prompt configuration files and provides a unified
 interface for accessing prompts, templates, few-shot examples, and configs.
 
-File Structure Expected (under configs/prompts/):
+Bundled template files (under this package's templates/ directory):
 - prompt_config.yaml      : Master configuration
 - base_prompts.yaml       : Zero-shot, indexed, few-shot base prompts
 - chain_of_thought.yaml   : CoT step-by-step prompts
@@ -18,7 +18,7 @@ File Structure Expected (under configs/prompts/):
 Usage:
     from energy_anomaly_detection.prompts.prompt_loader import PromptConfigLoader
     
-    loader = PromptConfigLoader()  # Auto-finds configs/prompts/
+    loader = PromptConfigLoader()  # Loads bundled templates
     
     # Get specific prompt
     prompt = loader.get_prompt("base", "zero_shot")
@@ -30,7 +30,6 @@ Usage:
     template = loader.get_category_template("building_characteristics")
 """
 
-import os
 import re
 import yaml
 import logging
@@ -44,7 +43,7 @@ class PromptConfigLoader:
     Unified loader for modular prompt configuration files.
     
     Supports:
-    - Automatic file discovery in configs/prompts/
+    - Bundled default templates with optional caller-provided overrides
     - Lazy loading of individual YAML files
     - Caching of loaded configurations
     - Dynamic prompt template retrieval
@@ -64,6 +63,49 @@ class PromptConfigLoader:
         "category_templates": "category_templates.yaml",
         "index": "INDEX.yaml",
     }
+    PROMPT_FILES = {
+        "base": "base",
+        "chain_of_thought": "chain_of_thought",
+        "reasoning": "reasoning",
+        "multimodal": "multimodal",
+    }
+    PROMPT_VARIANTS = {
+        "base": {
+            "default": "base_zero_shot",
+            "zero_shot": "base_zero_shot",
+            "indexed": "base_zero_shot_indexed",
+            "minimal": "base_minimal",
+            "few_shot": "base_few_shot",
+        },
+        "chain_of_thought": {
+            "default": "cot_zero_shot",
+            "zero_shot": "cot_zero_shot",
+            "building_aware": "cot_building_aware",
+            "detailed": "cot_explicit_thinking",
+            "explicit_thinking": "cot_explicit_thinking",
+            "few_shot": "cot_few_shot",
+        },
+        "reasoning": {
+            "default": "reasoning_universal",
+            "universal": "reasoning_universal",
+            "compact": "reasoning_compact",
+            "structured": "reasoning_structured",
+            "few_shot": "reasoning_few_shot",
+        },
+        "multimodal": {
+            "default": "multimodal_zero_shot",
+            "zero_shot": "multimodal_zero_shot",
+            "visual": "multimodal_visual_emphasis",
+            "few_shot": "multimodal_few_shot",
+            "combined": "multimodal_combined",
+        },
+    }
+    FEW_SHOT_VARIANTS = {
+        "base": "base_few_shot",
+        "chain_of_thought": "cot_few_shot",
+        "reasoning": "reasoning_few_shot",
+        "multimodal": "multimodal_few_shot",
+    }
     
     def __init__(
         self,
@@ -75,7 +117,7 @@ class PromptConfigLoader:
         Initialize the prompt config loader.
         
         Args:
-            config_dir: Path to configs/prompts/ directory. If None, auto-discovers.
+            config_dir: Optional directory containing prompt YAML overrides.
             logger: Optional logger instance
             lazy_load: If True, load files on demand. If False, load all at init.
         """
@@ -87,30 +129,19 @@ class PromptConfigLoader:
             self._load_all()
     
     def _find_config_dir(self, config_dir: Optional[str]) -> Path:
-        """Find the configs/prompts/ directory."""
+        """Return an explicit prompt directory or this package's bundled templates."""
         if config_dir:
-            path = Path(config_dir)
-            if path.exists():
+            path = Path(config_dir).expanduser().resolve()
+            if path.is_dir() and (path / "prompt_config.yaml").is_file():
                 return path
-            raise FileNotFoundError(f"Config directory not found: {config_dir}")
-        
-        # Auto-discover: search relative to this file and common locations
-        search_paths = [
-            Path(__file__).parent.parent.parent.parent / "configs" / "prompts",
-            Path(__file__).parent.parent.parent / "configs" / "prompts",
-            Path.cwd() / "configs" / "prompts",
-            Path.cwd().parent / "configs" / "prompts",
-        ]
-        
-        for path in search_paths:
-            if path.exists() and (path / "prompt_config.yaml").exists():
-                self.logger.info(f"Found prompt config directory: {path}")
-                return path
-        
-        raise FileNotFoundError(
-            "Could not find configs/prompts/ directory. "
-            "Please provide config_dir parameter or ensure configs/prompts/prompt_config.yaml exists."
-        )
+            raise FileNotFoundError(
+                f"Prompt config directory must contain prompt_config.yaml: {path}"
+            )
+
+        path = Path(__file__).resolve().parent / "templates"
+        if path.is_dir() and (path / "prompt_config.yaml").is_file():
+            return path
+        raise FileNotFoundError(f"Bundled prompt templates are missing: {path}")
     
     def _load_yaml(self, filename: str) -> Dict[str, Any]:
         """Load a YAML file from the config directory."""
@@ -188,76 +219,23 @@ class PromptConfigLoader:
             with_few_shot: If True, return few_shot variant if available
             
         Returns:
-            Dict with 'system' and 'user' templates, plus any metadata
+            The selected prompt configuration entry from its YAML file.
         """
-        if technique == "reasoning":
-            data = self._get_cached("reasoning")
-            prompts = data.get("reasoning_prompts", {})
-            
-            # Map variant names to new structure
-            variant_map = {
-                "default": "reasoning_universal",
-                "universal": "reasoning_universal",
-                "compact": "reasoning_compact",
-                "structured": "reasoning_structured",
-                "few_shot": "reasoning_few_shot",
-            }
-            key = variant_map.get(variant, variant)
-            
-            if key in prompts:
-                return prompts[key]
-            # Fallback to universal
-            return prompts.get("reasoning_universal", {})
-        
-        elif technique == "chain_of_thought":
-            data = self._get_cached("chain_of_thought")
-            prompts = data.get("chain_of_thought_prompts", {})
-            
-            variant_map = {
-                "default": "cot_zero_shot",
-                "zero_shot": "cot_zero_shot",
-                "detailed": "cot_detailed",
-                "minimal": "cot_minimal",
-                "structured": "cot_structured",
-                "few_shot": "cot_few_shot",
-            }
-            key = variant_map.get(variant, variant)
-            
-            if key in prompts:
-                return prompts[key]
-            return prompts.get("cot_zero_shot", {})
-        
-        elif technique == "multimodal":
-            data = self._get_cached("multimodal")
-            prompts = data.get("multimodal_prompts", {})
-            
-            variant_map = {
-                "default": "visual_pattern_analysis",
-                "visual": "visual_pattern_analysis",
-                "pattern_recognition": "pattern_recognition",
-                "shape_based": "shape_based_detection",
-            }
-            key = variant_map.get(variant, variant)
-            
-            if key in prompts:
-                return prompts[key]
-            return prompts.get("visual_pattern_analysis", {})
-        
-        else:  # base prompts
-            data = self._get_cached("base")
-            prompts = data.get("base_prompts", {})
-            
-            variant_map = {
-                "default": "zero_shot",
-                "indexed": "indexed_format",
-                "minimal": "minimal_prompt",
-                "few_shot": "few_shot_base",
-            }
-            key = variant_map.get(variant, variant)
-            
-            if key in prompts:
-                return prompts[key]
-            return prompts.get("zero_shot", {})
+        file_key = self.PROMPT_FILES.get(technique)
+        if file_key is None:
+            self.logger.warning("Unknown prompt technique: %s", technique)
+            return {}
+
+        data = self._get_cached(file_key)
+        variants = self.PROMPT_VARIANTS[technique]
+        default_key = variants["default"]
+        key = self.FEW_SHOT_VARIANTS[technique] if with_few_shot else variants.get(variant, variant)
+        selected = data.get(key)
+        if isinstance(selected, dict):
+            return selected
+        fallback = data.get(default_key, {})
+        self.logger.warning("Prompt variant %s/%s not found; using %s", technique, variant, default_key)
+        return fallback if isinstance(fallback, dict) else {}
     
     def get_prompt_templates(
         self,
@@ -271,8 +249,8 @@ class PromptConfigLoader:
             Tuple of (system_template, user_template)
         """
         prompt = self.get_prompt(technique, variant)
-        system = prompt.get("system", "")
-        user = prompt.get("user", "")
+        system = prompt.get("system", prompt.get("role", ""))
+        user = prompt.get("user", prompt.get("template", ""))
         return system, user
     
     # =========================================================================
@@ -491,21 +469,23 @@ Output: {{"building_{building}_status": {predictions}}}"""
     def get_explanation_template(self, variant: str = "default") -> Dict[str, Any]:
         """Get an explanation generation template."""
         data = self._get_cached("explanation")
-        templates = data.get("explanation_prompts", {})
-        
         variant_map = {
-            "default": "standard_explanation",
-            "standard": "standard_explanation",
-            "detailed": "detailed_explanation",
-            "concise": "concise_explanation",
-            "technical": "technical_explanation",
-            "reasoning": "reasoning_with_explanation",
+            "default": "explanation_base",
+            "standard": "explanation_base",
+            "base": "explanation_base",
+            "detailed": "explanation_cot",
+            "chain_of_thought": "explanation_cot",
+            "multimodal": "explanation_multimodal",
+            "reasoning": "explanation_reasoning",
+            "few_shot": "explanation_few_shot",
         }
         key = variant_map.get(variant, variant)
-        
-        if key in templates:
-            return templates[key]
-        return templates.get("standard_explanation", {})
+        selected = data.get(key)
+        if isinstance(selected, dict):
+            return selected
+        fallback = data.get("explanation_base", {})
+        self.logger.warning("Explanation variant %s not found; using explanation_base", variant)
+        return fallback if isinstance(fallback, dict) else {}
     
     # =========================================================================
     # PUBLIC API: Reasoning Response Parsing
@@ -664,23 +644,19 @@ Output: {{"building_{building}_status": {predictions}}}"""
     def list_available_prompts(self) -> Dict[str, List[str]]:
         """List all available prompts by technique."""
         available = {}
-        
-        # Base prompts
-        base = self._get_cached("base")
-        available["base"] = list(base.get("base_prompts", {}).keys())
-        
-        # Chain of thought
-        cot = self._get_cached("chain_of_thought")
-        available["chain_of_thought"] = list(cot.get("chain_of_thought_prompts", {}).keys())
-        
-        # Reasoning
-        reasoning = self._get_cached("reasoning")
-        available["reasoning"] = list(reasoning.get("reasoning_prompts", {}).keys())
-        
-        # Multimodal
-        multi = self._get_cached("multimodal")
-        available["multimodal"] = list(multi.get("multimodal_prompts", {}).keys())
-        
+        prefixes = {
+            "base": "base_",
+            "chain_of_thought": "cot_",
+            "reasoning": "reasoning_",
+            "multimodal": "multimodal_",
+        }
+        for technique, file_key in self.PROMPT_FILES.items():
+            data = self._get_cached(file_key)
+            prefix = prefixes[technique]
+            available[technique] = [
+                key for key, value in data.items()
+                if key.startswith(prefix) and isinstance(value, dict)
+            ]
         return available
     
     def reload(self):
@@ -694,15 +670,15 @@ Output: {{"building_{building}_status": {predictions}}}"""
 # CONVENIENCE FUNCTIONS
 # ==============================================================================
 
-_default_loader: Optional[PromptConfigLoader] = None
+_loaders: Dict[Optional[Path], PromptConfigLoader] = {}
 
 
 def get_loader(config_dir: Optional[str] = None) -> PromptConfigLoader:
-    """Get or create the default prompt config loader."""
-    global _default_loader
-    if _default_loader is None:
-        _default_loader = PromptConfigLoader(config_dir=config_dir)
-    return _default_loader
+    """Get a cached loader for bundled or explicitly selected prompt files."""
+    key = Path(config_dir).expanduser().resolve() if config_dir else None
+    if key not in _loaders:
+        _loaders[key] = PromptConfigLoader(config_dir=str(key) if key else None)
+    return _loaders[key]
 
 
 def load_prompt(

@@ -26,7 +26,8 @@ Usage:
     # Test specific models only
     python run_model_screening.py --models llama3:8b deepseek-r1:8b --buildings 5
 
-Author: Anomaly Detection Research Team
+Author: Ganesh
+Affiliation: Edge Intelligence Lab, IISc
 Date: January 2026
 """
 

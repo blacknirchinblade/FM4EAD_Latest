@@ -1044,7 +1044,7 @@ def main():
     # NEW: Few-shot and reasoning parameters (from modular YAML prompts)
     parser.add_argument('--num-few-shot', type=int, default=0,
                        help='Number of few-shot examples to include (0=zero-shot, 1-5 recommended). '
-                            'Examples are selected based on window size from configs/prompts/few_shot_examples.yaml')
+                            'Examples are selected by window size from the bundled prompt templates.')
     parser.add_argument('--reasoning-variant', type=str, default='universal',
                        choices=['universal', 'compact', 'structured'],
                        help='Reasoning prompt variant for --prompt-technique=reasoning. '

@@ -47,13 +47,13 @@ The project uses zero-shot LLM inference and has no training workflow. `evaluate
 ```text
 energy_anomaly_detection/       installable package
   data/                         data loading, filtering, and feature selection
-  prompts/                      prompt loading and construction
+  prompts/                      prompt code and bundled YAML templates
+    templates/                  zero-shot, reasoning, and feature prompt data
   models/                       LLM provider adapters
   evaluation/                   anomaly metrics and evaluation
   schemas/                      response validation
   utils/                        logging and result utilities
 experiments/zero_shot_llm/      zero-shot experiment runners
-configs/prompts/                prompt templates
 scripts/dataset/                dataset build, split, and validation tools
 scripts/                        evaluation and result utilities
 tests/                          automated project checks

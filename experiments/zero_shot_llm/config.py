@@ -6,7 +6,8 @@ LLM Experiment Configuration Module
 Centralized configuration for all LLM anomaly detection experiments.
 Provides model configurations, feature categories, and experiment parameters.
 
-Author: Anomaly Detection Research Team
+Author: Ganesh
+Affiliation: Edge Intelligence Lab, IISc
 Date: January 2026
 """
 

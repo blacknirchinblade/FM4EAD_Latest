@@ -18,7 +18,8 @@ Usage:
     python validate_setup.py           # Full validation
     python validate_setup.py --quick   # Quick check (no model test)
 
-Author: Anomaly Detection Research Team
+Author: Ganesh
+Affiliation: Edge Intelligence Lab, IISc
 Date: January 2026
 """
 
@@ -411,8 +412,10 @@ def validate_prompt_building():
             prompt_technique='base',
             num_few_shot=2  # Request 2 few-shot examples
         )
-        print_result("Few-shot prompt (2 examples)", len(prompt_few_shot) > len(prompt_no_features),
-                    f"{len(prompt_few_shot)} characters")
+        has_examples = "Example 1:" in prompt_few_shot and "Example 2:" in prompt_few_shot
+        print_result("Few-shot prompt (2 examples)", has_examples,
+                    f"{len(prompt_few_shot)} characters; two examples rendered" if has_examples
+                    else f"{len(prompt_few_shot)} characters; expected examples missing")
         
         return True
         
