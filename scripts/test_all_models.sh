@@ -1,4 +1,5 @@
 #!/bin/bash
+# Author: Ganesh | Edge Intelligence Lab, IISc
 # ============================================================================
 # MODEL TESTING SCRIPT - Quick Test for All Models
 # ============================================================================
@@ -11,6 +12,7 @@
 # ============================================================================
 
 set -e
+PROJECT_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 
 echo "╔════════════════════════════════════════════════════════════════════════╗"
 echo "║           MODEL TESTING SCRIPT - Quick Validation                       ║"
@@ -81,7 +83,7 @@ test_ollama_model() {
     echo "━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━"
     
     # Build command
-    local cmd="python experiments/01_llm_experiments/run_all_buildings_test.py \
+    local cmd="$PROJECT_ROOT/start.sh experiment run -- \
         --model '$model' \
         --provider ollama \
         --window-size $WINDOW_SIZE \

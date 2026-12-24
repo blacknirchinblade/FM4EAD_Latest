@@ -1,4 +1,5 @@
 #!/bin/bash
+# Author: Ganesh | Edge Intelligence Lab, IISc
 # ============================================================================
 # COMPREHENSIVE LLM EXPERIMENT SCRIPT
 # ============================================================================
@@ -21,6 +22,7 @@
 # ============================================================================
 
 set -e
+PROJECT_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 
 # ============================================================================
 # CONFIGURATION
@@ -140,7 +142,7 @@ run_experiment() {
     
     log "Running: model=$model, technique=$prompt_technique, features=$features, window=$window_size"
     
-    local cmd="python experiments/01_llm_experiments/run_all_buildings_test.py \
+    local cmd="$PROJECT_ROOT/start.sh experiment run -- \
         --model '$model' \
         --provider $provider \
         --window-size $window_size \

@@ -11,6 +11,9 @@ Usage:
     
     --output-dir: Output directory (default: results/csv_only)
 """
+__author__ = "Ganesh"
+__affiliation__ = "Edge Intelligence Lab, IISc"
+
 
 import os
 import sys

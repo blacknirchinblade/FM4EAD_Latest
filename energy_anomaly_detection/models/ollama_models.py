@@ -1,0 +1,110 @@
+"""Ollama-based LLM models with Pydantic validation"""
+__author__ = "Ganesh"
+__affiliation__ = "Edge Intelligence Lab, IISc"
+
+
+import os
+import time
+import requests
+from typing import Dict, List, Optional, Any
+import logging
+
+from .llm_interface import LLMInterface
+from ..schemas.response_schemas import AnomalyDetectionResponse
+
+
+def get_ollama_base_url() -> str:
+    """Get Ollama API URL from OLLAMA_HOST env var or default to localhost:11434"""
+    ollama_host = os.environ.get('OLLAMA_HOST', 'localhost:11434')
+    # Handle different formats: "localhost:11434", "0.0.0.0:11434", "http://localhost:11434"
+    if ollama_host.startswith('http://') or ollama_host.startswith('https://'):
+        base = ollama_host.rstrip('/')
+    else:
+        base = f"http://{ollama_host}"
+    return f"{base}/api/generate"
+
+
+class OllamaModel(LLMInterface):
+    """Interface for Ollama local LLMs with Pydantic validation"""
+    
+    def __init__(self, model_name: str = "llama3", 
+                 base_url: Optional[str] = None,
+                 logger: Optional[logging.Logger] = None):
+        super().__init__(model_name, logger)
+        # Use provided base_url or get from environment
+        self.base_url = base_url if base_url else get_ollama_base_url()
+        self.logger.info(f"Initialized Ollama interface with model: {model_name}, URL: {self.base_url}")
+    
+    def generate_response(self, prompt: str, max_tokens: int = -1, 
+                         temperature: float = 0.2, **kwargs) -> Dict[str, Any]:
+        start_time = time.time()
+        
+        try:
+            data = {
+                "model": self.model_name,
+                "prompt": prompt,
+                "stream": False,
+                "options": {
+                    "temperature": temperature,
+                    "num_predict": max_tokens  # -1 means unlimited
+                }
+            }
+            
+            response = requests.post(
+                self.base_url,
+                json=data,
+                timeout=120000
+            )
+            response.raise_for_status()
+            result = response.json()
+            
+            content = result.get('response', '')
+            prompt_eval_count = result.get('prompt_eval_count', 0)
+            eval_count = result.get('eval_count', 0)
+            
+            return {
+                'content': content,
+                'prompt_tokens': prompt_eval_count,
+                'completion_tokens': eval_count,
+                'total_tokens': prompt_eval_count + eval_count,
+                'inference_time': time.time() - start_time,
+                'success': True,
+                'model_name': self.model_name,
+                'model_type': 'ollama'
+            }
+            
+        except Exception as e:
+            self.logger.error(f"Ollama request failed: {str(e)}")
+            return {
+                'content': f"ERROR: {str(e)}",
+                'prompt_tokens': 0,
+                'completion_tokens': 0,
+                'total_tokens': 0,
+                'inference_time': time.time() - start_time,
+                'success': False,
+                'model_name': self.model_name,
+                'model_type': 'ollama',
+                'error_message': str(e)
+            }
+    
+    def parse_response(self, response_content: str, building_id: int, 
+                      expected_length: int) -> Dict[int, List[int]]:
+        """Use Pydantic-based parsing"""
+        return self.parse_response_with_pydantic(response_content, building_id, expected_length)
+
+    # Expose parsing helper from base class for static checkers/callers
+    def parse_response_robust(self, response_content: str, building_id: int, expected_length: int, attempt: int = 0, previous_errors: Optional[List[str]] = None):
+        return super().parse_response_robust(response_content=response_content, building_id=building_id, expected_length=expected_length, attempt=attempt, previous_errors=previous_errors)
+
+    # Expose wrapped helpers from base class for static type checkers
+    def generate_response_with_retry(self, prompt: str, expected_length: int, 
+                                     base_temperature: float = 0.2, 
+                                     max_retries: int = 5, 
+                                     retry_delay: float = 1.0) -> Dict[str, Any]:
+        return super().generate_response_with_retry(prompt=prompt, expected_length=expected_length, base_temperature=base_temperature, max_retries=max_retries, retry_delay=retry_delay)
+
+    def generate_response_with_error_feedback(self, prompt: str, expected_length: int, 
+                                             base_temperature: float = 0.2, 
+                                             error_feedback: Optional[str] = None, 
+                                             max_tokens_override: Optional[int] = None) -> Dict[str, Any]:
+        return super().generate_response_with_error_feedback(prompt=prompt, expected_length=expected_length, base_temperature=base_temperature, error_feedback=error_feedback, max_tokens_override=max_tokens_override)

@@ -1,4 +1,5 @@
 #!/bin/bash
+# Author: Ganesh | Edge Intelligence Lab, IISc
 # ============================================================================
 # QUICK SINGLE MODEL TEST
 # ============================================================================
@@ -11,6 +12,7 @@ MODEL="${1:-qwen2.5:14b}"
 PROMPT="${2:-base}"
 BUILDING="1189"
 WINDOW=24
+PROJECT_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 
 echo "╔════════════════════════════════════════════════════════════════════════╗"
 echo "║                    QUICK MODEL TEST                                     ║"
@@ -46,7 +48,7 @@ echo ""
 echo "Running test..."
 echo "━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━"
 
-python experiments/01_llm_experiments/run_all_buildings_test.py \
+"$PROJECT_ROOT/start.sh" experiment run -- \
     --model "$MODEL" \
     --provider ollama \
     --window-size "$WINDOW" \

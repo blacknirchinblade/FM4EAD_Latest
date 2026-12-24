@@ -1,0 +1,286 @@
+# Author: Ganesh | Edge Intelligence Lab, IISc
+# ================================================================================
+# MASTER PROMPT CONFIGURATION FILE
+# ================================================================================
+# This file links all prompt templates and configurations for the LLM-based
+# anomaly detection experiments.
+#
+# References:
+#   - "Delving into Large Language Models for Effective TSAD" (NeurIPS 2025)
+#   - "Can LLMs Serve as Time Series Anomaly Detectors?" (arXiv 2408.03475)
+#   - "Prompting LLMs for Training-Free NILM" (arXiv 2505.06330)
+#   - Salim Cherkaoui's Master Thesis (MIT/EPFL, 2025)
+#   - BuildSys2026 Paper (In Progress)
+#
+# Key Design Principles (from papers):
+#   1. Index-aware prompting - embed positional indices in input
+#   2. Role & Task separation - clear role definition + task description
+#   3. Knowledge Injection - domain-specific contextual features
+#   4. Structured output format - strict JSON specification
+#   5. Few-shot learning - real examples from dataset
+#
+# Author: Ganesh
+# Affiliation: Edge Intelligence Lab, IISc
+# Version: 3.0.0
+# Updated: 2026-01-15
+# ================================================================================
+
+version: "3.0.0"
+
+# ============================================================================
+# FILE REFERENCES
+# ============================================================================
+# All prompt files are relative to this templates/ directory.
+
+prompt_files:
+  base_prompts: "base_prompts.yaml"
+  chain_of_thought: "chain_of_thought.yaml"
+  reasoning_prompts: "reasoning_prompts.yaml"
+  multimodal_prompts: "multimodal_prompts.yaml"
+  explanation_prompts: "explanation_prompts.yaml"
+  few_shot_examples: "few_shot_examples.yaml"
+  category_templates: "category_templates.yaml"
+
+# ============================================================================
+# PROMPT TECHNIQUES AVAILABLE
+# ============================================================================
+
+prompt_techniques:
+  - name: "base"
+    file: "base_prompts.yaml"
+    description: "Standard prompt for direct anomaly detection"
+    supports_few_shot: true
+    supports_explanation: true
+    recommended_models:
+      - "llama3:latest"
+      - "mistral:latest"
+      - "gemma3:12b"
+      - "qwen2.5:32b"
+    
+  - name: "chain_of_thought"
+    file: "chain_of_thought.yaml"
+    description: "Step-by-step reasoning for anomaly detection"
+    supports_few_shot: true
+    supports_explanation: true
+    recommended_models:
+      - "llama3:latest"
+      - "mistral:latest"
+      - "gemma3:12b"
+    
+  - name: "reasoning"
+    file: "reasoning_prompts.yaml"
+    description: "Prompts for reasoning models with <think> tags"
+    supports_few_shot: true
+    supports_explanation: true
+    recommended_models:
+      - "deepseek-r1:8b"
+      - "deepseek-r1:32b"
+      - "phi4-reasoning:14b"
+    notes: "Captures internal reasoning in <think> tags for logging"
+    
+  - name: "multimodal"
+    file: "multimodal_prompts.yaml"
+    description: "Prompts for visual/multimodal pattern analysis"
+    supports_few_shot: true
+    supports_explanation: true
+    recommended_models:
+      - "llama3:latest"
+      - "gemma3:27b"
+
+# ============================================================================
+# FEATURE CATEGORY COMBINATIONS
+# ============================================================================
+# All 16 possible combinations for ablation study
+# Each prompt type should be tested with each combination
+
+feature_combinations:
+  # Single categories (5)
+  - id: "none"
+    categories: []
+    description: "No contextual features - meter readings only (baseline)"
+    
+  - id: "building"
+    categories: ["building_characteristics"]
+    description: "Building metadata only"
+    
+  - id: "temporal"
+    categories: ["temporal"]
+    description: "Temporal features only (weekday, hour, day_period, etc.)"
+    
+  - id: "environmental"
+    categories: ["environmental"]
+    description: "Environmental/weather features only"
+    
+  - id: "engineered"
+    categories: ["engineered"]
+    description: "GTE engineered features only"
+
+  # Two-category combinations (6)
+  - id: "building_temporal"
+    categories: ["building_characteristics", "temporal"]
+    description: "Building + Temporal features"
+    
+  - id: "building_environmental"
+    categories: ["building_characteristics", "environmental"]
+    description: "Building + Environmental features"
+    
+  - id: "building_engineered"
+    categories: ["building_characteristics", "engineered"]
+    description: "Building + Engineered features"
+    
+  - id: "temporal_environmental"
+    categories: ["temporal", "environmental"]
+    description: "Temporal + Environmental features"
+    
+  - id: "temporal_engineered"
+    categories: ["temporal", "engineered"]
+    description: "Temporal + Engineered features"
+    
+  - id: "environmental_engineered"
+    categories: ["environmental", "engineered"]
+    description: "Environmental + Engineered features"
+
+  # Three-category combinations (4)
+  - id: "building_temporal_environmental"
+    categories: ["building_characteristics", "temporal", "environmental"]
+    description: "Building + Temporal + Environmental features"
+    
+  - id: "building_temporal_engineered"
+    categories: ["building_characteristics", "temporal", "engineered"]
+    description: "Building + Temporal + Engineered features"
+    
+  - id: "building_environmental_engineered"
+    categories: ["building_characteristics", "environmental", "engineered"]
+    description: "Building + Environmental + Engineered features"
+    
+  - id: "temporal_environmental_engineered"
+    categories: ["temporal", "environmental", "engineered"]
+    description: "Temporal + Environmental + Engineered features"
+
+  # All categories (1)
+  - id: "all"
+    categories: ["building_characteristics", "temporal", "environmental", "engineered"]
+    description: "All contextual features combined"
+
+# ============================================================================
+# WINDOW SIZE CONFIGURATIONS
+# ============================================================================
+
+window_sizes:
+  - id: "24h"
+    hours: 24
+    days: 1
+    description: "1 day window"
+    
+  - id: "48h"
+    hours: 48
+    days: 2
+    description: "2 days window"
+    
+  - id: "72h"
+    hours: 72
+    days: 3
+    description: "3 days window"
+    
+  - id: "96h"
+    hours: 96
+    days: 4
+    description: "4 days window"
+    
+  - id: "120h"
+    hours: 120
+    days: 5
+    description: "5 days window"
+    
+  - id: "144h"
+    hours: 144
+    days: 6
+    description: "6 days window"
+    
+  - id: "168h"
+    hours: 168
+    days: 7
+    description: "7 days (1 week) window"
+
+# ============================================================================
+# FEW-SHOT CONFIGURATIONS
+# ============================================================================
+
+few_shot:
+  # Number of examples for few-shot experiments
+  shot_counts: [1, 2, 3, 4, 5]
+  
+  # Example selection strategy
+  selection_strategy: "diverse"  # diverse, similar, random
+  
+  # Example file reference
+  examples_file: "few_shot_examples.yaml"
+
+# ============================================================================
+# EXPERIMENT CONFIGURATIONS
+# ============================================================================
+
+experiments:
+  # Zero-shot experiments
+  zero_shot:
+    enabled: true
+    prompt_techniques: ["base", "chain_of_thought", "multimodal", "reasoning"]
+    feature_combinations: "all"  # Test all 16 combinations
+    explanation_modes: [false, true]  # Test with and without explanations
+    
+  # Few-shot experiments  
+  few_shot:
+    enabled: true
+    prompt_techniques: ["base", "chain_of_thought", "multimodal", "reasoning"]
+    feature_combinations: "all"  # Test all 16 combinations
+    shot_counts: [1, 2, 3, 4, 5]
+    explanation_modes: [false, true]
+
+# ============================================================================
+# DEFAULT SETTINGS
+# ============================================================================
+
+defaults:
+  prompt_technique: "base"
+  feature_combination: "all"
+  window_size: "24h"
+  explanation_needed: false
+  few_shot_count: 0  # 0 = zero-shot
+  
+  # Model parameters
+  temperature: 0.1
+  max_retries: 5
+  timeout: 120
+  
+  # Logging settings
+  log_thinking: true  # Store reasoning model's <think> output
+  log_raw_response: true
+
+# ============================================================================
+# METADATA
+# ============================================================================
+
+metadata:
+  created: "2026-01-15"
+  updated: "2026-01-15"
+  author: "Ganesh"
+  affiliation: "Edge Intelligence Lab, IISc"
+  description: "Master configuration for prompt engineering experiments"
+  
+  # Paper references
+  references:
+    - title: "Delving into Large Language Models for Effective TSAD"
+      venue: "NeurIPS 2025"
+      key_contribution: "Index-aware prompting, de-seasonalization"
+      
+    - title: "Can LLMs Serve as Time Series Anomaly Detectors?"
+      venue: "arXiv 2408.03475"
+      key_contribution: "Multi-modal instruction, chain-of-thought, in-context learning"
+      
+    - title: "Prompting LLMs for Training-Free NILM"
+      venue: "arXiv 2505.06330"
+      key_contribution: "Knowledge injection, role-task separation, contextual information"
+      
+    - title: "Large Language Models for Time Series Anomaly Detection and Explanation"
+      venue: "MIT/EPFL Master Thesis, 2025"
+      key_contribution: "Rolling windows, few-shot prompting, explanation evaluation"
