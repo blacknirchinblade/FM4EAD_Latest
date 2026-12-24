@@ -6,3 +6,4 @@
 - Keep research data, verified experiment outputs, and source code. Do not delete or overwrite result data unless it is confirmed to be a generated duplicate or disposable cache.
 - Keep credentials in local environment files; never commit them or print their values.
 - Run Python commands through `./start.sh` so the uv environment is initialized first.
+- Keep the installable `energy_anomaly_detection/` package at the repository root; do not add a redundant `src/` wrapper directory.

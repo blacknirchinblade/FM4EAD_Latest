@@ -44,7 +44,7 @@ The project uses zero-shot LLM inference and has no training workflow. `evaluate
 
 ## Project layout
 
-- `src/energy_anomaly_detection/` — installable package: data loading, prompts, model adapters, schemas, metrics, utilities, and CLI
+- `energy_anomaly_detection/` — installable Python package: data loading, prompts, model adapters, schemas, metrics, utilities, and CLI
 - `experiments/llm_anomaly_detection/` — experiment runners and their configuration
 - `configs/prompts/` — prompt templates
 - `scripts/data_preparation/` — dataset construction, splitting, and validation; generated datasets and splits live under ignored `data/derived/` and `data/splits/`
