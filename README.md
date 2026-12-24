@@ -29,6 +29,8 @@ Set provider credentials in a local `.env` file. Keep that file private. Local O
 ./start.sh experiment ablation -- --quick
 ./start.sh experiment single -- --building 1189 --model llama3:8b
 ./start.sh experiment validate -- --help
+./start.sh commands                         # Browse workflow descriptions
+./start.sh --debug experiment validate -- --quick
 
 # Data checks/preparation and evaluation
 ./start.sh data validate -- --help
@@ -41,6 +43,7 @@ Set provider credentials in a local `.env` file. Keep that file private. Local O
 ```
 
 The project uses zero-shot LLM inference and has no training workflow. `evaluate` runs the existing result-metric recalculation workflow.
+Experiment runners display building/window progress where work has a known count. `--debug` prints dispatcher diagnostics and the exact subprocess command; runner output and logs remain visible in the terminal.
 
 ## Project layout
 

@@ -10,7 +10,7 @@ def test_help_is_available(capsys):
 
 def test_experiment_command_forwards_arguments(monkeypatch):
     observed = []
-    monkeypatch.setattr(cli, "_run", lambda command: observed.extend(command) or 0)
+    monkeypatch.setattr(cli, "_run", lambda command, **kwargs: observed.extend(command) or 0)
 
     result = cli.main(["experiment", "run", "--", "--model", "llama3:8b"])
 
@@ -21,7 +21,7 @@ def test_experiment_command_forwards_arguments(monkeypatch):
 
 def test_experiment_validation_routes_to_existing_runner(monkeypatch):
     observed = []
-    monkeypatch.setattr(cli, "_run", lambda command: observed.extend(command) or 0)
+    monkeypatch.setattr(cli, "_run", lambda command, **kwargs: observed.extend(command) or 0)
 
     assert cli.main(["experiment", "validate", "--", "--quick"]) == 0
     assert observed[1].endswith("validate_setup.py")
@@ -30,7 +30,7 @@ def test_experiment_validation_routes_to_existing_runner(monkeypatch):
 
 def test_evaluate_command_routes_to_metric_script(monkeypatch):
     observed = []
-    monkeypatch.setattr(cli, "_run", lambda command: observed.extend(command) or 0)
+    monkeypatch.setattr(cli, "_run", lambda command, **kwargs: observed.extend(command) or 0)
 
     assert cli.main(["evaluate", "--", "--help"]) == 0
     assert observed[1].endswith("recalculate_vus_metrics.py")
@@ -48,7 +48,7 @@ def test_data_build_help_is_forwarded(monkeypatch):
 
 def test_data_split_help_is_forwarded(monkeypatch):
     observed = []
-    monkeypatch.setattr(cli, "_run", lambda command: observed.extend(command) or 0)
+    monkeypatch.setattr(cli, "_run", lambda command, **kwargs: observed.extend(command) or 0)
 
     assert cli.main(["data", "split", "--", "--help"]) == 0
     assert observed[1].endswith("scripts/dataset/split_dataset.py")
@@ -62,3 +62,23 @@ def test_exec_requires_command():
         assert exc.code == 2
     else:
         raise AssertionError("missing exec command should fail")
+
+
+def test_commands_displays_workflow_catalog(capsys):
+    assert cli.main(["commands"]) == 0
+    assert "experiment run" in capsys.readouterr().out
+
+
+def test_debug_flag_is_removed_from_forwarded_runner_args(monkeypatch):
+    observed = []
+    debug_values = []
+
+    def capture(command, **kwargs):
+        observed.extend(command)
+        debug_values.append(kwargs["debug"])
+        return 0
+
+    monkeypatch.setattr(cli, "_run", capture)
+    assert cli.main(["--debug", "experiment", "run", "--", "--quick"]) == 0
+    assert observed[-1] == "--quick"
+    assert debug_values == [True]
