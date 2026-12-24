@@ -3,6 +3,9 @@
 Flexible data splitting strategies for time-series anomaly detection
 Supports: Temporal, Building-based, and Hybrid splits with K-Fold cross-validation
 """
+__author__ = "Ganesh"
+__affiliation__ = "Edge Intelligence Lab, IISc"
+
 
 import pandas as pd
 import numpy as np

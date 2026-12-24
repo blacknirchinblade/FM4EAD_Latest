@@ -1,4 +1,5 @@
 #!/bin/bash
+# Author: Ganesh | Edge Intelligence Lab, IISc
 # ==============================================================================
 # All Buildings LLM Anomaly Detection Test Runner - NO LIMITS
 # ==============================================================================

@@ -1,4 +1,7 @@
 """Tests for unified CLI routing."""
+__author__ = "Ganesh"
+__affiliation__ = "Edge Intelligence Lab, IISc"
+
 
 from energy_anomaly_detection import cli
 
@@ -93,3 +96,8 @@ def test_interactive_menu_dispatches_selected_workflow(monkeypatch):
     assert cli.main(["menu"]) == 0
     assert observed[1].endswith("validate_setup.py")
     assert observed[-1] == "--quick"
+
+
+def test_missing_executable_returns_actionable_error(capsys):
+    assert cli._run(["/path/that/does/not/exist"]) == 127
+    assert "Command could not start" in capsys.readouterr().err

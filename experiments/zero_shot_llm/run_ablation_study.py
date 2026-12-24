@@ -19,6 +19,9 @@ Usage:
     python run_ablation_study.py --models llama3:8b       # Test specific model(s)
     python run_ablation_study.py --num_buildings 48       # Custom number of buildings
 """
+__author__ = "Ganesh"
+__affiliation__ = "Edge Intelligence Lab, IISc"
+
 
 import argparse
 import sys

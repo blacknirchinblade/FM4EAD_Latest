@@ -13,6 +13,9 @@ Usage:
     exporter.export_feature_ablation()
     exporter.export_all()
 """
+__author__ = "Ganesh"
+__affiliation__ = "Edge Intelligence Lab, IISc"
+
 
 import json
 import csv

@@ -19,6 +19,9 @@ Exports:
     - perform_data_exploration: Exploratory data analysis utilities
     - ResultsExporter: Export results to CSV for analysis
 """
+__author__ = "Ganesh"
+__affiliation__ = "Edge Intelligence Lab, IISc"
+
 
 from .logger_config import setup_experiment_logger, ExperimentLogger
 from .experiment_utils import (

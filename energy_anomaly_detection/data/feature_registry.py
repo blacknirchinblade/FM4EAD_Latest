@@ -23,6 +23,9 @@ Usage:
     # Get available prompt techniques
     techniques = PromptRegistry.get_available_techniques()
 """
+__author__ = "Ganesh"
+__affiliation__ = "Edge Intelligence Lab, IISc"
+
 
 from typing import List, Dict, Optional, Set, Any
 import logging

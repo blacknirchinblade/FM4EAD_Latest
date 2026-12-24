@@ -5,6 +5,9 @@ Supports:
 - Reasoning LLMs (deepseek-r1, phi4-reasoning) with <think>...</think> tag handling
 - Comprehensive logging for debugging and analysis
 """
+__author__ = "Ganesh"
+__affiliation__ = "Edge Intelligence Lab, IISc"
+
 
 import time
 import json

@@ -16,6 +16,9 @@ Usage:
     python run_single_building.py --building 1 --window-size 48 --smart-selection
     python run_single_building.py --building 1 --window-size 168 --feature-mode all_features
 """
+__author__ = "Ganesh"
+__affiliation__ = "Edge Intelligence Lab, IISc"
+
 
 import sys
 import gc

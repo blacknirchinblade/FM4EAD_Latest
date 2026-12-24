@@ -11,6 +11,9 @@ Provides detailed logging for:
 
 All logs are saved in JSONL format for easy parsing and analysis.
 """
+__author__ = "Ganesh"
+__affiliation__ = "Edge Intelligence Lab, IISc"
+
 
 import json
 import logging

@@ -1,4 +1,7 @@
 """Comprehensive evaluation framework for LLM energy anomaly detection"""
+__author__ = "Ganesh"
+__affiliation__ = "Edge Intelligence Lab, IISc"
+
 
 import pandas as pd
 import numpy as np

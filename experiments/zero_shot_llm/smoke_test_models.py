@@ -4,6 +4,9 @@ Quick Model Testing Script
 ===========================
 Tests each model provider with a simple prompt to verify connectivity.
 """
+__author__ = "Ganesh"
+__affiliation__ = "Edge Intelligence Lab, IISc"
+
 
 import sys
 import os

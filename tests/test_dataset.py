@@ -1,4 +1,7 @@
 """Tests for the compact dataset preparation workflow."""
+__author__ = "Ganesh"
+__affiliation__ = "Edge Intelligence Lab, IISc"
+
 
 import pandas as pd
 

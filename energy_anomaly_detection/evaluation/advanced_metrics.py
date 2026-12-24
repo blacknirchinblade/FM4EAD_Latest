@@ -16,6 +16,9 @@ References:
 - "Precision and Recall for Time Series" (NeurIPS 2018)
 - "VUS: Volume Under Surface for Anomaly Detection" (VLDB 2022)
 """
+__author__ = "Ganesh"
+__affiliation__ = "Edge Intelligence Lab, IISc"
+
 
 import numpy as np
 from typing import List, Sequence, Dict, Any, Optional, Tuple

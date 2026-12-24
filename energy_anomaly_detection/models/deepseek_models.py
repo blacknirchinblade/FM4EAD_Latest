@@ -1,4 +1,7 @@
 """DeepSeek-based LLM models interface"""
+__author__ = "Ganesh"
+__affiliation__ = "Edge Intelligence Lab, IISc"
+
 
 import os
 import time

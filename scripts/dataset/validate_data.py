@@ -2,6 +2,9 @@
 """
 Quick data validation script to verify dataset integrity
 """
+__author__ = "Ganesh"
+__affiliation__ = "Edge Intelligence Lab, IISc"
+
 import argparse
 import pandas as pd
 from pathlib import Path

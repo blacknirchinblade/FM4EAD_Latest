@@ -29,6 +29,9 @@ Usage:
     # Get category template
     template = loader.get_category_template("building_characteristics")
 """
+__author__ = "Ganesh"
+__affiliation__ = "Edge Intelligence Lab, IISc"
+
 
 import re
 import yaml

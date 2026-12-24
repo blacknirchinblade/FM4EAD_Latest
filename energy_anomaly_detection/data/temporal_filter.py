@@ -5,6 +5,9 @@ Temporal Filter Module
 Provides temporal filtering functionality for time series data.
 Filters data based on time windows (last N months, last N percent, etc.)
 """
+__author__ = "Ganesh"
+__affiliation__ = "Edge Intelligence Lab, IISc"
+
 
 import pandas as pd
 import numpy as np

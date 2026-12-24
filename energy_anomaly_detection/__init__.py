@@ -13,11 +13,11 @@ Modules:
     utils: Helper utilities (logging, visualization)
     experiments: Experiment runners and configurations
 """
-
-__version__ = "0.1.0"
 __author__ = "Ganesh"
 __affiliation__ = "Edge Intelligence Lab, IISc"
 
+
+__version__ = "0.1.0"
 from energy_anomaly_detection.prompts.prompt_builder import PromptBuilder
 from energy_anomaly_detection.prompts.prompt_loader import PromptConfigLoader
 from energy_anomaly_detection.data.data_loader import DataLoader

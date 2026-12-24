@@ -15,6 +15,9 @@ Usage:
         compute_auc_pr, compute_range_f_score, compute_all_advanced_metrics
     )
 """
+__author__ = "Ganesh"
+__affiliation__ = "Edge Intelligence Lab, IISc"
+
 
 from .evaluator import Evaluator
 from .advanced_metrics import (

@@ -3,6 +3,9 @@
 Create a compact dataset from the cleaned building energy CSV
 Extracts only essential columns: building_id, timestamp, meter_reading, anomaly
 """
+__author__ = "Ganesh"
+__affiliation__ = "Edge Intelligence Lab, IISc"
+
 
 import pandas as pd
 from pathlib import Path

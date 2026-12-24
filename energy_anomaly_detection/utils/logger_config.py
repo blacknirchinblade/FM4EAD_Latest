@@ -1,6 +1,9 @@
 """
 Enhanced logger configuration for experiments with detailed tracking
 """
+__author__ = "Ganesh"
+__affiliation__ = "Edge Intelligence Lab, IISc"
+
 
 import logging
 import sys

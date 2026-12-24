@@ -1,6 +1,9 @@
 """
 Enhanced logging utilities for comprehensive experiment tracking
 """
+__author__ = "Ganesh"
+__affiliation__ = "Edge Intelligence Lab, IISc"
+
 
 import logging
 import time

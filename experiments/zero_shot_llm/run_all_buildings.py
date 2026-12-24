@@ -29,6 +29,9 @@ Usage:
     python run_all_buildings.py --model llama3:8b --max-buildings 10
     python run_all_buildings.py --model mistral:latest --window-size 48
 """
+__author__ = "Ganesh"
+__affiliation__ = "Edge Intelligence Lab, IISc"
+
 
 import sys
 import gc

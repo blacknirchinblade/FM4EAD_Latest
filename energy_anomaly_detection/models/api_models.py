@@ -15,6 +15,9 @@ Usage:
     # OpenAI
     model = APIModel("gpt-4o", provider="openai", api_key="...")
 """
+__author__ = "Ganesh"
+__affiliation__ = "Edge Intelligence Lab, IISc"
+
 
 import os
 import time

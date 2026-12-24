@@ -1,4 +1,7 @@
 """Response schemas for LLM anomaly detection using Pydantic"""
+__author__ = "Ganesh"
+__affiliation__ = "Edge Intelligence Lab, IISc"
+
 
 from pydantic import BaseModel, Field, validator, model_validator, ConfigDict
 from typing import Dict, List, Optional, Any, Union

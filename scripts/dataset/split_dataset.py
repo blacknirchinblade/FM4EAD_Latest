@@ -3,6 +3,9 @@
 Example: Create all data splits for model training
 Run this script when you're ready to generate train/val/test splits
 """
+__author__ = "Ganesh"
+__affiliation__ = "Edge Intelligence Lab, IISc"
+
 
 import sys
 from pathlib import Path

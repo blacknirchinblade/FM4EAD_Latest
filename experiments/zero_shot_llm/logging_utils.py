@@ -19,6 +19,9 @@ Author: Ganesh
 Affiliation: Edge Intelligence Lab, IISc
 Date: January 2026
 """
+__author__ = "Ganesh"
+__affiliation__ = "Edge Intelligence Lab, IISc"
+
 
 import logging
 import json

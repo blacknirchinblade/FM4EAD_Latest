@@ -70,7 +70,9 @@ logs/                           local runtime logs (not tracked)
 
 Generated datasets and splits are stored under ignored `data/derived/` and `data/splits/`.
 
-Experiment results are written to the output path selected by each runner. Keep raw logs and result files with the research record; do not commit credentials or generated caches.
+Experiment results are written to the output path selected by each runner. The old local validation smoke outputs were cleared; future validation and experiment results are retained under their configured output paths. Keep research results with the research record; do not commit credentials or generated caches.
+
+All tracked Python modules and notebooks identify Ganesh and the Edge Intelligence Lab, IISc. The same author details are also recorded in package metadata and prompt templates.
 
 ## Dependencies and checks
 

@@ -1,6 +1,9 @@
 """Friendly command dispatcher for project workflows."""
 
 from __future__ import annotations
+__author__ = "Ganesh"
+__affiliation__ = "Edge Intelligence Lab, IISc"
+
 
 import argparse
 import logging
@@ -42,6 +45,7 @@ DESCRIPTIONS = {
     "test": "Run the project test suite",
 }
 console = Console()
+error_console = Console(stderr=True)
 
 
 def _show_commands() -> None:
@@ -77,7 +81,7 @@ def _interactive_menu() -> int:
     try:
         args = shlex.split(raw_args)
     except ValueError as exc:
-        console.print(f"[red]Could not parse arguments:[/red] {exc}", stderr=True)
+        error_console.print(f"[red]Could not parse arguments:[/red] {exc}")
         return 2
     script = COMMANDS.get(key)
     if key == "test":
@@ -85,7 +89,7 @@ def _interactive_menu() -> int:
     elif script is not None:
         command = [sys.executable, str(script), *args]
     else:
-        console.print("[red]That workflow has no interactive runner.[/red]", stderr=True)
+        error_console.print("[red]That workflow has no interactive runner.[/red]")
         return 2
     console.print(Panel(f"[bold]{key}[/bold]\n[dim]{DESCRIPTIONS[key]}[/dim]", border_style="green"))
     return _run(command)
@@ -111,20 +115,19 @@ def _run(command: Sequence[str], cwd: Path = PROJECT_ROOT, *, debug: bool = Fals
     try:
         result = subprocess.run(command, cwd=cwd, check=False)
     except FileNotFoundError as exc:
-        console.print(f"[bold red]Command could not start:[/bold red] {exc}", stderr=True)
+        error_console.print(f"[bold red]Command could not start:[/bold red] {exc}")
         return 127
     except KeyboardInterrupt:
-        console.print("\n[yellow]Interrupted.[/yellow]", stderr=True)
+        error_console.print("\n[yellow]Interrupted.[/yellow]")
         return 130
 
     elapsed = time.monotonic() - started
     if result.returncode == 0:
         console.print(f"[green]✓ Completed[/green] [dim]({elapsed:.1f}s)[/dim]")
     else:
-        console.print(
+        error_console.print(
             f"[bold red]✗ Workflow exited with status {result.returncode}[/bold red] "
             f"[dim]after {elapsed:.1f}s; use --debug for the dispatched command[/dim]",
-            stderr=True,
         )
     return result.returncode
 
@@ -176,7 +179,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     if script is None:
         parser.error(f"unknown workflow/action: {key!r}; run `energy-anomaly commands` for help")
     if not script.is_file():
-        console.print(f"[bold red]Workflow script is missing:[/bold red] {script.relative_to(PROJECT_ROOT)}", stderr=True)
+        error_console.print(f"[bold red]Workflow script is missing:[/bold red] {script.relative_to(PROJECT_ROOT)}")
         return 2
     return _run([sys.executable, str(script), *args], debug=debug)
 

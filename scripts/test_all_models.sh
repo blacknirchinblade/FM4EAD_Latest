@@ -1,4 +1,5 @@
 #!/bin/bash
+# Author: Ganesh | Edge Intelligence Lab, IISc
 # ============================================================================
 # MODEL TESTING SCRIPT - Quick Test for All Models
 # ============================================================================

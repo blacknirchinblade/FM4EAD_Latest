@@ -10,6 +10,9 @@ Author: Ganesh
 Affiliation: Edge Intelligence Lab, IISc
 Date: January 2026
 """
+__author__ = "Ganesh"
+__affiliation__ = "Edge Intelligence Lab, IISc"
+
 
 from dataclasses import dataclass, field
 from typing import Dict, List, Optional, Any

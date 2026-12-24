@@ -1,4 +1,7 @@
 """Tests for bundled prompt YAML resources and loader lookups."""
+__author__ = "Ganesh"
+__affiliation__ = "Edge Intelligence Lab, IISc"
+
 
 import pytest
 

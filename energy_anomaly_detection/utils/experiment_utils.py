@@ -1,6 +1,9 @@
 """
 Utility functions for experiment setup and execution
 """
+__author__ = "Ganesh"
+__affiliation__ = "Edge Intelligence Lab, IISc"
+
 
 import logging
 from pathlib import Path

@@ -19,6 +19,9 @@ Usage:
     --dry-run: Show what would be changed without modifying files
     --path: Specific experiment path to process (default: all)
 """
+__author__ = "Ganesh"
+__affiliation__ = "Edge Intelligence Lab, IISc"
+
 
 import os
 import sys

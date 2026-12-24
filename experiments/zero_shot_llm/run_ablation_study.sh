@@ -1,4 +1,5 @@
 #!/bin/bash
+# Author: Ganesh | Edge Intelligence Lab, IISc
 #
 # Comprehensive Ablation Study Runner
 # ===================================

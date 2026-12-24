@@ -1,4 +1,7 @@
 """Robust data loader with dual dataset format support and comprehensive validation"""
+__author__ = "Ganesh"
+__affiliation__ = "Edge Intelligence Lab, IISc"
+
 
 import pandas as pd
 import numpy as np

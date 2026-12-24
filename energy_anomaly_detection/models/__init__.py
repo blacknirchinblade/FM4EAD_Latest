@@ -23,6 +23,9 @@ Usage:
     model = OllamaModel("llama3:8b")
     response = model.generate_response(prompt)
 """
+__author__ = "Ganesh"
+__affiliation__ = "Edge Intelligence Lab, IISc"
+
 
 from .llm_interface import LLMInterface
 from .ollama_models import OllamaModel
