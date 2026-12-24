@@ -82,3 +82,14 @@ def test_debug_flag_is_removed_from_forwarded_runner_args(monkeypatch):
     assert cli.main(["--debug", "experiment", "run", "--", "--quick"]) == 0
     assert observed[-1] == "--quick"
     assert debug_values == [True]
+
+
+def test_interactive_menu_dispatches_selected_workflow(monkeypatch):
+    answers = iter(["5", "--quick"])
+    monkeypatch.setattr(cli.Prompt, "ask", lambda *args, **kwargs: next(answers))
+    observed = []
+    monkeypatch.setattr(cli, "_run", lambda command, **kwargs: observed.extend(command) or 0)
+
+    assert cli.main(["menu"]) == 0
+    assert observed[1].endswith("validate_setup.py")
+    assert observed[-1] == "--quick"

@@ -30,6 +30,7 @@ Set provider credentials in a local `.env` file. Keep that file private. Local O
 ./start.sh experiment single -- --building 1189 --model llama3:8b
 ./start.sh experiment validate -- --help
 ./start.sh commands                         # Browse workflow descriptions
+./start.sh menu                             # Guided interactive workflow picker
 ./start.sh --debug experiment validate -- --quick
 
 # Data checks/preparation and evaluation
