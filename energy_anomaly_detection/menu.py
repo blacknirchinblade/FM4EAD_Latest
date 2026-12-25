@@ -10,7 +10,10 @@ import json
 import os
 import re
 import shlex
-from dataclasses import asdict, dataclass, field
+import shutil
+import textwrap
+from dataclasses import asdict, dataclass, field, replace
+from datetime import datetime
 from functools import lru_cache
 from pathlib import Path
 from statistics import fmean
@@ -19,19 +22,21 @@ from typing import Any, Callable
 import questionary
 import requests
 from questionary import Choice
-from rich.console import Console
+from rich.console import Console, Group
 from rich.panel import Panel
 from rich.table import Table
+from rich.text import Text
 
-from energy_anomaly_detection.cli import COMMANDS, DESCRIPTIONS, PROJECT_ROOT, _run
-from energy_anomaly_detection.utils import notify
+from energy_anomaly_detection.cli import COMMANDS, DESCRIPTIONS, PROJECT_ROOT, _open_menu, _run
+from energy_anomaly_detection.utils import notify, tmux
 from energy_anomaly_detection.utils.time_left import (
-    anomalous_windows, format_duration, format_time_left, normal_sample_size,
+    anomalous_windows, format_duration, normal_sample_size,
 )
 
 DATA_PATH = PROJECT_ROOT / "data" / "final" / "train_features_cleaned.csv"
 RESULTS_ROOT = PROJECT_ROOT / "results"
 LAST_SETTINGS = RESULTS_ROOT / ".last_menu_settings.json"
+LAST_RUN = RESULTS_ROOT / ".last_menu_run.json"
 RUN_SCRIPT = "experiments/zero_shot_llm/run_all_buildings.sh"
 CHECK_SCRIPT = "scripts/test_all_models.sh"
 WINDOWS = (24, 48, 72)
@@ -66,44 +71,108 @@ class Settings:
 
 # Prompts. Each returns None when the user presses Ctrl+C, which means "go back".
 
-def _explain(choices: list, numbered: bool) -> list[Choice]:
-    """Number the options and show each explanation below its option, when the terminal is tall enough."""
-    lines = sum(2 if choice.description else 1 for choice in choices)
-    inline = lines + 6 <= console.height
-    shown = []
+class _Option(Choice):
+    """A choice whose text is fitted to the terminal each time it is drawn, so resizing works."""
+
+    def __init__(self, choice: Choice, label: str, key: str | None, group: list["_Option"], indent: int,
+                 above: Callable[[], Any] | None):
+        self._label, self._text, self._group, self._indent, self._above = label, choice.description, group, indent, above
+        super().__init__(label, choice.value, disabled=choice.disabled, checked=choice.checked, shortcut_key=key)
+
+    def _wrapped(self, indent: int) -> list[str]:
+        return textwrap.wrap(self._text or "", max(20, console.width - indent - 1))
+
+    def _inline(self) -> bool:
+        """Explain every option when all of it fits, otherwise only the highlighted one."""
+        lines = sum(1 + (0 if option.disabled else len(option._wrapped(6))) for option in self._group)
+        return lines + 4 + _height(self._above) <= console.height
+
+    @property
+    def title(self) -> Any:
+        room = max(20, console.width - self._indent - 1 - (len(f"-  ({self.disabled})") if self.disabled else 0))
+        label = self._label if len(self._label) <= room else self._label[:room - 1] + "…"
+        if self.disabled:
+            return label
+        tokens = [("bold", label)]
+        if self._inline():
+            tokens += [("fg:ansibrightblack", f"\n      {line}") for line in self._wrapped(6)]
+        return tokens
+
+    @title.setter
+    def title(self, value: Any) -> None:
+        pass  # Built from the label above
+
+    @property
+    def description(self) -> str | None:
+        if not self._text or self._inline():
+            return None
+        return "\n  ".join(textwrap.wrap(f"Description: {self._text}", max(20, console.width - 3))).removeprefix("Description: ")
+
+    @description.setter
+    def description(self, value: Any) -> None:
+        pass
+
+
+def _height(above: Callable[[], Any] | None) -> int:
+    return len(console.render_lines(above(), console.options.update(height=None))) if above else 0
+
+
+def _explain(choices: list, numbered: bool, above: Callable[[], Any] | None = None) -> list[Choice]:
+    """Number the options and explain each one, as far as the terminal has room."""
+    shown: list[_Option] = []
     for number, choice in enumerate(choices, 1):
         key = str(number) if numbered and number <= 9 else None
         label = f"{f'{key}.' if key else '  '} {choice.title}" if numbered else choice.title
-        title: Any = label
-        if not choice.disabled:
-            title = [("bold", label)]
-            if inline and choice.description:
-                title.append(("fg:ansibrightblack", f"\n      {choice.description}"))
-        shown.append(Choice(title, choice.value, disabled=choice.disabled, checked=choice.checked,
-                            shortcut_key=key, description=None if inline else choice.description))
+        shown.append(_Option(choice, label, key, shown, 3 if numbered else 5, above))
     return shown
+
+
+def _ask(question: questionary.Question, above: Callable[[], Any] | None = None) -> Any:
+    """Ask with ``above`` shown over the question, and draw both again when the terminal is resized."""
+    app = question.application
+
+    def redraw() -> None:
+        # A terminal moves long lines when it is resized, so start again on an empty screen
+        app.renderer.erase(leave_alternate_screen=False)
+        app.output.erase_screen()
+        app.output.cursor_goto(0, 0)
+        app.output.flush()
+        if above:
+            console.print(above())
+        app._request_absolute_cursor_position()
+        app._redraw()
+
+    app._on_resize = redraw
+    if above:
+        console.print(above())
+    return question.ask(kbi_msg="")
+
+
+def _fit(instruction: str, message: str) -> str:
+    """Leave out the key help when it would wrap."""
+    return instruction if len(message) + len(instruction) + 4 <= console.width else " "
 
 
 def _show_answer(message: str, answer: str) -> None:
     console.print(f" [bold]{message}[/bold] [cyan]{answer}[/cyan]", highlight=False)
 
 
-def _select(message: str, choices: list[Choice], default: Any = None) -> Any:
-    answer = questionary.select(
-        message, choices=_explain(choices, numbered=True), default=default, style=STYLE, qmark="", pointer="❯",
-        use_shortcuts=True, use_jk_keys=False, instruction="(↑↓ or number, then Enter; Ctrl+C goes back)",
-        erase_when_done=True).ask(kbi_msg="")
+def _select(message: str, choices: list[Choice], default: Any = None, above: Callable[[], Any] | None = None) -> Any:
+    answer = _ask(questionary.select(
+        message, choices=_explain(choices, numbered=True, above=above), default=default, style=STYLE, qmark="", pointer="❯",
+        use_shortcuts=True, use_jk_keys=False, instruction=_fit("(↑↓ or number, Enter; Ctrl+C back)", message),
+        erase_when_done=True), above)
     if answer is not None:
         _show_answer(message, next(" ".join(choice.title.split()) for choice in choices if choice.value is answer))
     return answer
 
 
 def _checkbox(message: str, choices: list[Choice]) -> list | None:
-    answer = questionary.checkbox(
+    answer = _ask(questionary.checkbox(
         message, choices=_explain(choices, numbered=False), style=STYLE, qmark="", pointer="❯",
         validate=lambda chosen: bool(chosen) or "Choose at least one with Space",
-        instruction="(Space ticks, a ticks all or none, Enter accepts; Ctrl+C goes back)",
-        erase_when_done=True).ask(kbi_msg="")
+        instruction=_fit("(Space ticks, a all, Enter accepts; Ctrl+C back)", message),
+        erase_when_done=True))
     if answer is not None:
         _show_answer(message, ", ".join(str(value) for value in answer if value != "type") or "typed below")
     return answer
@@ -118,8 +187,8 @@ def _text(message: str, example: str, check: Callable[[str], Any], default: str 
             return str(error)
         return True
 
-    value = questionary.text(message, default=default, instruction=f"({example}) ", validate=validate,
-                             style=STYLE, qmark="").ask(kbi_msg="")
+    value = _ask(questionary.text(message, default=default, instruction=f"({example}) ", validate=validate,
+                                  style=STYLE, qmark=""))
     return None if value is None else check(value)
 
 
@@ -271,9 +340,10 @@ def show_command(env: dict[str, str], command: list[str]) -> str:
     return " ".join([*(f"{key}={shlex.quote(value)}" for key, value in env.items()), shlex.join(command)])
 
 
-def load_settings() -> Settings:
+def read_settings(saved: Any) -> Settings | None:
+    """Return saved settings, or None when they are damaged."""
     try:
-        settings = Settings(**json.loads(LAST_SETTINGS.read_text()))
+        settings = Settings(**saved)
         # The file can be edited by hand, so apply the same checks as typed input
         settings.models = [check_model_name(model) for model in settings.models]
         settings.output_root = check_folder(settings.output_root)
@@ -282,14 +352,70 @@ def load_settings() -> Settings:
         settings.email = check_optional_email(settings.email)
         settings.windows = check_window_sizes(" ".join(map(str, settings.windows)))
         valid = bool(settings.models)
-        return settings if valid and settings.thinking in THINKING else Settings()
-    except (OSError, ValueError, TypeError, AttributeError):
-        return Settings()
+        return settings if valid and settings.thinking in THINKING else None
+    except (ValueError, TypeError, AttributeError):
+        return None
+
+
+def _read_json(path: Path) -> Any:
+    try:
+        return json.loads(path.read_text())
+    except (OSError, ValueError):
+        return None
+
+
+def load_settings() -> Settings:
+    return read_settings(_read_json(LAST_SETTINGS)) or Settings()
 
 
 def save_settings(settings: Settings) -> None:
     LAST_SETTINGS.parent.mkdir(parents=True, exist_ok=True)
     LAST_SETTINGS.write_text(json.dumps(asdict(settings), indent=2))
+
+
+# The last run. While it runs, its file is locked; the lock ends even if the computer restarts.
+
+def save_last_run(settings: Settings, finished: bool) -> None:
+    LAST_RUN.parent.mkdir(parents=True, exist_ok=True)
+    LAST_RUN.write_text(json.dumps({"settings": asdict(settings), "finished": finished,
+                                    "saved": f"{datetime.now():%a %d %b %H:%M}"}, indent=2))
+
+
+def stopped_run() -> tuple[Settings, str] | None:
+    """Return the settings and start time of the last run, when it stopped before the end."""
+    saved = _read_json(LAST_RUN)
+    if not isinstance(saved, dict) or saved.get("finished") or _is_locked(LAST_RUN):
+        return None
+    settings = read_settings(saved.get("settings"))
+    return (settings, str(saved.get("saved", ""))) if settings else None
+
+
+def ollama_folder() -> Path:
+    """Return an existing folder on the disk where Ollama keeps its models."""
+    for folder in (os.environ.get("OLLAMA_MODELS"), "/usr/share/ollama/.ollama/models", Path.home() / ".ollama" / "models"):
+        try:
+            if folder and Path(folder).is_dir():
+                return Path(folder)
+        except OSError:  # Not readable for this user
+            pass
+    return Path("/")
+
+
+def free_gb(folder: Path) -> float:
+    return shutil.disk_usage(folder).free / 1e9
+
+
+def describe_disk() -> str:
+    models, results = free_gb(ollama_folder()), free_gb(PROJECT_ROOT)
+    return f"{models:,.0f} GB" if round(models) == round(results) else f"{models:,.0f} GB models, {results:,.0f} GB results"
+
+
+MODEL_EXAMPLES = """[dim]One model[/dim]        gemma4:12b
+[dim]Several models[/dim]   gemma4:12b, qwen3.6:27b, llama3.1:8b
+[dim]No version[/dim]       gemma4   [dim](the same as gemma4:latest)[/dim]
+
+Separate names with commas or spaces. They run one after another.
+Find names at [bold]ollama.com/library[/bold]. Missing models are downloaded."""
 
 
 def choose_models(current: list[str]) -> list[str] | None:
@@ -298,22 +424,23 @@ def choose_models(current: list[str]) -> list[str] | None:
     installed = installed_models()
     sizes = APIModel.OLLAMA_MODEL_SIZES_GB
     listed = list(dict.fromkeys([*APIModel.OLLAMA_ALL_MODELS, *current, *(installed or {})]))
+    listed.sort(key=lambda model: model not in (installed or {}))  # Installed first, otherwise in the same order
     if installed is None:
         console.print("[yellow]Ollama is not running, so installed models are not marked. It starts with the run.[/yellow]")
-    choices = []
+    choices = [Choice("Type model names", "type", description="One or several, such as gemma4:12b, qwen3.6:27b.")]
     for model in listed:
         size = (installed or {}).get(model, sizes.get(model))
         size_text = f"{size:.1f} GB" if size else "size unknown"
         thinking = ("no thinking" if model in APIModel.OLLAMA_NO_THINKING
                     else "always thinks" if model in APIModel.OLLAMA_ALWAYS_THINKING
                     else "can think" if model in sizes else "")
-        state = "" if installed is None else "installed" if model in installed else "will be downloaded"
-        choices.append(Choice(f"{model:<26} {size_text:>12}  {thinking:<14} {state}".rstrip(), model, checked=model in current))
-    choices.append(Choice("Type other model names", "type", description="Tick this to enter any models from ollama.com/library."))
-    chosen = _checkbox("Models to run, one after another", choices)
+        state = "" if installed is None else "installed" if model in installed else "to download"
+        choices.append(Choice(f"{model:<24} {size_text:>12}  {state:<11}  {thinking}".rstrip(), model, checked=model in current))
+    chosen = _checkbox("Models to run", choices)
     if chosen and "type" in chosen:
         chosen.remove("type")
-        typed = _text("Model names", "for example gemma4:12b, qwen3.6:27b; empty to skip", check_model_names)
+        console.print(Panel(MODEL_EXAMPLES, title="[bold]How to type models[/bold]", title_align="left", border_style="cyan"))
+        typed = _text("Model names", "Enter accepts; empty to skip", check_model_names)
         if typed is None:
             return None
         chosen = list(dict.fromkeys([*chosen, *typed]))
@@ -322,7 +449,7 @@ def choose_models(current: list[str]) -> list[str] | None:
 
 def choose_windows(current: list[int]) -> list[int] | None:
     sizes = sorted({*WINDOWS, *MORE_WINDOWS, *current})
-    chosen = _checkbox("Window sizes, each a separate experiment", [
+    chosen = _checkbox("Window sizes", [
         *(Choice(f"{size} hours", size, checked=size in current,
                  description=f"The model reads {size} hourly readings at a time.") for size in sizes),
         Choice("Type other sizes", "type", description=f"Tick this to enter any number of hours from 2 to {MAX_WINDOW}."),
@@ -429,7 +556,8 @@ def estimate_time(settings: Settings, counts: dict) -> str:
     return f"about {format_duration(seconds)}, from the speed of earlier runs"
 
 
-def confirm_run(settings: Settings, counts: dict | None, known: list[int] | None) -> bool:
+def confirm_run(settings: Settings, counts: dict | None, known: list[int] | None) -> str | None:
+    """Show the whole plan and return ``start``, ``trial`` or None."""
     from energy_anomaly_detection.models.api_models import APIModel
 
     summary = Table.grid(padding=(0, 3))
@@ -454,34 +582,79 @@ def confirm_run(settings: Settings, counts: dict | None, known: list[int] | None
             sizes = [APIModel.OLLAMA_MODEL_SIZES_GB.get(model) for model in missing]
             total = f", {sum(sizes):.0f} GB" if all(sizes) else ""
             summary.add_row("To download", f"{', '.join(missing)}{total}")
+            needed, free = sum(size or 0 for size in sizes), free_gb(ollama_folder())
+            summary.add_row("Free disk", f"{free:,.0f} GB" if needed + 5 < free else
+                            f"[red]{free:,.0f} GB, which is not enough for these models[/red]")
     summary.add_row("Email alert", settings.email or "off")
-    summary.add_row("Results", ", ".join(f"{settings.output_root}/ws{size}/" for size in settings.windows))
-    console.print(Panel(summary, title="[bold]Ready to run[/bold]", title_align="left", border_style="cyan", padding=(1, 2)))
-    console.print("[dim]The same run as commands:[/dim]")
-    for env, command in build_runs(settings):
-        console.print(f"  {show_command(env, command)}", style="dim", highlight=False, markup=False, soft_wrap=True)
-    console.print("\nCtrl+C stops the run. Finished buildings are saved, and the same settings continue it.")
-    if not (os.environ.get("TMUX") or os.environ.get("STY")):
-        console.print("[yellow]Closing this terminal also stops the run. For a long run, start tmux first.[/yellow]")
-    return _select("Start?", [Choice("Start", True), Choice("Change settings", False)]) is True
+    summary.add_row("Results", f"{settings.output_root}/ with {', '.join(f'ws{size}' for size in settings.windows)}")
+    notes = [Panel(summary, title="[bold]Ready to run[/bold]", title_align="left", border_style="cyan", padding=(0, 1)),
+             "[dim]Ctrl+C stops the run. Finished buildings are saved, and it can be continued later.[/dim]"]
+    if tmux.inside():
+        notes.append("[green]Closing the terminal is safe:[/green] the run goes on. Return with ./start.sh")
+    else:
+        notes.append("[yellow]Closing this terminal also stops the run, because tmux is not used here.[/yellow]")
+    choices = [Choice("Start", "start", description="Runs everything shown above.")]
+    if len(settings.buildings) != 1 and settings.max_buildings != 1:
+        choices.append(Choice("Try 1 building first", "trial",
+                              description="A short check of every model and window size. Its results are kept for the full run."))
+    choices += [Choice("Show the commands", "commands", description="To copy them, or to run without this menu."),
+                Choice("Change settings", "change")]
+    answer = _select("Start?", choices, above=lambda: Group(*notes))
+    while answer == "commands":
+        for env, command in build_runs(settings):
+            console.print(show_command(env, command), highlight=False, markup=False, soft_wrap=True)
+        answer = _select("Start?", choices)
+    return answer if answer in ("start", "trial") else None
 
 
-def start_runs(settings: Settings) -> int:
+def try_one_building(settings: Settings) -> int:
+    """Run the first building with every chosen setting, then offer the full run."""
+    trial = replace(settings, buildings=settings.buildings[:1], max_buildings=None if settings.buildings else 1)
+    code = start_runs(trial, remember=False)
+    if code:
+        return code
+    scored = [(run, read_scores(run), count_failures(run)) for run in runs_of(settings) if run.done]
+    if _select("The trial finished. Start the full run now?", [
+        Choice("Start the full run", True, description="The tested building is not repeated."),
+        Choice("Not now", False),
+    ], above=lambda: results_table(scored)):
+        return start_runs(settings)
+    return 0
+
+
+def start_runs(settings: Settings, remember: bool = True) -> int:
+    """Run every model in turn. A remembered run is offered again if it stops before the end."""
+    if not remember:
+        return _run_models(settings)
+    save_last_run(settings, finished=False)
+    with open(LAST_RUN) as lock:
+        try:
+            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except OSError:
+            pass  # Another menu is running an experiment; its own folder locks prevent mix-ups
+        code = _run_models(settings)
+        save_last_run(settings, finished=code == 0)
+    return code
+
+
+def _run_models(settings: Settings) -> int:
     failed = []
-    for env, command in build_runs(settings):
-        code = _run(command, env={**os.environ, **env})
+    runs = build_runs(settings)
+    for number, (env, command) in enumerate(runs, 1):
+        code = _run(command, env={**os.environ, **env, "RUN_POSITION": f"model {number} of {len(runs)}"})
         if code == 130:
-            console.print("Choose [bold]Continue a stopped run[/bold], or run the same settings again, to continue.")
+            console.print("Choose [bold]Continue a stopped run[/bold] to go on later. Finished buildings are saved.")
             return 130
         if code:
             failed.append(command[1])
     if failed:
-        console.print(f"[red]Did not finish: {', '.join(failed)}.[/red] Run the same settings again to continue.")
+        console.print(f"[red]Did not finish: {', '.join(failed)}.[/red] Choose [bold]Continue a stopped run[/bold] to try again.")
     console.print(f"Results: [bold]{settings.output_root}/[/bold]")
     return 1 if failed else 0
 
 
 def run_experiment(settings: Settings | None = None) -> int:
+    own = settings is None  # Not the settings of an earlier experiment
     settings = settings or load_settings()
     with console.status("Reading the dataset"):
         labels = read_labels()
@@ -515,9 +688,11 @@ def run_experiment(settings: Settings | None = None) -> int:
             return 0
         if focus != "start":
             edit_setting(settings, focus, known)
-        elif confirm_run(settings, counts, known):
+            if own:
+                save_settings(settings)
+        elif answer := confirm_run(settings, counts, known):
             save_settings(settings)
-            return start_runs(settings)
+            return try_one_building(settings) if answer == "trial" else start_runs(settings)
 
 
 # Saved experiments
@@ -548,8 +723,12 @@ def short_path(folder: Path) -> str:
 
 def is_running(folder: Path) -> bool:
     """Check the lock that a running experiment holds."""
+    return _is_locked(folder / ".run.lock")
+
+
+def _is_locked(path: Path) -> bool:
     try:
-        with open(folder / ".run.lock") as lock:
+        with open(path) as lock:
             fcntl.flock(lock, fcntl.LOCK_SH | fcntl.LOCK_NB)
     except BlockingIOError:
         return True
@@ -625,10 +804,70 @@ def resume_command(run: SavedRun) -> list[str]:
     return [*command, "--resume"]
 
 
+def describe_plan(settings: Settings) -> str:
+    return (f"{', '.join(settings.models)}; {', '.join(map(str, settings.windows))}h; thinking {settings.thinking}; "
+            f"buildings: {describe_buildings(settings, None)}")
+
+
+def runs_of(settings: Settings) -> list[SavedRun]:
+    """Return the saved experiments that these settings start or continue."""
+    root = (PROJECT_ROOT / settings.output_root).resolve()
+    return [run for run in find_runs(root) if run.config.get("model") in settings.models
+            and run.config["window_size"] in settings.windows]
+
+
+def offer_to_continue() -> None:
+    """At the start, ask about a run that stopped before the end."""
+    stopped = stopped_run()
+    if not stopped:
+        return
+    settings, started = stopped
+    runs = [run for run in runs_of(settings) if not run.running]
+    facts = Table.grid(padding=(0, 2))
+    facts.add_column(style="dim", no_wrap=True)
+    facts.add_column(overflow="fold")
+    facts.add_row("Models", ", ".join(settings.models))
+    facts.add_row("Windows", ", ".join(map(str, settings.windows)) + " hours")
+    facts.add_row("Buildings", describe_buildings(settings, None))
+    facts.add_row("Last saved", started)
+    finished = sum(run.finished for run in runs)
+    partial = [run for run in runs if not run.finished]
+    facts.add_row("Progress", f"{finished} runs finished, {len(partial)} partly done")
+    for run in partial[:2]:
+        facts.add_row("", f"{run.config['model']}, {run.config['window_size']}h, thinking "
+                          f"{run.config.get('thinking_mode', 'default')}: {run.progress} buildings")
+    tips = ["Finished buildings are kept; only the interrupted one starts again."]
+    if not tmux.inside():
+        tips.append("Install tmux with ./start.sh setup, so closing the terminal cannot stop a run.")
+    more = ["Models and window sizes that never started are run too.",
+            "If a model failed to answer, test it first with Check models."]
+    if partial:
+        more.append(f"Why it stopped: see *_main.log in {short_path(partial[0].folder)}")
+
+    def box() -> Panel:
+        shown = tips + (more if console.height >= 32 else [])
+        return Panel(Group(facts, *(Text(f"Tip: {tip}", "dim", overflow="fold") for tip in shown)),
+                     title="[bold]Your previous run stopped before the end[/bold]", title_align="left",
+                     border_style="yellow", padding=(0, 1))
+
+    answer = _select("Continue the previous run?", [
+        Choice("Yes, continue it", "yes", description="Runs only what is still missing."),
+        Choice("Not now", "later", description="Asks again next time. It also stays under Continue a stopped run."),
+        Choice("No, and do not ask again", "never", description="Its saved results are kept."),
+    ], above=box)
+    if answer == "yes":
+        start_runs(settings)
+    elif answer == "never":
+        save_last_run(settings, finished=True)
+
+
 def resume_run() -> int:
     from energy_anomaly_detection.evaluation.advanced_metrics import METRICS_VERSION
 
     choices = []
+    if stopped := stopped_run():
+        choices.append(Choice("Everything left of the last run", "last",
+                              description=f"{describe_plan(stopped[0])}. Includes models that never started."))
     for run in all_runs():
         if run.finished:
             continue
@@ -648,10 +887,10 @@ def resume_run() -> int:
         console.print("None of these can be continued now.")
         return 0
     run = _select("Continue which run?", [*choices, Choice("Back", "back")])
+    if run == "last":
+        return start_runs(stopped[0])
     if not isinstance(run, SavedRun):
         return 0
-    console.print("[dim]Windows, thinking modes or models that never started are not included. "
-                  "For those, run the same settings again; finished buildings are skipped.[/dim]")
     command = resume_command(run)
     console.print(shlex.join(command), style="dim", highlight=False, markup=False, soft_wrap=True)
     email = load_settings().email
@@ -729,7 +968,12 @@ def read_scores(run: SavedRun) -> dict[str, float | None]:
         return fmean(values) if values else None
 
     return {"F1": mean("overall_f1"), "Precision": mean("overall_precision"), "Recall": mean("overall_recall"),
-            "Range F1": mean("overall_range_f_score"), "False alarm rate": mean("false_alarm_rate")}
+            "Range F1": mean("overall_range_f_score"), "False alarms": mean("false_alarm_rate")}
+
+
+def count_failures(run: SavedRun) -> int:
+    """Count windows whose answers failed; they are scored as if nothing was flagged."""
+    return sum(building.get("total_errors") or 0 for building in notify.scored_buildings(run.folder))
 
 
 def show_run(run: SavedRun) -> None:
@@ -762,34 +1006,29 @@ def seconds_per_call(run: SavedRun) -> float | None:
     return sum(summary.get("total_processing_time", 0) for summary in summaries) / calls if calls else None
 
 
-def show_progress() -> int:
-    """Show running experiments, for use from a second terminal."""
-    running = [run for run in all_runs() if run.running]
-    if not running:
-        console.print("No experiment is running now.")
-        return 0
-    with console.status("Reading the dataset"):
-        counts = count_windows(sorted({run.config["window_size"] for run in running}))
-    table = Table(header_style="bold cyan", box=None, padding=(0, 2, 0, 0))
-    for name in ("Model", "Window", "Thinking", "Buildings", "Time left"):
-        table.add_column(name)
-    for run in running:
-        config, size = run.config, run.config["window_size"]
-        left = "after the first building"
-        speed = seconds_per_call(run)
-        if speed and counts and not config.get("max_windows"):
-            ids = [int(part) for part in (config.get("buildings") or "").split(",") if part.strip()]
-            settings = Settings([config["model"]], [size], "off", config.get("max_buildings"), ids,
-                                config.get("normal_windows", "off"))
-            done = {int(path.name.split("_")[1]) for path in run.folder.glob("building_*")
-                    if (path / "building_summary.json").is_file()}
-            calls = sum(counts[size][building][0] + normal_sample_size(counts[size][building][1], settings.normal_windows)
-                        for building in selected_buildings(settings, sorted(counts[size])) if building not in done)
-            left = format_time_left(speed * calls)
-        table.add_row(config["model"], f"{size}h", config.get("thinking_mode", "default"), run.progress, left)
-    console.print(table)
-    console.print("[dim]Updated after each building. Models and window sizes still waiting are not included.[/dim]")
-    return 0
+def results_table(scored: list[tuple[SavedRun, dict, int]]) -> Table:
+    """Show as many scores as the terminal has room for."""
+    width = console.width
+    names = ["F1", "Precision", "Recall", *(["Range F1", "False alarms"] if width >= 120 else [])] if width >= 90 else ["F1"]
+    hidden = len(names) < 5
+    table = Table(title="Mean over buildings", title_justify="left", header_style="bold cyan", box=None, padding=(0, 2, 0, 0),
+                  caption=("Make the terminal wider to see more scores. " if hidden else "")
+                  + "Compare runs with the same buildings and window size.", caption_justify="left", caption_style="dim")
+    table.add_column("Model", overflow="fold", min_width=12)
+    for name in ("Window", "Thinking", *(["Prompt"] if width >= 140 else [])):
+        table.add_column(name, no_wrap=True)
+    for name in ("Buildings", *names, "Failed"):
+        table.add_column(name, justify="right", no_wrap=True)
+    for run, scores, failed in scored:
+        config = run.config
+        profile = config.get("prompt_profile", "standard")
+        prompt = config.get("prompt_technique", "base") if profile == "standard" else "meter only"
+        state = "running" if run.running else "" if run.finished else "partial"
+        table.add_row(config["model"], f"{config['window_size']}h", config.get("thinking_mode", "default"),
+                      *([prompt] if width >= 140 else []), f"{run.progress} {state}".strip(),
+                      *("-" if scores[name] is None else f"{scores[name]:.4f}" for name in names),
+                      Text(f"{failed:,}", "red" if failed else ""))
+    return table
 
 
 def view_results() -> int:
@@ -798,31 +1037,16 @@ def view_results() -> int:
         console.print("No results yet. They are saved in [bold]results/[/bold] once a building finishes.")
         return 0
     with console.status("Averaging scores"):
-        scored = [(run, read_scores(run)) for run in runs]
-    scored.sort(key=lambda item: (item[0].config["window_size"], -(item[1]["F1"] or 0)))
-    table = Table(title="Mean over buildings", title_justify="left", header_style="bold cyan", box=None, padding=(0, 2, 0, 0))
-    for name in ("Model", "Window", "Thinking", "Prompt"):
-        table.add_column(name, overflow="fold")
-    for name in ("Buildings", *scored[0][1]):
-        table.add_column(name, justify="right")
-    choices = []
-    for run, scores in scored:
-        config = run.config
-        profile = config.get("prompt_profile", "standard")
-        prompt = config.get("prompt_technique", "base") if profile == "standard" else "meter only"
-        state = "running" if run.running else "" if run.finished else "partial"
-        table.add_row(config["model"], f"{config['window_size']}h", config.get("thinking_mode", "default"), prompt,
-                      f"{run.progress} {state}".strip(),
-                      *("-" if value is None else f"{value:.4f}" for value in scores.values()))
-        choices.append(Choice(run.label, run, description=short_path(run.folder)))
-    console.print(table)
-    console.print("[dim]Compare runs with the same buildings and window size. "
-                  "False alarm rate needs normal windows.[/dim]")
+        scored = [(run, read_scores(run), count_failures(run)) for run in runs]
+    scored.sort(key=lambda item: (item[0].config["window_size"], not item[0].finished, -(item[1]["F1"] or 0)))
+    choices = [Choice(run.label, run, description=short_path(run.folder)) for run, _, _ in scored]
+    above: Callable[[], Any] | None = lambda: results_table(scored)
     while True:
-        run = _select("Show the files of a run", [Choice("Back", "back"), *choices])
+        run = _select("Show the files of a run", [Choice("Back", "back"), *choices], above=above)
         if not isinstance(run, SavedRun):
             return 0
         show_run(run)
+        above = None
 
 
 # Checks and other tools
@@ -984,32 +1208,70 @@ def other_tools() -> int:
 def main(section: str = "menu") -> int:
     """Open one section, or the main menu until the user leaves it."""
     sections = {"run": run_experiment, "resume": resume_run, "results": view_results, "models": check_models,
-                "setup": setup_computer, "tools": other_tools, "progress": show_progress, "add": add_model, "alerts": alerts}
+                "setup": setup_computer, "tools": other_tools, "progress": open_dashboard, "dashboard": open_dashboard,
+                "add": add_model, "alerts": alerts}
     if section != "menu":
         try:
             return sections[section]()
         except KeyboardInterrupt:
             return 130
-    console.print(Panel.fit("[bold cyan]Energy Anomaly Detection[/bold cyan]\n"
-                            "[dim]Results are saved in results/. Ctrl+C goes back.[/dim]", border_style="cyan"))
+    try:
+        offer_to_continue()
+    except KeyboardInterrupt:
+        pass
     while True:
+        status = read_status()
         choice = _select("What would you like to do?", [
             Choice("Run an experiment", "run", description="Choose models, windows and buildings, then start."),
+            Choice("Continue a stopped run", "resume", description="Go on where it stopped. Finished buildings are kept."),
+            Choice("Dashboard", "dashboard", description="Full screen: progress, time left, best scores and the GPU, live."),
+            Choice("View results", "results", description="Compare scores and see where the files are."),
             Choice("Add a model to an earlier experiment", "add",
                    description="Uses the same settings and folder, so all models can be compared."),
-            Choice("Continue a stopped run", "resume", description="Pick up an unfinished run where it stopped."),
-            Choice("Show progress", "progress", description="Running experiments and their time left, from any terminal."),
-            Choice("View results", "results", description="Compare scores and see where the files are."),
             Choice("Check models", "models", description="Test models on a few windows before a long run."),
             Choice("Email alerts", "alerts", description="Optional email when a model finishes or a run fails."),
-            Choice("Set up this computer", "setup", description="Check, install or update uv, Ollama, packages and models."),
+            Choice("Set up this computer", "setup", description="Check, install or update uv, Ollama, tmux and models."),
             Choice("Other tools", "tools", description="Dataset, evaluation and test commands."),
             Choice("Exit", "exit"),
-        ])
+        ], above=lambda: status)
         if choice in (None, "exit"):
             return 0
         try:
-            sections[choice]()
+            if choice == "dashboard":
+                open_dashboard(in_menu=True)
+            else:
+                sections[choice]()
         except KeyboardInterrupt:
             pass  # Ctrl+C while something loads also goes back
         console.print()
+
+
+def open_dashboard(in_menu: bool = False) -> int:
+    from energy_anomaly_detection import dashboard
+
+    section = dashboard.show()
+    if section is None or (in_menu and section == "menu"):
+        return 0
+    # Opened outside tmux, a run started from here must still survive a closed terminal
+    return _open_menu(section)
+
+
+def read_status() -> Panel:
+    """Summarize what is running, what stopped and whether this computer is ready."""
+    runs = all_runs()
+    facts = Table.grid(padding=(0, 2))
+    facts.add_column(style="dim", no_wrap=True)
+    facts.add_column(overflow="fold")
+    for run in runs:
+        if run.running:
+            facts.add_row("Running", f"[green]{run.config.get('model')}, {run.config['window_size']}h, {run.progress} buildings[/green]")
+    stopped = sum(not run.finished and not run.running for run in runs)
+    if stopped or stopped_run():
+        facts.add_row("Stopped", f"[yellow]{max(stopped, 1)} can be continued[/yellow]")
+    facts.add_row("Results", f"{sum(run.finished for run in runs)} finished, in results/")
+    installed = installed_models()
+    facts.add_row("Ready", ", ".join((
+        "dataset found" if DATA_PATH.is_file() else "[red]dataset missing[/red]",
+        "Ollama starts with a run" if installed is None else f"{len(installed)} models installed",
+        f"{describe_disk()} free")))
+    return Panel(facts, title="[bold cyan]Energy Anomaly Detection[/bold cyan]", title_align="left", border_style="cyan", padding=(0, 1))

@@ -151,6 +151,17 @@ setup_basics() {
         install_packages ca-certificates "${missing[@]}"
         ui_ok "Installed ${missing[*]}"
     fi
+    # Optional: without it everything works, but closing the terminal stops an experiment
+    if have tmux; then
+        ui_ok "tmux is installed; experiments keep running when the terminal closes"
+    elif $CHECK; then
+        ui_note "tmux is not installed. Without it, closing the terminal stops an experiment."
+    elif $YES || agree "Install tmux, so experiments keep running when the terminal closes?"; then
+        install_packages tmux
+        ui_ok "Installed tmux"
+    else
+        ui_note "Without tmux, closing the terminal stops an experiment."
+    fi
 }
 
 setup_uv() {
@@ -307,5 +318,12 @@ if (( ${#MISSING[@]} )); then
     ui_fail "Still needed: $(printf '%s, ' "${MISSING[@]}" | sed 's/, $//')"
     ! $CHECK || ui_note "Install missing software with: ./start.sh setup"
     exit 1
+fi
+if have tmux; then
+    ui_step "How to use the terminal session"
+    ui_field "Open or return" "./start.sh"
+    ui_field "Leave running" "Ctrl+B, then D (closing the terminal is also safe)"
+    ui_field "Scroll" "Mouse wheel; q returns to the bottom"
+    ui_field "Copy" "Drag with the mouse, or Shift+drag for your terminal's own copy"
 fi
 ui_ok "Everything is ready. Open the menu with: ./start.sh"

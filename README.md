@@ -32,11 +32,15 @@ Set provider credentials in a local `.env` file. Keep that file private.
 
 `./start.sh` opens a menu to run an experiment, add a model to an earlier
 experiment, continue a stopped run, follow running experiments, view results and
-set up the computer. Every choice is explained, typed input is checked, and a
+set up the computer. If the last run stopped before the end, it first asks
+whether to continue it. Every choice is explained, typed input is checked, and a
 summary with the number of model calls, the results folder and the equivalent
 command is shown before anything runs.
 
-- **Models:** tick them, or type any name from [ollama.com/library](https://ollama.com/library).
+- **Models:** tick them, or type one or several names from
+  [ollama.com/library](https://ollama.com/library), such as `gemma4:12b, qwen3.6:27b`.
+- **Try 1 building first:** checks every chosen model and window size before the
+  full run, which then keeps the results of that building.
 - **Window sizes:** tick them, or type any number of hours from 2 to 720. Hours
   left over at the end of the data are tested together as one shorter window.
 - **Add a model:** reuses the settings and folder of an earlier experiment, so its
@@ -48,9 +52,33 @@ command is shown before anything runs.
   The sender and receiver can be the same address. The email lists the scores,
   failed windows, the results folder and the computer it is on.
 
-Shortcuts: `./start.sh run`, `add`, `resume`, `progress`, `results` and `alerts`.
+Shortcuts: `./start.sh run`, `add`, `resume`, `dashboard`, `results` and `alerts`.
 Ctrl+C goes back, or stops a running experiment; finished buildings are saved.
-Start `tmux` first for long runs on a server.
+
+### Dashboard
+
+`./start.sh dashboard` fills the terminal with running experiments and their time
+left, the best scores, stopped runs, the GPU and free disk space. It updates by
+itself and adapts to the size of the terminal. It can be opened in a second
+terminal while an experiment runs.
+
+### Terminal session
+
+The menu opens inside `tmux`, so experiments continue when the terminal closes or
+the connection drops. The instructions are always shown at the bottom.
+
+| To | Do |
+|---|---|
+| Leave it running | Ctrl+B, then D, or just close the terminal |
+| Return | `./start.sh` |
+| Scroll | Mouse wheel; `q` returns to the bottom |
+| Copy | Drag with the mouse. If your terminal does not receive it, use Shift+drag and its own copy key |
+| Switch windows | Click a name in the bottom line, or Ctrl+B, then N |
+| Open the menu without tmux | `ENERGY_NO_TMUX=1 ./start.sh` |
+
+The session has its own settings (`scripts/tmux.conf`); your other tmux sessions
+and `~/.tmux.conf` are not affected. Without `tmux` everything still works, but
+closing the terminal stops an experiment. `./start.sh setup` offers to install it.
 
 ## Commands
 

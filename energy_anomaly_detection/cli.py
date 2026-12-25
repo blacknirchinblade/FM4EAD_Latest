@@ -6,6 +6,7 @@ __affiliation__ = "Edge Intelligence Lab, IISc"
 
 
 import argparse
+import difflib
 import logging
 import signal
 import shlex
@@ -43,6 +44,15 @@ DESCRIPTIONS = {
     "data split": "Create train and evaluation data splits",
     "test": "Run the project test suite",
 }
+MENU_SECTIONS = {
+    "run": "Set up and start an experiment",
+    "resume": "Continue a stopped run",
+    "dashboard": "Live full-screen view of runs, scores and the GPU",
+    "results": "Compare scores and find the result files",
+    "add": "Add a model to an earlier experiment",
+    "alerts": "Set up emails",
+}
+IN_TMUX = ("menu", "run", "resume", "add")  # These can start an experiment
 console = Console()
 error_console = Console(stderr=True)
 
@@ -64,17 +74,47 @@ def _open_menu(section: str) -> int:
     if not (sys.stdin.isatty() and sys.stdout.isatty()):
         error_console.print("The menu needs an interactive terminal. Run [bold]./start.sh --help[/bold] for commands.")
         return 2
+    if section in IN_TMUX:
+        from energy_anomaly_detection.utils import tmux
+
+        code = tmux.open_session(section)
+        if code is not None:
+            return code
     from energy_anomaly_detection import menu
 
     return menu.main(section)
 
 
+def _show_help() -> None:
+    def show(title: str, rows: dict[str, str]) -> None:
+        table = Table.grid(padding=(0, 3))
+        table.add_column(style="green", no_wrap=True, min_width=20)
+        table.add_column()
+        for name, text in rows.items():
+            table.add_row(f"  {name}", text)
+        console.print(f"\n[bold]{title}[/bold]")
+        console.print(table)
+
+    console.print("[bold cyan]Energy Anomaly Detection[/bold cyan]\nUsage: ./start.sh \\[command]")
+    show("Start here", {"(no command)": "Open the menu, or return to it. Runs continue when the terminal closes",
+                        "setup": "Install or check everything this computer needs", **MENU_SECTIONS})
+    show("Without the menu, options go after --", {**DESCRIPTIONS, "commands": "Examples of these commands"})
+    console.print("\n[bold]Terminal session[/bold] [dim](tmux)[/dim]\n"
+                  "  Ctrl+B then D leaves it running; ./start.sh returns to it.\n"
+                  "  The mouse wheel scrolls, dragging copies, and Shift+drag uses your terminal's own copy.\n"
+                  "  ENERGY_NO_TMUX=1 ./start.sh opens the menu without it.", highlight=False)
+
+
+def _suggest(word: str) -> str:
+    known = ["menu", "setup", "progress", "commands", "experiment", "data", *MENU_SECTIONS, *DESCRIPTIONS]
+    close = difflib.get_close_matches(word.strip(), known, n=1)
+    return f"Did you mean: ./start.sh {close[0]}" if close else "See: ./start.sh --help"
+
+
 def _parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
-        prog="energy-anomaly",
+        prog="./start.sh",
         description="Run zero shot energy time series anomaly detection workflows.",
-        epilog="Run without arguments, or with `menu`, for the interactive menu. Shortcuts: `run`, `add`, `resume`, `progress`, `results`, `alerts`. "
-               "Use `commands` to browse workflows.",
     )
     parser.add_argument("--debug", action="store_true", help="Print dispatcher diagnostics and command details.")
     parser.add_argument("workflow", nargs="?", help="experiment, evaluate, data, test, commands, or exec")
@@ -125,9 +165,8 @@ def main(argv: Sequence[str] | None = None) -> int:
     parser = _parser()
     if not values and sys.stdin.isatty() and sys.stdout.isatty():
         return _open_menu("menu")
-    if not values or values == ["--help"] or values == ["-h"]:
-        parser.print_help()
-        console.print("\nRun [bold]commands[/bold] to see workflow descriptions.")
+    if not values or values in (["--help"], ["-h"], ["help"]):
+        _show_help()
         return 0
 
     debug = "--debug" in values
@@ -142,7 +181,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         from energy_anomaly_detection.utils.notify import main as notify
 
         return notify([value for value in values[1:] if value != "--"])
-    if values and values[0] in ("menu", "run", "add", "resume", "results", "progress", "alerts"):
+    if values and values[0] in ("menu", "progress", *MENU_SECTIONS):
         if len(values) > 1:
             parser.error(f"`{values[0]}` opens the interactive menu and takes no options; "
                          "use `experiment run -- [options]` instead")
@@ -174,7 +213,8 @@ def main(argv: Sequence[str] | None = None) -> int:
 
     script = COMMANDS.get(key)
     if script is None:
-        parser.error(f"unknown workflow/action: {key!r}; run `energy-anomaly commands` for help")
+        error_console.print(f"[red]Unknown command:[/red] {key.strip()}\n{_suggest(key)}", highlight=False)
+        return 2
     if not script.is_file():
         error_console.print(f"[bold red]Workflow script is missing:[/bold red] {script.relative_to(PROJECT_ROOT)}")
         return 2
