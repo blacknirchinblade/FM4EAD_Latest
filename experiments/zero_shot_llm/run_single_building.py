@@ -289,8 +289,8 @@ WINDOW_SIZES = {
 # Available prompt techniques: base, chain_of_thought
 
 
-def setup_logging(experiment_name: str, log_dir: Path) -> logging.Logger:
-    """Setup main Python logger"""
+def setup_logging(experiment_name: str, log_dir: Path, verbose: bool = False) -> logging.Logger:
+    """Write complete diagnostics to file and keep the default terminal concise."""
     logger = logging.getLogger('single_building_test')
     logger.setLevel(logging.DEBUG)
     logger.handlers = []
@@ -307,7 +307,7 @@ def setup_logging(experiment_name: str, log_dir: Path) -> logging.Logger:
     
     # Console handler
     ch = logging.StreamHandler()
-    ch.setLevel(logging.INFO)
+    ch.setLevel(logging.INFO if verbose else logging.WARNING)
     ch.setFormatter(logging.Formatter('%(asctime)s | %(message)s', datefmt='%H:%M:%S'))
     logger.addHandler(ch)
     
@@ -1064,6 +1064,8 @@ def main():
     # Show available models
     parser.add_argument('--list-models', action='store_true',
                        help='List all available models by provider')
+    parser.add_argument('--verbose', action='store_true',
+                       help='Also print detailed per-window and response logs in the terminal')
     
     # Data path
     parser.add_argument('--data-path', type=str, 
@@ -1139,7 +1141,7 @@ def main():
     console = Console()
     
     # Setup logging
-    logger = setup_logging(experiment_name, output_dir)
+    logger = setup_logging(experiment_name, output_dir, verbose=args.verbose)
     enhanced_logger = EnhancedExperimentLogger(experiment_name, output_dir, logger)
     
     console.print(f"\n[bold cyan]{'='*80}[/bold cyan]")
