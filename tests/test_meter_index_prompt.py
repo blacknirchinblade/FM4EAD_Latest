@@ -111,3 +111,46 @@ def test_retry_validation_checks_sparse_index_bounds(response, expected_length, 
     result = LLMInterface._contains_valid_predictions(parser, response, expected_length)
 
     assert result is valid
+
+
+class RecordingModel(LLMInterface):
+    """Record prompts so retry instructions can be inspected."""
+
+    def __init__(self, model_name):
+        super().__init__(model_name)
+        self.prompts = []
+
+    def generate_response(self, prompt, max_tokens=-1, temperature=0.0, **kwargs):
+        self.prompts.append(prompt)
+        return {"success": True, "content": '{"anomaly_indices": []}'}
+
+
+def test_sparse_retry_feedback_does_not_request_a_binary_array():
+    model = RecordingModel("scripted-model")
+    prompt = PromptBuilder().build_prompt(
+        building_id=1,
+        meter_readings=[10.0] * 24,
+        selected_categories=[],
+        window_size=24,
+        prompt_profile="meter_indices_v1",
+    )
+    failed = model.parse_response_robust('{"anomaly_indices": [24]}', 1, 24)
+    assert not failed.success
+
+    model.generate_response_with_error_feedback(
+        prompt, expected_length=24, error_feedback=failed.error_feedback
+    )
+
+    correction = model.prompts[0].split("ERROR CORRECTION INSTRUCTIONS", 1)[1]
+    assert "anomaly_indices" in correction
+    assert "0 to 23" in correction
+    assert "_status" not in correction
+    assert "prediction values" not in correction
+
+
+def test_standard_retry_feedback_is_unchanged():
+    model = RecordingModel("scripted-model")
+    model.generate_response_with_error_feedback(
+        "Return building_1_status", expected_length=24, error_feedback="Need 24 values"
+    )
+    assert "Need 24 values" in model.prompts[0]

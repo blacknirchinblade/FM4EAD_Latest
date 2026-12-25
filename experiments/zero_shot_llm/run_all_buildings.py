@@ -639,6 +639,7 @@ NO LIMITS APPLIED:
                     'llm_model': window_log.llm_model,
                     # Experiment configuration columns (for filtering/analysis)
                     'prompt_technique': window_log.prompt_technique,
+                    'prompt_profile': window_log.prompt_profile,
                     'num_few_shot': window_log.num_few_shot,
                     'feature_categories': ','.join(window_log.feature_categories) if window_log.feature_categories else ''
                 })
@@ -770,7 +771,8 @@ def process_window(window: pd.DataFrame, window_index: int, building_id: int,
                    logger: logging.Logger,
                    explanation_needed: bool = True,
                    num_few_shot: int = 0,
-                   reasoning_variant: str = 'universal') -> tuple:
+                   reasoning_variant: str = 'universal',
+                   prompt_profile: str = 'standard') -> tuple:
     """Process a single window - SMART SELECTION ALWAYS ON, FULL DATA
     
     Args:
@@ -787,6 +789,7 @@ def process_window(window: pd.DataFrame, window_index: int, building_id: int,
         explanation_needed: If True, use explanation prompt and extract explanations
         num_few_shot: Number of few-shot examples to include (0=zero-shot)
         reasoning_variant: Reasoning variant for reasoning models (universal/compact/structured)
+        prompt_profile: Versioned prompt profile (standard/meter_indices_v1)
     """
     start_time = time.time()
     
@@ -809,7 +812,9 @@ def process_window(window: pd.DataFrame, window_index: int, building_id: int,
         true_labels=true_labels,
         true_anomaly_count=true_anomaly_count,
         true_anomaly_ratio=true_anomaly_ratio,
-        llm_model=model.model_name
+        llm_model=model.model_name,
+        prompt_profile=prompt_profile,
+        explanation_needed=explanation_needed
     )
     
     # Store experiment configuration in window log for CSV export
@@ -873,7 +878,8 @@ def process_window(window: pd.DataFrame, window_index: int, building_id: int,
             prompt_technique=prompt_technique,
             num_few_shot=num_few_shot,
             include_explanation=explanation_needed,
-            reasoning_variant=reasoning_variant
+            reasoning_variant=reasoning_variant,
+            prompt_profile=prompt_profile
         )
         
         # Set temperature based on prompt technique (CoT needs slightly higher for reasoning)
@@ -943,7 +949,6 @@ def process_window(window: pd.DataFrame, window_index: int, building_id: int,
                 # Extract explanations if present (for explanation prompt technique)
                 if parsing_result.explanations:
                     window_log.explanations = [e.dict() if hasattr(e, 'dict') else e for e in parsing_result.explanations]
-                    window_log.explanation_needed = (prompt_technique == "explanation")
             else:
                 # MISALIGNMENT: Keep predictions but mark as misaligned - metrics will be set to 0
                 is_misaligned = True
@@ -1076,7 +1081,8 @@ def process_window_parallel(args: Tuple) -> Tuple:
     """
     (window, window_index, building_id, model, prompt_builder, 
      feature_categories, prompt_technique, window_size, building_logger,
-     logger, explanation_needed, num_few_shot, reasoning_variant) = args
+     logger, explanation_needed, num_few_shot, reasoning_variant,
+     prompt_profile) = args
     
     window_log, is_misaligned, misalignment_log = process_window(
         window=window,
@@ -1091,7 +1097,8 @@ def process_window_parallel(args: Tuple) -> Tuple:
         logger=logger,
         explanation_needed=explanation_needed,
         num_few_shot=num_few_shot,
-        reasoning_variant=reasoning_variant
+        reasoning_variant=reasoning_variant,
+        prompt_profile=prompt_profile
     )
     
     return (window_index, window_log, is_misaligned, misalignment_log)
@@ -1110,6 +1117,7 @@ def process_windows_parallel(
     explanation_needed: bool = True,
     num_few_shot: int = 0,
     reasoning_variant: str = 'universal',
+    prompt_profile: str = 'standard',
     max_parallel: int = 6,
     max_retries: int = 3,
     retry_delay: float = 2.0,
@@ -1136,6 +1144,7 @@ def process_windows_parallel(
         explanation_needed: Whether to include explanations
         num_few_shot: Number of few-shot examples
         reasoning_variant: Reasoning variant
+        prompt_profile: Versioned prompt profile
         max_parallel: Maximum parallel requests (default: 6)
         max_retries: Maximum retries for failed windows (default: 3)
         retry_delay: Base delay for retries in seconds (default: 2.0)
@@ -1169,6 +1178,8 @@ def process_windows_parallel(
                 true_anomaly_count=0,
                 true_anomaly_ratio=0.0,
                 llm_model=model.model_name,
+                prompt_profile=prompt_profile,
+                explanation_needed=explanation_needed,
                 was_skipped=True,
                 skip_reason="no_anomalies",
                 predictions=[0] * len(window),
@@ -1184,7 +1195,8 @@ def process_windows_parallel(
             window_args.append((
                 window, idx, building_id, model, prompt_builder,
                 feature_categories, prompt_technique, window_size, building_logger,
-                logger, explanation_needed, num_few_shot, reasoning_variant
+                logger, explanation_needed, num_few_shot, reasoning_variant,
+                prompt_profile
             ))
     
     windows_to_process = len(window_args)
@@ -1292,6 +1304,7 @@ def process_building(building_id: int, building_data: pd.DataFrame,
                     explanation_needed: bool = True,
                     num_few_shot: int = 0,
                     reasoning_variant: str = 'universal',
+                    prompt_profile: str = 'standard',
                     window_progress_callback: Optional[callable] = None,
                     api_sleep: float = 0.0,
                     time_range: str = 'all',
@@ -1349,6 +1362,7 @@ def process_building(building_id: int, building_data: pd.DataFrame,
         'total_windows': total_windows,
         'features': feature_categories,
         'prompt_technique': prompt_technique,
+        'prompt_profile': prompt_profile,
         'explanation_needed': explanation_needed,  # Track explanation mode
         'smart_selection': True,  # ALWAYS ON
         'no_limits': True,  # NO TRUNCATION, NO PRECISION LIMITS
@@ -1373,6 +1387,7 @@ def process_building(building_id: int, building_data: pd.DataFrame,
         skip_reason_counts={},
         # Experiment configuration (NEW v2.2)
         prompt_technique=prompt_technique,
+        prompt_profile=prompt_profile,
         num_few_shot=num_few_shot,
         reasoning_variant=reasoning_variant,
         feature_categories=feature_categories if feature_categories else []
@@ -1399,6 +1414,7 @@ def process_building(building_id: int, building_data: pd.DataFrame,
             explanation_needed=explanation_needed,
             num_few_shot=num_few_shot,
             reasoning_variant=reasoning_variant,
+            prompt_profile=prompt_profile,
             max_parallel=parallel_windows,
             max_retries=3,
             retry_delay=2.0,
@@ -1461,7 +1477,8 @@ def process_building(building_id: int, building_data: pd.DataFrame,
                 logger=logger,
                 explanation_needed=explanation_needed,
                 num_few_shot=num_few_shot,
-                reasoning_variant=reasoning_variant
+                reasoning_variant=reasoning_variant,
+                prompt_profile=prompt_profile
             )
             
             # Sleep between API requests to avoid rate limiting (only if not skipped)
@@ -1662,6 +1679,7 @@ def export_building_metrics_csv(building_results: List[BuildingLog], output_path
             'window_size_hours': bldg.window_size_hours,
             # NEW v2.2: Experiment configuration columns
             'prompt_technique': bldg.prompt_technique,
+            'prompt_profile': bldg.prompt_profile,
             'num_few_shot': bldg.num_few_shot,
             'reasoning_variant': bldg.reasoning_variant,
             'feature_categories': ','.join(bldg.feature_categories) if bldg.feature_categories else '',
@@ -1917,6 +1935,7 @@ def export_window_summary_csv(building_results: List[BuildingLog], output_path: 
                 'total_tokens': wl.total_tokens,
                 # NEW v2.2: Experiment configuration columns
                 'prompt_technique': wl.prompt_technique,
+                'prompt_profile': wl.prompt_profile,
                 'num_few_shot': wl.num_few_shot,
                 'feature_categories': ','.join(wl.feature_categories) if wl.feature_categories else '',
                 'llm_model': wl.llm_model
@@ -1929,7 +1948,7 @@ def export_window_summary_csv(building_results: List[BuildingLog], output_path: 
             'window_recall', 'window_accuracy', 'llm_called', 'skip_reason',
             'true_anomaly_count', 'predicted_anomaly_count', 'window_size_hours',
             'processing_time_seconds', 'prompt_tokens', 'completion_tokens', 'total_tokens',
-            'prompt_technique', 'num_few_shot', 'feature_categories', 'llm_model'
+            'prompt_technique', 'prompt_profile', 'num_few_shot', 'feature_categories', 'llm_model'
         ]
         
         with open(csv_path, 'w', newline='') as f:
@@ -2129,6 +2148,10 @@ def main():
                        choices=available_techniques,
                        help=f'Prompt technique (default: base)')
     
+    parser.add_argument('--prompt-profile', choices=['standard', 'meter_indices_v1'],
+                       default='standard',
+                       help='Versioned prompt profile. meter_indices_v1 uses meter readings only and sparse index output.')
+
     parser.add_argument('--explanation-needed', action='store_true',
                        help='Enable explanation mode - LLM will provide reasons for detected anomalies')
     
@@ -2216,6 +2239,14 @@ def main():
     # Parse settings
     selected_features = FeatureRegistry.parse_feature_selection(args.features)
     
+    if args.prompt_profile == 'meter_indices_v1':
+        if args.prompt_technique != 'base':
+            parser.error('--prompt-profile meter_indices_v1 requires --prompt-technique base')
+        if selected_features:
+            parser.error('--prompt-profile meter_indices_v1 uses meter readings only; set --features none')
+        if args.num_few_shot:
+            parser.error('--prompt-profile meter_indices_v1 is zero-shot; set --num-few-shot 0')
+
     if args.window_size in WINDOW_SIZES:
         window_size = WINDOW_SIZES[args.window_size]
     else:
@@ -2226,7 +2257,8 @@ def main():
     feature_str = "no_features" if not selected_features else "with_features"
     # Replace problematic characters in model name for directory names
     model_name_safe = args.model.replace(':', '_').replace('/', '_').replace('\\', '_')
-    experiment_name = f"all_buildings_{model_name_safe}_{window_size}h_{feature_str}_{timestamp}"
+    profile_suffix = "" if args.prompt_profile == "standard" else f"_{args.prompt_profile}"
+    experiment_name = f"all_buildings_{model_name_safe}_{window_size}h_{feature_str}{profile_suffix}_{timestamp}"
     
     # Setup directories
     output_dir = project_root / args.output_dir
@@ -2255,6 +2287,8 @@ def main():
     console.print(f"[yellow]Window Size:[/yellow] {window_size}h")
     console.print(f"[yellow]Features:[/yellow] {selected_features if selected_features else 'none (baseline)'}")
     console.print(f"[yellow]Prompt Technique:[/yellow] {args.prompt_technique}")
+    console.print(f"[yellow]Prompt Profile:[/yellow] {args.prompt_profile}")
+    console.print(f"[yellow]Explanations:[/yellow] {'Enabled' if args.explanation_needed else 'Disabled'}")
     console.print(f"[yellow]Few-shot:[/yellow] {args.num_few_shot} examples (zero-shot)" if args.num_few_shot == 0 else f"[yellow]Few-shot:[/yellow] {args.num_few_shot} examples")
     console.print(f"[yellow]API Sleep:[/yellow] {args.api_sleep}s between requests")
     # NEW: Parallel windows display
@@ -2288,6 +2322,8 @@ def main():
     logger.info(f"Model: {args.model}")
     logger.info(f"Window Size: {window_size}h")
     logger.info(f"Features: {selected_features if selected_features else 'none'}")
+    logger.info(f"Prompt Profile: {args.prompt_profile}")
+    logger.info(f"Explanations: {args.explanation_needed}")
     logger.info(f"API Sleep: {args.api_sleep}s")
     logger.info(f"Parallel Windows: {args.parallel_windows}")
     logger.info(f"Time Range: {args.time_range}")
@@ -2314,6 +2350,7 @@ def main():
         'stride': args.stride if args.stride else window_size,
         'features': selected_features,
         'prompt_technique': args.prompt_technique,
+        'prompt_profile': args.prompt_profile,
         'explanation_needed': args.explanation_needed,  # Track explanation mode
         # NEW v3.0: Enhanced prompt engineering config
         'num_few_shot': args.num_few_shot,
@@ -2476,6 +2513,7 @@ def main():
                 explanation_needed=args.explanation_needed,
                 num_few_shot=args.num_few_shot,
                 reasoning_variant=args.reasoning_variant,
+                prompt_profile=args.prompt_profile,
                 window_progress_callback=window_callback if args.parallel_windows <= 1 else None,
                 api_sleep=args.api_sleep,
                 time_range=args.time_range,

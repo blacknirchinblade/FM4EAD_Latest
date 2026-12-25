@@ -299,6 +299,15 @@ class LLMInterface:
         # Calculate dynamic max_tokens based on expected length
         dynamic_max_tokens = max_tokens_override or self.calculate_dynamic_max_tokens(expected_length)
         
+        # Parser feedback describes full binary arrays, which contradicts sparse-index prompts
+        if error_feedback and '"anomaly_indices"' in prompt:
+            error_feedback = (
+                "Your previous response could not be parsed. Return only valid JSON with an "
+                '"anomaly_indices" list of unique integer positions from '
+                f"0 to {expected_length - 1}. Use [] when no anomalies are found. "
+                "Do not return a value for every reading."
+            )
+
         # If we have error feedback, incorporate it into the prompt
         if error_feedback:
             enhanced_prompt = f"""

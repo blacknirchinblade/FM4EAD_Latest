@@ -30,6 +30,7 @@ Set provider credentials in a local `.env` file. Keep that file private. Local O
 ./start.sh experiment ablation -- --quick
 ./start.sh experiment single -- --building 1189 --model llama3:8b
 ./start.sh experiment single -- --building 1 --model qwen3.8:latest --features none --prompt-profile meter_indices_v1 --no-explanation
+./start.sh experiment run -- --model qwen3.8:latest --window-size 24 --prompt-profile meter_indices_v1 --explanation-needed --api-sleep 0
 ./start.sh experiment validate -- --help
 ./start.sh commands                         # Browse workflow descriptions
 ./start.sh menu                             # Guided interactive workflow picker
