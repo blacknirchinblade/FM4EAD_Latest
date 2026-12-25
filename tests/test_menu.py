@@ -11,7 +11,7 @@ from prompt_toolkit.application import create_app_session
 from prompt_toolkit.input import create_pipe_input
 from prompt_toolkit.output import DummyOutput
 
-from energy_anomaly_detection import cleanup, cli, menu
+from energy_anomaly_detection import cleanup, cli, computer_check, gpus, menu, result_check
 from energy_anomaly_detection.evaluation.advanced_metrics import METRICS_VERSION
 from energy_anomaly_detection.models.api_models import APIModel
 
@@ -42,8 +42,22 @@ def project(tmp_path, monkeypatch):
     monkeypatch.setattr(menu, "read_labels", lambda: {1: LABELS_1, 18: LABELS_18})
     monkeypatch.setattr(menu.notify, "ENV_FILE", tmp_path / ".env")
     monkeypatch.delenv("ALERT_EMAIL", raising=False)
+    monkeypatch.setattr(gpus, "list_gpus", lambda: [])
+    monkeypatch.setattr(computer_check, "before_start", lambda settings: True)
+    monkeypatch.setattr(result_check, "check_results", lambda runs: [])
+    monkeypatch.delenv("TMUX", raising=False)  # Never touch the windows of a real session
     monkeypatch.setattr(menu, "_run", lambda command, env=None: calls.append((command, env)) or 0)
     return tmp_path, calls
+
+
+@pytest.mark.parametrize("codes, expected", [([1, -11, 0], 0), ([1, 1, 1], 1), ([130], 130), ([2], 2), ([0], 0)])
+def test_a_continued_run_starts_again_after_a_crash(tmp_path, monkeypatch, codes, expected):
+    monkeypatch.setattr(menu, "RETRY_WAIT", 0)
+    left = list(codes)
+    monkeypatch.setattr(menu, "_run", lambda command, env=None: left.pop(0))
+    log = tmp_path / "restarts.log"
+    assert menu.run_again_after_crash(["run", "--model", "a:1"], {}, log) == expected
+    assert not left and (len(log.read_text().splitlines()) if log.exists() else 0) == len(codes) - 1
 
 
 def save_run(root, name="run", done=1, summary=False, **config):
@@ -193,7 +207,7 @@ def test_results_show_scores_and_folder(project, keys, capsys, monkeypatch):
     root, _ = project
     monkeypatch.setattr(menu.console, "width", 200)
     save_run(root)
-    keys(DOWN + ENTER + ENTER)  # Open the run, then Back
+    keys(DOWN * 2 + ENTER + ENTER)  # Open the run, then Back
     menu.view_results()
     shown = capsys.readouterr().out
     assert "0.5000" in shown and "1/2 partial" in shown
@@ -385,3 +399,18 @@ def test_results_fit_the_terminal(project, monkeypatch):
         shown = "\n".join("".join(segment.text for segment in line) for line in lines)
         assert "nemotron-3-nano:30b" in shown and "0.5000" in shown and "Failed" in shown
         assert ("Range F1" in shown) == (width >= 120)
+
+
+def test_experiments_without_a_seed_are_continued_without_one(project):
+    root, _ = project
+    save_run(root, "old")
+    save_run(root, "new", seed=42)
+    commands = [menu.resume_command(run) for run in menu.find_runs(root / "results")]
+    assert {command[command.index("--seed") + 1] for command in commands} == {"none", "42"}
+    menu.save_last_run(menu.Settings(), finished=False)
+    saved = json.loads(menu.LAST_RUN.read_text())
+    assert menu.stopped_run()[0].seed == 42
+    del saved["settings"]["seed"]  # Saved by an earlier version
+    menu.LAST_RUN.write_text(json.dumps(saved))
+    assert menu.stopped_run()[0].seed is None
+    assert menu.build_runs(menu.stopped_run()[0])[0][0]["SEED"] == "none"

@@ -43,6 +43,8 @@ def _process(run: menu.SavedRun) -> int | None:
 
 def stop_run(run: menu.SavedRun, wait: float = 30) -> bool:
     """Interrupt a run like Ctrl+C, which also stops the models and window sizes after it."""
+    if not menu.is_running(run.folder):
+        return True  # Runs on several GPUs stop together
     process = _process(run)
     if process is None:
         return False
@@ -63,8 +65,10 @@ def stop_runs() -> int:
     if not running:
         console.print("No experiment is running now.")
     for run in running:
+        if not menu.is_running(run.folder):
+            continue
         if not ask_yes_no(f"Stop {run.config.get('model')}, {run.config['window_size']}h ({run.progress} buildings)?",
-                          "Also stops the models and window sizes after it. Finished buildings are kept.", "It keeps running."):
+                          "Also stops what waits after it and runs on other GPUs. Finished buildings are kept.", "It keeps running."):
             continue
         with console.status("Stopping"):
             stopped = stop_run(run)
@@ -245,6 +249,8 @@ def prepare_start(settings: menu.Settings, ask: bool = True) -> bool:
             return False
         if delete_runs(earlier) != len(earlier):
             return False
+    elif answer == "continue":
+        settings.seed = earlier[0].config.get("seed")  # Never mix runs with and without a seed
     return answer in ("continue", "new", "delete")
 
 

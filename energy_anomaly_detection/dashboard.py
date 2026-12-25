@@ -7,9 +7,7 @@ __affiliation__ = "Edge Intelligence Lab, IISc"
 
 import os
 import select
-import shutil
 import socket
-import subprocess
 import sys
 import termios
 import threading
@@ -27,11 +25,13 @@ from rich.table import Table
 from rich.text import Text
 
 from energy_anomaly_detection import menu
+from energy_anomaly_detection.utils import tmux
+from energy_anomaly_detection.utils.gpu_usage import GpuMonitor
 from energy_anomaly_detection.utils.run_screen import read_state, run_panel
 
 WIDE = 110  # Columns needed to show two columns of panels
-KEYS = {"r": ("run", "new run"), "c": ("resume", "continue"), "a": ("add", "add model"),
-        "v": ("results", "results"), "s": ("stop", "stop"), "m": ("menu", "menu"), "q": (None, "close")}
+KEYS = {"m": ("menu", "menu"), "w": ("watch", "watch run"), "r": ("run", "new run"), "c": ("resume", "continue"), "a": ("add", "add model"),
+        "v": ("results", "results"), "s": ("stop", "stop"), "q": (None, "close")}
 
 
 @dataclass
@@ -42,21 +42,8 @@ class Snapshot:
     scores: list[tuple[menu.SavedRun, float | None, int]] = field(default_factory=list)
     stopped: list[menu.SavedRun] = field(default_factory=list)
     computer: list[tuple[str, str]] = field(default_factory=list)
-
-
-def read_gpus() -> list[tuple[str, str]]:
-    if not shutil.which("nvidia-smi"):
-        return [("GPU", "not found")]
-    try:
-        output = subprocess.run(
-            ["nvidia-smi", "--query-gpu=name,utilization.gpu,memory.used,memory.total,temperature.gpu",
-             "--format=csv,noheader,nounits"], capture_output=True, text=True, timeout=5, check=True).stdout
-        rows = [[part.strip() for part in line.split(",")] for line in output.splitlines() if line.strip()]
-        return [("GPU", f"{name.removeprefix('NVIDIA GeForce ')}: {used}% busy, "
-                        f"{float(memory) / 1024:.0f}/{float(total) / 1024:.0f} GB, {heat}°C")
-                for name, used, memory, total, heat in rows]
-    except (OSError, ValueError, subprocess.SubprocessError):
-        return [("GPU", "could not be read")]
+    gpus: GpuMonitor = field(default_factory=GpuMonitor)
+    can_watch: bool = False  # The run has a window in this tmux session
 
 
 class Reader:
@@ -64,6 +51,7 @@ class Reader:
 
     def __init__(self) -> None:
         self._scores: dict[tuple, tuple[float | None, int]] = {}
+        self._gpus = GpuMonitor()
 
     def _score(self, run: menu.SavedRun) -> tuple[float | None, int]:
         key = (run.folder, run.done, run.config.get("resumed_at") and len(run.config["resumed_at"]))
@@ -73,7 +61,8 @@ class Reader:
 
     def read(self) -> Snapshot:
         runs = [run for root in menu.saved_roots() for run in menu.find_runs(root)]
-        snapshot = Snapshot()
+        self._gpus.read()
+        snapshot = Snapshot(gpus=self._gpus, can_watch=tmux.find_window("running") is not None)
         for run in runs:
             if run.running:
                 config = run.config
@@ -88,7 +77,7 @@ class Reader:
         snapshot.scores.sort(key=lambda item: (item[0].config["window_size"], not item[0].finished, -(item[1] or 0)))
         installed = menu.installed_models()
         snapshot.computer = [
-            *read_gpus(),
+            *([] if self._gpus.gpus else [("GPU", "not found")]),
             ("Ollama", "not running" if installed is None else f"running, {len(installed)} models installed"),
             ("Free disk", menu.describe_disk()),
             ("Dataset", "found" if menu.DATA_PATH.is_file() else "missing"),
@@ -162,6 +151,8 @@ def draw(snapshot: Snapshot | None, console: Console) -> Layout:
     header.add_row(Text(" Energy Anomaly Detection", "bold cyan"), Text(f"{datetime.now():%a %d %b %H:%M:%S} ", "dim"))
     footer = Text(" ", no_wrap=True, overflow="ellipsis")
     for key, (_, name) in KEYS.items():
+        if key == "w" and not (snapshot and snapshot.can_watch):
+            continue
         footer.append(key, "bold cyan").append(f" {name}   ", "dim")
 
     room = max(3, height - 2)
@@ -180,9 +171,12 @@ def draw(snapshot: Snapshot | None, console: Console) -> Layout:
             main = width - side
             scores = _scores_panel(snapshot, main, max(3, room - lines(*running, columns=main) - 3))
             computer = _computer_panel(snapshot)
-            stopped = _stopped_panel(snapshot, max(2, room - lines(computer, columns=side) - 2))
+            gpus = [panel for panel in [snapshot.gpus.panel(detailed=True)] if panel]
+            if gpus and lines(*gpus, computer, columns=side) + 4 > room:
+                gpus = [snapshot.gpus.panel()]
+            stopped = _stopped_panel(snapshot, max(2, room - lines(*gpus, computer, columns=side) - 2))
             columns = Layout()
-            columns.split_row(Layout(Group(*running, scores)), Layout(Group(computer, stopped), size=side))
+            columns.split_row(Layout(Group(*running, scores)), Layout(Group(*gpus, computer, stopped), size=side))
             body = columns
         else:
             stopped = _stopped_panel(snapshot, 3)
@@ -191,7 +185,8 @@ def draw(snapshot: Snapshot | None, console: Console) -> Layout:
             panels = list(running)
             # Drop the least important panels first when the terminal is low
             extra = []
-            for panel in (stopped, computer):
+            gpus = snapshot.gpus.panel()
+            for panel in (gpus, stopped, computer) if gpus else (stopped, computer):
                 if left - lines(panel) >= 4:  # The smallest scores panel
                     left -= lines(panel)
                     extra.append(panel)
@@ -225,11 +220,13 @@ def show(refresh: float = 2.0) -> str | None:
     try:
         tty.setcbreak(descriptor)
         worker.start()
-        with Live(get_renderable=lambda: draw(state["snapshot"], console), console=console, screen=True, refresh_per_second=4):
+        with Live(get_renderable=lambda: draw(state["snapshot"], console), console=console, screen=True, refresh_per_second=5):
             while True:
                 if select.select([descriptor], [], [], 0.5)[0]:
                     key = os.read(descriptor, 32).decode(errors="ignore").lower()
-                    if key in KEYS:
+                    if key == "w":
+                        tmux.show_window("running")
+                    elif key in KEYS:
                         return KEYS[key][0]
                     if key in ("\x1b", "\x04", ""):  # Esc, Ctrl+D or a closed terminal
                         return None

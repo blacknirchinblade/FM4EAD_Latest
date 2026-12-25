@@ -22,11 +22,13 @@ Examples
   THINKING=off run_all_buildings.sh gemma4:12b      One thinking mode: off, on, or both (default)
   NORMAL_WINDOWS=10 run_all_buildings.sh            Also test 10 normal windows per building
                                                     (or 10%, or all; default: off)
+  SEED=none run_all_buildings.sh                    No fixed random seed (default: 42)
   BUILDINGS="1,18" run_all_buildings.sh             Chosen building IDs
   ALERT_EMAIL=me@example.com run_all_buildings.sh   Email when a window size fails or the model finishes
                                                     (needs a sending account: ./start.sh alerts)
   OUTPUT_ROOT=results/trial run_all_buildings.sh    Another results folder
 
+A window size that crashes is started again, up to 3 attempts in total.
 Run the same command again to continue after an interruption.
 For every runner option: ./start.sh experiment run -- --help
 HELP
@@ -47,6 +49,7 @@ MAX_BUILDINGS="${3:-}"
 THINKING="${THINKING:-both}"
 NORMAL_WINDOWS="${NORMAL_WINDOWS:-off}"
 BUILDINGS="${BUILDINGS:-}"
+SEED="${SEED:-42}"
 OUTPUT_ROOT="${OUTPUT_ROOT:-results/meter_indices_v1_explanations}"
 
 ui_title "Meter-only prompt on all buildings"
@@ -57,6 +60,9 @@ ui_field "Thinking" "$THINKING"
 ui_field "Normal windows" "$NORMAL_WINDOWS"
 ui_field "Results" "${OUTPUT_ROOT}/"
 
+ATTEMPTS=3
+[[ "$OUTPUT_ROOT" == /* ]] && RESTART_LOG="$OUTPUT_ROOT/restarts.log" || RESTART_LOG="$PROJECT_ROOT/$OUTPUT_ROOT/restarts.log"
+restarts=0
 failed=()
 for i in "${!WINDOWS[@]}"; do
     window="${WINDOWS[$i]}"
@@ -64,12 +70,26 @@ for i in "${!WINDOWS[@]}"; do
     command=("${PROJECT_ROOT}/start.sh" experiment run --
         --model "$MODEL" --provider ollama --window-size "$window"
         --features none --prompt-technique base --prompt-profile meter_indices_v1
-        --explanation-needed --thinking "$THINKING" --normal-windows "$NORMAL_WINDOWS" --api-sleep 0 --resume
+        --explanation-needed --thinking "$THINKING" --normal-windows "$NORMAL_WINDOWS" --seed "$SEED" --api-sleep 0 --resume
         --output-dir "${OUTPUT_ROOT}/ws${window}")
     [[ -z "$MAX_BUILDINGS" ]] || command+=(--max-buildings "$MAX_BUILDINGS")
     [[ -z "$BUILDINGS" ]] || command+=(--buildings "$BUILDINGS")
-    code=0
-    RUN_POSITION="${RUN_POSITION:+$RUN_POSITION, }window size $((i + 1)) of ${#WINDOWS[@]}" "${command[@]}" || code=$?
+    # A random crash must not skip a window size; --resume keeps the finished buildings.
+    # Ctrl+C (130) and wrong options (2) are not tried again.
+    for (( attempt = 1; ; attempt++ )); do
+        code=0
+        RUN_POSITION="${RUN_POSITION:+$RUN_POSITION, }window size $((i + 1)) of ${#WINDOWS[@]}" "${command[@]}" || code=$?
+        (( code != 0 && code != 130 && code != 2 && attempt < ATTEMPTS )) || break
+        restarts=$((restarts + 1))
+        if [[ -t 0 && -t 1 ]]; then  # A crash can leave the terminal in full-screen mode
+            stty sane || true
+            printf '\e[?1049l\e[?25h'
+        fi
+        mkdir -p "$(dirname "$RESTART_LOG")"
+        printf '%s  %s  %sh  attempt %s ended with code %s\n' "$(date '+%F %T')" "$MODEL" "$window" "$attempt" "$code" >> "$RESTART_LOG"
+        ui_note "${window}h stopped unexpectedly. Starting it again (attempt $((attempt + 1)) of ${ATTEMPTS}); finished buildings are kept."
+        sleep "${RETRY_WAIT:-5}"
+    done
     if (( code == 130 )); then
         ui_note "Stopped. Finished buildings are saved; run the same command again to continue."
         exit 130
@@ -82,6 +102,10 @@ for i in "${!WINDOWS[@]}"; do
 done
 
 echo
+if (( restarts )); then
+    ui_note "Automatic restarts: ${restarts}, listed in ${RESTART_LOG}"
+    ui_note "If the errors differ each time, check the CPU and memory of this computer."
+fi
 if (( ${#failed[@]} )); then
     ui_fail "${MODEL}: ${failed[*]} did not finish. Run the same command again to continue."
     exit 1

@@ -12,6 +12,7 @@ import re
 import shlex
 import shutil
 import textwrap
+import time
 from dataclasses import asdict, dataclass, field, replace
 from datetime import datetime
 from functools import lru_cache
@@ -42,6 +43,7 @@ CHECK_SCRIPT = "scripts/test_all_models.sh"
 WINDOWS = (24, 48, 72)
 MORE_WINDOWS = (6, 12, 96, 168)
 MAX_WINDOW = 720
+RETRY_WAIT = 5  # Seconds before a crashed run is started again
 THINKING = {
     "both": "Off, then on, as two separate experiments. A model with one mode runs once.",
     "off": "Fast answers without reasoning. A model that always thinks still runs with thinking on.",
@@ -67,6 +69,8 @@ class Settings:
     normal_windows: str = "off"
     output_root: str = "results/meter_indices_v1_explanations"
     email: str = ""
+    gpus: list[int] | None = None  # None: not chosen yet. Empty: one model after another, placed by Ollama
+    seed: int | None = 42  # None continues experiments that were started without a seed
 
 
 # Prompts. Each returns None when the user presses Ctrl+C, which means "go back".
@@ -301,6 +305,13 @@ def installed_models() -> dict[str, float] | None:
         return None
 
 
+def model_sizes() -> dict[str, float]:
+    """Return known model sizes in GB, measured where installed."""
+    from energy_anomaly_detection.models.api_models import APIModel
+
+    return {**APIModel.OLLAMA_MODEL_SIZES_GB, **(installed_models() or {})}
+
+
 def selected_buildings(settings: Settings, available: list[int]) -> list[int]:
     if settings.buildings:
         return [building for building in settings.buildings if building in available]
@@ -319,12 +330,16 @@ def count_calls(settings: Settings, counts: dict) -> int:
 
 # Run an experiment
 
+def _seed(seed: int | None) -> str:
+    return "none" if seed is None else str(seed)
+
+
 def build_runs(settings: Settings) -> list[tuple[dict[str, str], list[str]]]:
     """Return the environment settings and command for each model."""
     runs = []
     for model in settings.models:
         env = {"THINKING": settings.thinking, "NORMAL_WINDOWS": settings.normal_windows,
-               "OUTPUT_ROOT": settings.output_root}
+               "OUTPUT_ROOT": settings.output_root, "SEED": _seed(settings.seed)}
         if settings.email or "ALERT_EMAIL" in notify.read_settings():
             env["ALERT_EMAIL"] = settings.email  # Empty turns off an address saved in .env
         if settings.buildings:
@@ -351,7 +366,8 @@ def read_settings(saved: Any) -> Settings | None:
             settings.normal_windows = check_normal_windows(settings.normal_windows)
         settings.email = check_optional_email(settings.email)
         settings.windows = check_window_sizes(" ".join(map(str, settings.windows)))
-        valid = bool(settings.models)
+        valid = bool(settings.models) and (settings.seed is None or isinstance(settings.seed, int))
+        valid = valid and (settings.gpus is None or all(isinstance(gpu, int) for gpu in settings.gpus))
         return settings if valid and settings.thinking in THINKING else None
     except (ValueError, TypeError, AttributeError):
         return None
@@ -386,7 +402,8 @@ def stopped_run() -> tuple[Settings, str] | None:
     saved = _read_json(LAST_RUN)
     if not isinstance(saved, dict) or saved.get("finished") or _is_locked(LAST_RUN):
         return None
-    settings = read_settings(saved.get("settings"))
+    settings = saved.get("settings")
+    settings = read_settings({"seed": None, **settings} if isinstance(settings, dict) else None)
     return (settings, str(saved.get("saved", ""))) if settings else None
 
 
@@ -521,6 +538,11 @@ def edit_setting(settings: Settings, name: str, known: list[int] | None) -> None
         choose_buildings(settings, known)
     elif name == "normal":
         settings.normal_windows = choose_normal_windows(settings.normal_windows) or settings.normal_windows
+    elif name == "gpus":
+        from energy_anomaly_detection import gpus
+
+        chosen = gpus.choose_gpus(settings.gpus)
+        settings.gpus = settings.gpus if chosen is None else chosen
     elif name == "folder":
         folder = _text("Results folder", "inside the project, or a full path", check_folder, settings.output_root)
         settings.output_root = folder or settings.output_root
@@ -570,11 +592,19 @@ def confirm_run(settings: Settings, counts: dict | None, known: list[int] | None
     summary.add_row("Thinking", settings.thinking)
     summary.add_row("Buildings", describe_buildings(settings, known))
     summary.add_row("Normal windows", settings.normal_windows)
+    from energy_anomaly_detection import gpus
+
+    if chosen := gpus.chosen_gpus(settings) if settings.gpus else []:
+        jobs, large = gpus.plan_jobs(settings, chosen, model_sizes())
+        summary.add_row("GPUs", f"{gpus.describe(settings)}; {len(jobs)} jobs in the queue")
+        if large:
+            summary.add_row("", f"[yellow]Too large for one GPU, run afterwards: {', '.join(job.model for job in large)}[/yellow]")
     if counts:
         calls = count_calls(settings, counts)
         note = " (fewer if a model has one thinking mode)" if settings.thinking == "both" else ""
         summary.add_row("Model calls", f"{calls:,}{note}")
-        summary.add_row("Expected time", estimate_time(settings, counts))
+        shared = " on one GPU" if len(chosen) > 1 else ""
+        summary.add_row("Expected time", (estimate := estimate_time(settings, counts)) + (shared if estimate.startswith("about") else ""))
     installed = installed_models()
     if installed is not None:
         missing = [model for model in settings.models if model not in installed]
@@ -624,6 +654,13 @@ def try_one_building(settings: Settings) -> int:
 
 def start_runs(settings: Settings, remember: bool = True) -> int:
     """Run every model in turn. A remembered run is offered again if it stops before the end."""
+    with tmux.window_role("running"):
+        return _start_runs(settings, remember)
+
+
+def _start_runs(settings: Settings, remember: bool) -> int:
+    from energy_anomaly_detection import result_check
+
     if not remember:
         return _run_models(settings)
     save_last_run(settings, finished=False)
@@ -633,14 +670,22 @@ def start_runs(settings: Settings, remember: bool = True) -> int:
         except OSError:
             pass  # Another menu is running an experiment; its own folder locks prevent mix-ups
         code = _run_models(settings)
+        while code != 130 and result_check.ask_to_repeat(result_check.check_results(runs_of(settings))):
+            code = _run_models(settings)
         save_last_run(settings, finished=code == 0)
     return code
 
 
 def _run_models(settings: Settings) -> int:
-    from energy_anomaly_detection import cleanup
+    from energy_anomaly_detection import cleanup, gpus
 
-    failed = []
+    failed: list[str] = []
+    if settings.gpus and (chosen := gpus.chosen_gpus(settings)):
+        code, failed, later = gpus.run_on_gpus(settings, chosen)
+        if code == 130:
+            console.print("Choose [bold]Continue a stopped run[/bold] to go on later. Finished buildings are saved.")
+            return 130
+        settings = replace(settings, models=later)
     runs = build_runs(settings)
     for number, (env, command) in enumerate(runs, 1):
         code = _run(command, env={**os.environ, **env, "RUN_POSITION": f"model {number} of {len(runs)}"})
@@ -657,11 +702,14 @@ def _run_models(settings: Settings) -> int:
 
 
 def run_experiment(settings: Settings | None = None) -> int:
+    from energy_anomaly_detection import gpus
+
     own = settings is None  # Not the settings of an earlier experiment
     settings = settings or load_settings()
     with console.status("Reading the dataset"):
         labels = read_labels()
     known = sorted(labels) if labels else None
+    several = len(gpus.list_gpus()) > 1
     if not known:
         console.print(f"[yellow]Dataset not found:[/yellow] {DATA_PATH.relative_to(PROJECT_ROOT)}. Copy it there before you start.")
     focus = "start"
@@ -681,6 +729,8 @@ def run_experiment(settings: Settings | None = None) -> int:
                    description="All buildings, the first few, or IDs that you type."),
             Choice(f"Normal windows   {settings.normal_windows}", "normal",
                    description="Also test windows without anomalies, to measure false alarms."),
+            *([Choice(f"GPUs             {gpus.describe(settings)}", "gpus",
+                      description="Run one model on each GPU at the same time, or one after another.")] if several else []),
             Choice(f"Results folder   {settings.output_root}", "folder",
                    description="Where results are saved, with one subfolder per window size."),
             Choice(f"Email alert      {settings.email or 'off'}", "email",
@@ -689,14 +739,18 @@ def run_experiment(settings: Settings | None = None) -> int:
         ], focus if counts or focus != "start" else "models")
         if focus in (None, "back"):
             return 0
+        if focus == "start" and several and settings.gpus is None:
+            edit_setting(settings, "gpus", known)
+            if settings.gpus is None:
+                continue
         if focus != "start":
             edit_setting(settings, focus, known)
             if own:
                 save_settings(settings)
         elif answer := confirm_run(settings, counts, known):
-            from energy_anomaly_detection import cleanup
+            from energy_anomaly_detection import cleanup, computer_check
 
-            if not cleanup.prepare_start(settings):
+            if not cleanup.prepare_start(settings) or not computer_check.before_start(settings):
                 continue
             save_settings(settings)
             return try_one_building(settings) if answer == "trial" else start_runs(settings)
@@ -790,6 +844,7 @@ def resume_command(run: SavedRun) -> list[str]:
         "--num-few-shot": config.get("num_few_shot", 0),
         "--reasoning-variant": config.get("reasoning_variant", "universal"),
         "--normal-windows": config.get("normal_windows", "off"),
+        "--seed": _seed(config.get("seed")),
         "--time-range": config.get("time_range", "all"),
         "--parallel-windows": config.get("parallel_windows", 1),
         "--data-path": config.get("data_path"),
@@ -875,6 +930,21 @@ def offer_to_continue() -> None:
         save_last_run(settings, finished=True)
 
 
+def run_again_after_crash(command: list[str], env: dict[str, str], log: Path, attempts: int = 3) -> int:
+    """Run ``command``, which resumes, and start it again after a crash, like run_all_buildings.sh does."""
+    for attempt in range(1, attempts + 1):
+        code = _run(command, env=env)
+        if code in (0, 2, 130) or attempt == attempts:  # Finished, wrong options or Ctrl+C
+            break
+        with open(log, "a") as file:
+            file.write(f"{datetime.now():%F %T}  {command[command.index('--model') + 1]}  "
+                       f"attempt {attempt} ended with code {code}\n")
+        console.print(f"[yellow]Stopped unexpectedly. Starting again (attempt {attempt + 1} of {attempts}); "
+                      "finished buildings are kept.[/yellow]")
+        time.sleep(RETRY_WAIT)
+    return code
+
+
 def resume_run() -> int:
     from energy_anomaly_detection.evaluation.advanced_metrics import METRICS_VERSION
 
@@ -908,7 +978,8 @@ def resume_run() -> int:
     command = resume_command(run)
     console.print(shlex.join(command), style="dim", highlight=False, markup=False, soft_wrap=True)
     email = load_settings().email
-    code = _run(command, env={**os.environ, "ALERT_EMAIL": email})
+    with tmux.window_role("running"):
+        code = run_again_after_crash(command, {**os.environ, "ALERT_EMAIL": email}, run.folder.parent.parent / "restarts.log")
     from energy_anomaly_detection import cleanup
 
     cleanup.free_gpu([run.config["model"]])
@@ -937,16 +1008,16 @@ def find_studies() -> list[tuple[Settings, set[str]]]:
         )
         if fits:
             key = (run.folder.parent.parent, config.get("buildings"), config.get("max_buildings"),
-                   config.get("normal_windows", "off"))
+                   config.get("normal_windows", "off"), config.get("seed"))
             groups.setdefault(key, []).append(run)
     studies = []
-    for (root, buildings, max_buildings, normal), runs in groups.items():
+    for (root, buildings, max_buildings, normal, seed), runs in groups.items():
         modes = {run.config["thinking_mode"] for run in runs}
         settings = Settings(
             windows=sorted({run.config["window_size"] for run in runs}), thinking="both" if len(modes) == 2 else modes.pop(),
             max_buildings=None if buildings else max_buildings,
             buildings=[int(part) for part in buildings.split(",")] if buildings else [],
-            normal_windows=normal, output_root=short_path(root), email=load_settings().email)
+            normal_windows=normal, output_root=short_path(root), email=load_settings().email, seed=seed)
         studies.append((settings, {run.config["model"] for run in runs}))
     return studies
 
@@ -1059,7 +1130,16 @@ def view_results() -> int:
     choices = [Choice(run.label, run, description=short_path(run.folder)) for run, _, _ in scored]
     above: Callable[[], Any] | None = lambda: results_table(scored)
     while True:
-        run = _select("Show the files of a run", [Choice("Back", "back"), *choices], above=above)
+        run = _select("Show the files of a run", [
+            Choice("Back", "back"),
+            Choice("Check all saved results", "check", description="Recalculates every score from the saved model answers."),
+            *choices], above=above)
+        if run == "check":
+            from energy_anomaly_detection import result_check
+
+            if result_check.ask_to_repeat(result_check.check_results(runs)):
+                console.print("Choose [bold]Continue a stopped run[/bold] to run them again.")
+            return 0
         if not isinstance(run, SavedRun):
             return 0
         show_run(run)
@@ -1078,6 +1158,7 @@ def check_models() -> int:
 
 def setup_computer() -> int:
     action = _select("Set up this computer", [
+        Choice("Check the CPU for errors", "cpu", description="Tests every core. A faulty one can crash runs or save wrong numbers."),
         Choice("Check only", "--check", description="Lists what is installed or missing. Changes nothing."),
         Choice("Install what is missing", "", description="Skips what is installed and asks before each install."),
         Choice("Update everything", "--update", description="Updates uv, Ollama and installed models. May take long."),
@@ -1085,6 +1166,10 @@ def setup_computer() -> int:
     ])
     if action in (None, "back"):
         return 0
+    if action == "cpu":
+        from energy_anomaly_detection import computer_check
+
+        return computer_check.main()
     return _run(["./start.sh", "setup", *([action] if action else [])])
 
 
@@ -1232,13 +1317,21 @@ def main(section: str = "menu") -> int:
             return sections[section]()
         except KeyboardInterrupt:
             return 130
+    with tmux.window_role("menu"):
+        return main_menu(sections)
+
+
+def main_menu(sections: dict[str, Any]) -> int:
     try:
         offer_to_continue()
     except KeyboardInterrupt:
         pass
     while True:
         status = read_status()
+        watch = [Choice("Watch the running experiment", "watch", description="Go to its window. This menu stays open.")] \
+            if tmux.find_window("running") else []
         choice = _select("What would you like to do?", [
+            *watch,
             Choice("Run an experiment", "run", description="Choose models, windows and buildings, then start."),
             Choice("Continue a stopped run", "resume", description="Go on where it stopped. Finished buildings are kept."),
             Choice("Dashboard", "dashboard", description="Full screen: progress, time left, best scores and the GPU, live."),
@@ -1257,6 +1350,8 @@ def main(section: str = "menu") -> int:
         try:
             if choice == "dashboard":
                 open_dashboard(in_menu=True)
+            elif choice == "watch":
+                tmux.show_window("running")
             else:
                 sections[choice]()
         except KeyboardInterrupt:
@@ -1279,7 +1374,8 @@ def stop_running() -> int:
 def open_dashboard(in_menu: bool = False) -> int:
     from energy_anomaly_detection import dashboard
 
-    section = dashboard.show()
+    with tmux.window_role("dashboard"):
+        section = dashboard.show()
     if section is None or (in_menu and section == "menu"):
         return 0
     # Opened outside tmux, a run started from here must still survive a closed terminal

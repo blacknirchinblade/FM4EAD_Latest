@@ -194,7 +194,7 @@ SUPPORTED_PROVIDERS = ['ollama', 'openrouter', 'gemini', 'deepseek']
 
 
 def create_model(model_name: str, provider: str, api_key: str = None, logger=None,
-                 thinking: str = 'default'):
+                 thinking: str = 'default', seed: Optional[int] = None):
     """
     Create appropriate model instance based on provider.
     
@@ -204,6 +204,7 @@ def create_model(model_name: str, provider: str, api_key: str = None, logger=Non
         api_key: API key for cloud providers (optional, can use env vars)
         logger: Logger instance
         thinking: Ollama thinking mode (default/on/off)
+        seed: Ollama random seed, or None for a new one each time
     
     Returns:
         Model instance (OllamaModel or APIModel)
@@ -211,7 +212,7 @@ def create_model(model_name: str, provider: str, api_key: str = None, logger=Non
     provider = provider.lower()
     
     if provider == 'ollama':
-        return OllamaModel(model_name, logger=logger, thinking=thinking)
+        return OllamaModel(model_name, logger=logger, thinking=thinking, seed=seed)
     elif provider in ['openrouter', 'gemini', 'deepseek']:
         return APIModel(model_name, provider=provider, api_key=api_key, logger=logger)
     else:
@@ -705,6 +706,15 @@ def get_building_windows(building_data: pd.DataFrame, window_size: int,
 
 # Fixed so every model, prompt, and thinking mode is tested on the same normal windows
 NORMAL_WINDOW_SEED = 42
+
+
+def parse_seed(value: str) -> Optional[int]:
+    """Validate a --seed value: a whole number, or none for a new seed each time"""
+    if value.lower() == 'none':
+        return None
+    if not value.isdecimal():
+        raise argparse.ArgumentTypeError('use a whole number, or none')
+    return int(value)
 
 
 def parse_normal_windows(value: str) -> str:
@@ -2218,7 +2228,7 @@ RESUME_KEYS = (
     'provider', 'model', 'window_size', 'stride', 'features', 'prompt_technique',
     'prompt_profile', 'thinking_mode', 'explanation_needed', 'num_few_shot',
     'reasoning_variant', 'include_explanation', 'max_windows', 'data_path', 'time_range',
-    'normal_windows', 'metrics_version',
+    'normal_windows', 'metrics_version', 'seed',
 )
 
 
@@ -2227,8 +2237,8 @@ def find_resumable_experiment(output_dir: Path, config: Dict[str, Any]) -> Optio
     matches = []
     for config_path in output_dir.glob('*/experiment_config.json'):
         try:
-            # Experiments saved before this option existed did not test normal windows
-            saved = {'normal_windows': 'off', **json.loads(config_path.read_text())}
+            # Experiments saved before these options existed used no seed and did not test normal windows
+            saved = {'normal_windows': 'off', 'seed': None, **json.loads(config_path.read_text())}
         except (OSError, json.JSONDecodeError):
             continue
         saved_filter = saved.get('temporal_filter', {})
@@ -2392,6 +2402,8 @@ def main():
                        help='Output directory')
     parser.add_argument('--clean', action='store_true',
                        help='Clean previous results before running')
+    parser.add_argument('--seed', type=parse_seed, default=42,
+                       help='Random seed for Ollama, so repeated runs are closer to each other; none turns it off (default: 42)')
     parser.add_argument('--normal-windows', type=parse_normal_windows, default='off', metavar='AMOUNT',
                        help='Also test windows without labeled anomalies, to measure false alarms: a percentage '
                             'per building (10%%), a number per building (20), or all. Default: off.')
@@ -2497,6 +2509,9 @@ def main():
         'normal_windows': args.normal_windows,
         'normal_window_seed': NORMAL_WINDOW_SEED,
         'metrics_version': METRICS_VERSION,
+        'seed': args.seed,
+        'gpu': os.environ.get('RUN_GPU'),
+        'context_length': os.environ.get('OLLAMA_CONTEXT_LENGTH'),
         'f1_calculation': 'building_wise',
         'max_windows': args.max_windows,
         'max_buildings': args.max_buildings,
@@ -2681,7 +2696,8 @@ def main():
         provider=args.provider,
         api_key=api_key,
         logger=logger,
-        thinking=args.thinking
+        thinking=args.thinking,
+        seed=args.seed
     )
     prompt_builder = PromptBuilder(logger=logger)
     
@@ -2707,7 +2723,9 @@ def main():
         }
 
     with RunScreen(console, experiment_dir, model=args.model, window_size=window_size, thinking=args.thinking,
-                   total=total_buildings, done=total_buildings - len(remaining), **scores_so_far()) as screen:
+                   total=total_buildings, done=total_buildings - len(remaining), **scores_so_far(),
+                   # Parallel windows do not report single answers
+                   **({'last_answer': None} if args.parallel_windows > 1 else {})) as screen:
         for building_idx, building_id in enumerate(all_buildings):
             if int(building_id) in completed_buildings:
                 continue
@@ -2726,6 +2744,8 @@ def main():
             def window_callback(idx, total, status):
                 calls = planned.get(int(building_id), ())
                 done = calls[min(idx, len(calls)) - 1] if idx and len(calls) else 0
+                if status.startswith('F1='):  # Not a skipped window
+                    screen.answered()
                 screen.update(window_index=int(idx), windows=int(total), time_left=time_left.text(done))
             
             building_log = process_building(

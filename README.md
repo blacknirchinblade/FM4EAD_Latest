@@ -43,6 +43,8 @@ command is shown before anything runs.
   full run, which then keeps the results of that building.
 - **Window sizes:** tick them, or type any number of hours from 2 to 720. Hours
   left over at the end of the data are tested together as one shorter window.
+- **Random seed:** always 42, so a repeated run gives nearly the same answers. Runs
+  started before this was added are continued without a seed, so results are never mixed.
 - **Add a model:** reuses the settings and folder of an earlier experiment, so its
   results can be compared with the models already there.
 - **Email alert:** optional. With an address, you get an email when a model
@@ -54,6 +56,41 @@ command is shown before anything runs.
 
 Shortcuts: `./start.sh run`, `add`, `resume`, `dashboard`, `results` and `alerts`.
 Ctrl+C goes back, or stops a running experiment; finished buildings are saved.
+
+A window size that crashes is started again by itself, up to 3 attempts in total,
+and continues after its finished buildings. Restarts are listed in `restarts.log`
+in the results folder. If the errors differ each time, check the computer's CPU
+and memory: restarting cannot detect wrong numbers from faulty hardware.
+
+### Several GPUs
+
+With two or more GPUs, the menu asks before the first run how to use them:
+
+- **One model on each GPU:** all GPUs work at the same time. A GPU that finishes takes
+  the next waiting model by itself. With fewer models than GPUs, the window sizes of a
+  model are shared out instead.
+- **Choose the GPUs:** for example when someone else uses one of them.
+- **One model after another:** Ollama places each model, over several GPUs if needed.
+
+Each chosen GPU gets a private Ollama server that sees only that GPU and ends with the
+run. Models too large for one GPU run afterwards, one after another. The output of each
+GPU is in `gpu_0.log`, `gpu_1.log` and so on in the results folder. Ctrl+C stops all
+GPUs. Models on single GPUs use a context length of 32,768 tokens unless
+`OLLAMA_CONTEXT_LENGTH` is set.
+
+### Checks for wrong numbers
+
+A faulty CPU or memory can crash a run or, worse, save a wrong number without an error.
+
+- **Before a run**, the menu offers to test every CPU core, usually in about a minute.
+  If a core fails, you choose: do not start, start without that core, or start anyway.
+  It asks again after a week or after a crash. Also under **Set up this computer**.
+- **After a run**, every score is recalculated from the saved model answers. If a
+  building is wrong, you choose whether to run it again; the wrong files are kept in
+  `interrupted/`. **View results** can check all earlier runs too.
+
+A rare fault can pass the CPU test, and the second check cannot see a wrong answer
+from the GPU itself.
 
 ### Stop, start fresh or clean up
 
@@ -74,9 +111,15 @@ a new folder, or start fresh and delete them.
 ### Dashboard
 
 `./start.sh dashboard` fills the terminal with running experiments and their time
-left, the best scores, stopped runs, the GPU and free disk space. It updates by
-itself and adapts to the size of the terminal. It can be opened in a second
-terminal while an experiment runs.
+left, the best scores, stopped runs, free disk space, and the usage, memory,
+temperature and power of every GPU. It updates by
+itself and adapts to the size of the terminal. While an experiment runs, press `m`
+for the menu or `d` for the dashboard; the run goes on in its own window, and `w` in
+the dashboard or **Watch the running experiment** in the menu returns to it.
+
+A running experiment shows a moving sign, how long the model has worked on the
+current answer, and the speed of the latest 20 answers. A warning appears when an
+answer takes unusually long, because the moving sign alone does not prove progress.
 
 ### Terminal session
 
