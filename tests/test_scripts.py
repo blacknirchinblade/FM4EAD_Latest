@@ -30,6 +30,7 @@ def sandbox(tmp_path):
         calls.unlink(missing_ok=True)
         environment = {k: v for k, v in os.environ.items() if k not in ("THINKING", "OUTPUT_ROOT", "NORMAL_WINDOWS", "BUILDINGS",
                                                                  "ALERT_EMAIL")}
+        environment["RETRY_WAIT"] = "0"
         result = subprocess.run(["bash", str(tmp_path / script), *arguments], cwd=tmp_path,
                                 env=environment, capture_output=True, text=True, timeout=60)
         return result.returncode, calls.read_text().splitlines() if calls.exists() else []
@@ -57,10 +58,28 @@ def test_all_buildings_script_runs_three_windows_in_both_modes(sandbox):
         assert "--max-buildings" not in call
 
 
+@pytest.mark.parametrize("code, failures, expected_calls, expected_code", [
+    (1, 1, 2, 0),    # A random crash: the second attempt works
+    (245, 2, 3, 0),  # A native crash, twice
+    (1, 9, 3, 1),    # A lasting problem: give up after three attempts
+    (2, 9, 1, 1),    # Wrong options
+    (130, 9, 1, 130),  # Ctrl+C
+])
+def test_a_crashed_window_size_is_started_again(sandbox, tmp_path, code, failures, expected_calls, expected_code):
+    (tmp_path / "start.sh").write_text(
+        '#!/bin/bash\ncd "$(dirname "$0")"\necho "$*" >> calls\n'
+        f'(( $(wc -l < calls) > {failures} )) || exit {code}\n')
+    result, calls = sandbox("experiments/zero_shot_llm/run_all_buildings.sh", "gemma4:12b", "6")
+    assert (result, len(calls)) == (expected_code, expected_calls)
+    assert len(set(calls)) == 1 and "--resume" in calls[0]
+    log = tmp_path / "results/meter_indices_v1_explanations/restarts.log"
+    assert (len(log.read_text().splitlines()) if log.exists() else 0) == expected_calls - 1
+
+
 def test_suite_continues_after_a_failure_and_reports_it(sandbox):
     code, calls = sandbox("scripts/run_comprehensive_experiments.sh", "--exp6", "--models", "broken good")
     assert code == 1
-    assert len(calls) == 6
+    assert len(calls) == 12  # Three attempts for each broken window size
 
 
 def test_all_building_comparison_does_not_pass_a_building_list(sandbox):

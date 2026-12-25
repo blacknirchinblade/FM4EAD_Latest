@@ -55,6 +55,11 @@ command is shown before anything runs.
 Shortcuts: `./start.sh run`, `add`, `resume`, `dashboard`, `results` and `alerts`.
 Ctrl+C goes back, or stops a running experiment; finished buildings are saved.
 
+A window size that crashes is started again by itself, up to 3 attempts in total,
+and continues after its finished buildings. Restarts are listed in `restarts.log`
+in the results folder. If the errors differ each time, check the computer's CPU
+and memory: restarting cannot detect wrong numbers from faulty hardware.
+
 ### Stop, start fresh or clean up
 
 **Stop or clean up** in the menu (`./start.sh clean`) has:

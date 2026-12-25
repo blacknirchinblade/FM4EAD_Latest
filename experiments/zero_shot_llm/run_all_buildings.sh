@@ -27,6 +27,7 @@ Examples
                                                     (needs a sending account: ./start.sh alerts)
   OUTPUT_ROOT=results/trial run_all_buildings.sh    Another results folder
 
+A window size that crashes is started again, up to 3 attempts in total.
 Run the same command again to continue after an interruption.
 For every runner option: ./start.sh experiment run -- --help
 HELP
@@ -57,6 +58,9 @@ ui_field "Thinking" "$THINKING"
 ui_field "Normal windows" "$NORMAL_WINDOWS"
 ui_field "Results" "${OUTPUT_ROOT}/"
 
+ATTEMPTS=3
+[[ "$OUTPUT_ROOT" == /* ]] && RESTART_LOG="$OUTPUT_ROOT/restarts.log" || RESTART_LOG="$PROJECT_ROOT/$OUTPUT_ROOT/restarts.log"
+restarts=0
 failed=()
 for i in "${!WINDOWS[@]}"; do
     window="${WINDOWS[$i]}"
@@ -68,8 +72,18 @@ for i in "${!WINDOWS[@]}"; do
         --output-dir "${OUTPUT_ROOT}/ws${window}")
     [[ -z "$MAX_BUILDINGS" ]] || command+=(--max-buildings "$MAX_BUILDINGS")
     [[ -z "$BUILDINGS" ]] || command+=(--buildings "$BUILDINGS")
-    code=0
-    RUN_POSITION="${RUN_POSITION:+$RUN_POSITION, }window size $((i + 1)) of ${#WINDOWS[@]}" "${command[@]}" || code=$?
+    # A random crash must not skip a window size; --resume keeps the finished buildings.
+    # Ctrl+C (130) and wrong options (2) are not tried again.
+    for (( attempt = 1; ; attempt++ )); do
+        code=0
+        RUN_POSITION="${RUN_POSITION:+$RUN_POSITION, }window size $((i + 1)) of ${#WINDOWS[@]}" "${command[@]}" || code=$?
+        (( code != 0 && code != 130 && code != 2 && attempt < ATTEMPTS )) || break
+        restarts=$((restarts + 1))
+        mkdir -p "$(dirname "$RESTART_LOG")"
+        printf '%s  %s  %sh  attempt %s ended with code %s\n' "$(date '+%F %T')" "$MODEL" "$window" "$attempt" "$code" >> "$RESTART_LOG"
+        ui_note "${window}h stopped unexpectedly. Starting it again (attempt $((attempt + 1)) of ${ATTEMPTS}); finished buildings are kept."
+        sleep "${RETRY_WAIT:-5}"
+    done
     if (( code == 130 )); then
         ui_note "Stopped. Finished buildings are saved; run the same command again to continue."
         exit 130
@@ -82,6 +96,10 @@ for i in "${!WINDOWS[@]}"; do
 done
 
 echo
+if (( restarts )); then
+    ui_note "Automatic restarts: ${restarts}, listed in ${RESTART_LOG}"
+    ui_note "If the errors differ each time, check the CPU and memory of this computer."
+fi
 if (( ${#failed[@]} )); then
     ui_fail "${MODEL}: ${failed[*]} did not finish. Run the same command again to continue."
     exit 1
