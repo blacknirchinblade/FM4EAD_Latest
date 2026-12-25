@@ -37,6 +37,36 @@ Omit `--no-explanation` to request one short explanation for each detected
 index. The saved experiment configuration records the prompt profile and
 explanation setting.
 
+## All-building runs
+
+Run every building at each window size with explanations enabled:
+
+```bash
+for window in 24 48 72; do
+  ./start.sh experiment run -- \
+    --model qwen3.8:latest \
+    --provider ollama \
+    --window-size "$window" \
+    --features none \
+    --prompt-technique base \
+    --prompt-profile meter_indices_v1 \
+    --explanation-needed \
+    --api-sleep 0 \
+    --output-dir "results/meter_indices_v1_explanations/ws${window}"
+done
+```
+
+Unlike the single-building runner, `experiment run` leaves explanations off unless
+`--explanation-needed` is set. `--api-sleep 0` removes the default one-second pause
+between requests, which local Ollama models do not need. Add `--max-buildings 2`
+for a short trial first.
+
+Each run creates a new timestamped folder. Windows without labeled anomalies are
+skipped and scored as all normal, so compare models on the `llm_processed_*`
+columns as well as the overall scores. Use the imputed
+`data/final/train_features_cleaned.csv`; missing readings in raw LEAD data would
+appear as `nan` in the prompt.
+
 ## Comparison
 
 Compare `standard` and `meter_indices_v1` using the same building, window size,
