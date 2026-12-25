@@ -51,6 +51,7 @@ for window in 24 48 72; do
     --prompt-technique base \
     --prompt-profile meter_indices_v1 \
     --explanation-needed \
+    --thinking both \
     --api-sleep 0 \
     --output-dir "results/meter_indices_v1_explanations/ws${window}"
 done
@@ -60,6 +61,14 @@ Unlike the single-building runner, `experiment run` leaves explanations off unle
 `--explanation-needed` is set. `--api-sleep 0` removes the default one-second pause
 between requests, which local Ollama models do not need. Add `--max-buildings 2`
 for a short trial first.
+
+`--thinking both` runs the model with thinking off, then on, in separate
+`_thinking_off` and `_thinking_on` folders. The runner tests the model first:
+models without thinking run once as `off`, and models that keep reasoning when it
+is disabled (such as `gpt-oss` and `deepseek-r1`) run once as `on`. The mode is
+saved as `thinking_mode`, and reasoning text is saved in `llm_interactions.jsonl`.
+Thinking is much slower, so use `--thinking off` or `on` to schedule them apart.
+This needs an Ollama version with the `think` option.
 
 Each run creates a new timestamped folder. Windows without labeled anomalies are
 skipped and scored as all normal, so compare models on the `llm_processed_*`
