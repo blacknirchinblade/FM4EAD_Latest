@@ -36,6 +36,7 @@ def project(tmp_path, monkeypatch):
     monkeypatch.setattr(menu, "PROJECT_ROOT", tmp_path)
     monkeypatch.setattr(menu, "RESULTS_ROOT", tmp_path / "results")
     monkeypatch.setattr(menu, "LAST_SETTINGS", tmp_path / "results" / ".last_menu_settings.json")
+    monkeypatch.setattr(menu, "LAST_RUN", tmp_path / "results" / ".last_menu_run.json")
     monkeypatch.setattr(menu, "installed_models", lambda: {"gemma4:e2b": 4.6})
     monkeypatch.setattr(menu, "read_labels", lambda: {1: LABELS_1, 18: LABELS_18})
     monkeypatch.setattr(menu.notify, "ENV_FILE", tmp_path / ".env")
@@ -222,22 +223,6 @@ def test_expected_time_uses_measured_speeds(project):
     assert "not known yet" in menu.estimate_time(settings, counts)
 
 
-def test_progress_shows_running_experiments(project, capsys, monkeypatch):
-    root, _ = project
-    monkeypatch.setattr(menu.console, "width", 200)
-    menu.show_progress()
-    assert "No experiment is running" in capsys.readouterr().out
-    folder = save_run(root, done=0)
-    (folder / "building_1").mkdir()
-    (folder / "building_1" / "building_summary.json").write_text(
-        json.dumps({"total_llm_calls": 3, "total_processing_time": 180}))
-    with open(folder / ".run.lock", "w") as lock:
-        fcntl.flock(lock, fcntl.LOCK_EX)
-        menu.show_progress()
-    shown = capsys.readouterr().out
-    assert "1/2" in shown and "5 min left" in shown  # Building 18 needs 5 calls at 60 s
-
-
 def test_typed_window_sizes_reach_the_script(project, keys):
     root, calls = project
     keys(DOWN * 2 + ENTER)                              # Window sizes
@@ -277,11 +262,11 @@ def test_added_model_uses_the_earlier_settings(project, keys):
     [(settings, models)] = menu.find_studies()
     assert models == {"gemma4:e2b"} and settings.thinking == "both"
     keys(ENTER)                    # The only experiment
-    keys(DOWN + SPACE + ENTER)     # The second model in the list
+    keys(DOWN * 2 + SPACE + ENTER)  # The second model, below the option to type names
     keys(ENTER + ENTER)            # Start, confirm
     menu.add_model()
     command, env = calls[0]
-    assert command[1:] == [APIModel.OLLAMA_ALL_MODELS[1], "24"]
+    assert command[1:] == [APIModel.OLLAMA_ALL_MODELS[0], "24"]  # The installed model is listed first
     assert (env["BUILDINGS"], env["NORMAL_WINDOWS"], env["OUTPUT_ROOT"]) == ("1,18", "10%", "results/study")
 
 
@@ -327,3 +312,75 @@ def test_another_mail_server_can_be_used(project, keys, monkeypatch):
     assert menu.set_up_sender("me@example.com")
     saved = menu.notify.dotenv_values(menu.notify.ENV_FILE)
     assert (saved["SMTP_HOST"], saved["SMTP_PORT"], saved["SMTP_PASSWORD"]) == ("mail.example.com", "465", "a pass word")
+
+
+def test_a_run_that_stopped_is_offered_again(project, keys):
+    root, calls = project
+    settings = menu.Settings(models=["a:1", "b:1"], windows=[24])
+    assert menu.stopped_run() is None
+    menu.start_runs(settings)
+    assert menu.stopped_run() is None  # It finished
+    menu.save_last_run(settings, finished=False)
+    with open(menu.LAST_RUN) as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        assert menu.stopped_run() is None  # It is still running
+    calls.clear()
+    keys(ENTER)  # Yes, continue it
+    menu.offer_to_continue()
+    assert [command[1] for command, _ in calls] == ["a:1", "b:1"]
+    assert menu.stopped_run() is None
+    menu.save_last_run(settings, finished=False)
+    keys("3" + ENTER)  # Do not ask again
+    menu.offer_to_continue()
+    assert menu.stopped_run() is None and len(calls) == 2
+
+
+def test_a_stopped_or_failed_run_can_be_continued(project, monkeypatch):
+    for code in (130, 1):
+        monkeypatch.setattr(menu, "_run", lambda command, env=None: code)
+        assert menu.start_runs(menu.Settings(models=["a:1"])) == code
+        assert menu.stopped_run()[0].models == ["a:1"]
+
+
+def test_trial_runs_one_building_and_then_offers_the_full_run(project, keys):
+    root, calls = project
+    keys(ENTER + "2" + ENTER + ENTER)  # Start, try 1 building, then the full run
+    menu.run_experiment()
+    assert [command[3:] for command, _ in calls] == [["1"], []]
+    assert calls[0][1]["OUTPUT_ROOT"] == calls[1][1]["OUTPUT_ROOT"]
+
+
+def test_changes_are_kept_after_going_back(project, keys):
+    keys(DOWN * 3 + ENTER + DOWN + ENTER + CTRL_C)  # Thinking: from both to off
+    menu.run_experiment()
+    assert menu.load_settings().thinking == "off"
+
+
+def test_several_models_can_be_typed_in_the_menu(project, keys):
+    keys(SPACE + ENTER + "gemma4:12b, qwen3.6:27b" + ENTER)
+    assert menu.choose_models(["gemma4:e2b"]) == ["gemma4:e2b", "gemma4:12b", "qwen3.6:27b"]
+
+
+@pytest.mark.parametrize("width", [40, 80, 200])
+def test_options_fit_the_terminal(monkeypatch, width):
+    monkeypatch.setattr(menu.console, "width", width)
+    monkeypatch.setattr(menu.console, "height", 60)
+    choices = [menu.Choice("Results folder   " + "x" * 150, 1, description="A long explanation. " * 8),
+               menu.Choice("y" * 150, 2, disabled="running now")]
+    first, second = menu._explain(choices, numbered=True)
+    text = "".join(part for _, part in first.title)
+    label, *explanation = text.split("\n")
+    assert len(label) + 3 <= width and max(map(len, explanation)) <= width  # The pointer takes 3
+    assert len(f"   - {second.title} (running now)") <= width
+
+
+def test_results_fit_the_terminal(project, monkeypatch):
+    root, _ = project
+    run = menu.find_runs(save_run(root, model="nemotron-3-nano:30b").parent)[0]
+    scored = [(run, menu.read_scores(run), 3)]
+    for width in (70, 90, 120, 200):
+        monkeypatch.setattr(menu.console, "width", width)
+        lines = menu.console.render_lines(menu.results_table(scored), pad=False)
+        shown = "\n".join("".join(segment.text for segment in line) for line in lines)
+        assert "nemotron-3-nano:30b" in shown and "0.5000" in shown and "Failed" in shown
+        assert ("Range F1" in shown) == (width >= 120)

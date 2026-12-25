@@ -1,0 +1,113 @@
+"""Checks for the live run view, the dashboard and the tmux session."""
+
+__author__ = "Ganesh"
+__affiliation__ = "Edge Intelligence Lab, IISc"
+
+import fcntl
+import io
+import json
+import shutil
+import subprocess
+
+import pytest
+from rich.console import Console
+
+from energy_anomaly_detection import cli, dashboard, menu
+from energy_anomaly_detection.utils import tmux
+from energy_anomaly_detection.utils.run_screen import RunScreen, read_state, run_panel
+from test_menu import project, save_run  # noqa: F401
+
+STATE = {"model": "gemma4:12b", "window_size": 48, "thinking": "off", "total": 406, "done": 120, "building": 121,
+         "window_index": 45, "windows": 183, "latest": {"building": 120, "f1": 0.3412, "precision": 0.41, "recall": 0.29},
+         "mean_f1": 0.447, "answers": 3120, "failed": 3, "time_left": "3 h 10 min left, Fri 25 Dec 18:30"}
+
+
+def render(renderable, width=80, height=24):
+    console = Console(file=io.StringIO(), width=width, height=height)
+    console.print(renderable)
+    return console.file.getvalue()
+
+
+@pytest.fixture
+def results(project, monkeypatch):  # noqa: F811
+    root, _ = project
+    monkeypatch.setattr(dashboard, "read_gpus", lambda: [("GPU", "RTX 5090: 97% busy, 21/32 GB, 66°C")])
+    monkeypatch.setattr(menu, "DATA_PATH", root / "missing.csv")
+    save_run(root, "a_partial", model="half:1")
+    save_run(root, "b_finished", done=2, summary=True, model="done:1")
+    running = save_run(root, "c_running", model="gemma4:12b")
+    (running / ".live.json").write_text(json.dumps(STATE))
+    with open(running / ".run.lock", "w") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        yield root
+
+
+@pytest.mark.parametrize("width", [40, 80, 200])
+def test_run_view_shows_only_the_latest_building_at_any_width(width):
+    shown = render(run_panel(STATE), width)
+    assert "building 120" in shown and "F1 0.341" in shown and "3 failed" in shown
+    assert shown.count("Latest") == 1
+    assert max(map(len, shown.splitlines())) <= width
+
+
+def test_run_view_works_before_the_first_building():
+    assert "estimating" in render(run_panel({"model": "a:1", "window_size": 24}))
+    assert "no anomalies" in render(run_panel({**STATE, "latest": {"building": 7, "f1": None}}))
+
+
+def test_run_reports_its_state_until_it_ends(tmp_path):
+    output = io.StringIO()
+    with RunScreen(Console(file=output), tmp_path, model="a:1", total=2, done=0) as screen:
+        screen.update(done=1, latest={"building": 1, "f1": 0.5, "precision": 0.5, "recall": 0.5})
+        assert read_state(tmp_path)["done"] == 1
+    assert read_state(tmp_path) == {} and output.getvalue() == ""  # Nothing is drawn in a log file
+
+
+@pytest.mark.parametrize("width, height", [(40, 12), (60, 20), (80, 24), (100, 30), (130, 40), (220, 60)])
+def test_dashboard_fits_every_terminal(results, width, height):
+    snapshot = dashboard.Reader().read()
+    console = Console(file=io.StringIO(), width=width, height=height)
+    lines = render(dashboard.draw(snapshot, console), width, height).splitlines()
+    assert len(lines) == height and max(map(len, lines)) <= width
+    assert any("gemma4:12b" in line for line in lines) and "r new run" in lines[-1]
+    if height >= 40:
+        shown = "\n".join(lines)
+        assert "done:1" in shown and "half:1" in shown and "RTX 5090" in shown and "missing" in shown
+
+
+def test_dashboard_ranks_finished_runs_first(results):
+    snapshot = dashboard.Reader().read()
+    assert [run.config["model"] for run, _, _ in snapshot.scores][0] == "done:1"
+    assert [run.config["model"] for run in snapshot.stopped] == ["half:1"]
+    assert snapshot.running[0]["window_index"] == 45
+
+
+def test_help_covers_every_command_and_typos_get_a_suggestion(capsys):
+    cli.main(["--help"])
+    shown = capsys.readouterr().out
+    for name in ("setup", *cli.MENU_SECTIONS, *cli.DESCRIPTIONS):
+        assert name in shown
+    assert cli.main(["progres"]) == 2
+    assert "./start.sh progress" in capsys.readouterr().err
+
+
+def test_menu_opens_without_tmux_when_it_cannot_be_used(monkeypatch):
+    for name in ("TMUX", "STY", "ENERGY_NO_TMUX"):
+        monkeypatch.delenv(name, raising=False)
+    monkeypatch.setattr(tmux.shutil, "which", lambda name: None)
+    assert tmux.open_session("menu") is None
+    monkeypatch.setattr(tmux.shutil, "which", lambda name: "/usr/bin/tmux")
+    monkeypatch.setenv("TMUX", "/tmp/x,1,0")  # Never one tmux inside another
+    assert tmux.open_session("menu") is None
+
+
+@pytest.mark.skipif(not shutil.which("tmux"), reason="tmux is not installed")
+def test_tmux_settings_are_accepted(tmp_path):
+    command = ["tmux", "-S", str(tmp_path / "socket"), "-f", str(tmux.PROJECT_ROOT / "scripts" / "tmux.conf")]
+    try:
+        subprocess.run([*command, "new-session", "-d", "sleep 30"], check=True, timeout=10)
+        checked = subprocess.run([*command, "source-file", command[-1]], capture_output=True, text=True, timeout=10)
+        assert (checked.returncode, checked.stdout + checked.stderr) == (0, "")
+        assert subprocess.check_output([*command, "show", "-gv", "mouse"], text=True).strip() == "on"
+    finally:
+        subprocess.run([*command, "kill-server"], capture_output=True)
