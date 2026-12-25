@@ -1211,6 +1211,8 @@ def main():
             parser.error('--prompt-profile meter_indices_v1 requires --prompt-technique base')
         if selected_features:
             parser.error('--prompt-profile meter_indices_v1 uses meter readings only; set --features none')
+        if args.num_few_shot:
+            parser.error('--prompt-profile meter_indices_v1 is zero-shot; set --num-few-shot 0')
     
     # Validate prompt technique
     if not PromptRegistry.validate_technique(args.prompt_technique):
