@@ -10,11 +10,11 @@
 #   4. Prompt × Feature Matrix (selected combos)
 #   5. DL-LLM Comparison (last 30% data, all buildings)
 #
-# MODELS (All Ollama):
-#   - Text: qwen2.5:14b, llama3:8b, mistral:7b, falcon3, mistral-small, qwen2-math
-#   - Reasoning: deepseek-r1:14b, deepseek-r1:8b, phi4-reasoning:14b
-#   - Multimodal: qwen2.5vl:32b, llama3.2-vision:11b, gemma3:27b
-#   - Large: qwen2.5:32b
+# MODELS (Ollama):
+#   - Text: qwen3.8:latest, gemma4:12b, llama3.1:8b
+#   - Reasoning: qwen3.8:latest, gpt-oss:20b, deepseek-r1:32b
+#   - Multimodal: qwen3.8:latest, gemma4:12b, qwen3-vl:8b
+#   - Large: qwen4:35b-a3b, gemma4:26b
 #
 # TOP 5 BUILDINGS: 1189, 1110, 1319, 1258, 439
 
@@ -61,33 +61,30 @@ REASONING_VARIANTS=("universal" "compact" "structured")
 
 # Text models (use base, chain_of_thought, few_shot prompts)
 TEXT_MODELS=(
-    "qwen2.5:14b"
+    "qwen3.8:latest"
+    "gemma4:12b"
+    "llama3.1:8b"
     "llama3:8b"
-    "llama3.2:latest"
-    "mistral:7b"
-    "falcon3:latest"
-    "mistral-small:latest"
-    "qwen2-math:latest"
-    "gpt-oss:20b"
-    "chevalblanc/gpt-4o-mini:latest"
 )
 
 # Reasoning models (use reasoning prompts)
 REASONING_MODELS=(
-    "deepseek-r1:14b"
-    "phi4-reasoning:14b"
+    "qwen3.8:latest"
+    "gpt-oss:20b"
+    "deepseek-r1:32b"
 )
 
 # Multimodal models (use multimodal prompts)
 MULTIMODAL_MODELS=(
-    "llama3.2-vision:11b"
-    "gemma3:27b"
-    "gemma3:12b"
+    "qwen3.8:latest"
+    "gemma4:12b"
+    "qwen3-vl:8b"
 )
 
 # Large models (use base prompts, need more VRAM)
 LARGE_MODELS=(
-    "qwen2.5:32b"
+    "qwen4:35b-a3b"
+    "gemma4:26b"
 )
 
 # LOGGING

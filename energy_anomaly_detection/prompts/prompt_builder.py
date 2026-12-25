@@ -221,12 +221,13 @@ Engineered Features (GTE):
         window_size: int,
         prompt_technique: str,
         num_few_shot: int = 0,
-        include_explanation: bool = True
+        include_explanation: bool = True,
+        prompt_profile: str = "standard"
     ) -> str:
         """Compute a cache key for the prompt."""
         readings_hash = hashlib.sha1(str(meter_readings).encode()).hexdigest()[:16]
         categories_key = ",".join(sorted(selected_categories))
-        return f"{building_id}:{readings_hash}:{window_size}:{prompt_technique}:{categories_key}:{num_few_shot}:{include_explanation}"
+        return f"{building_id}:{readings_hash}:{window_size}:{prompt_technique}:{categories_key}:{num_few_shot}:{include_explanation}:{prompt_profile}"
     
     # MAIN BUILD METHODS
     
@@ -241,7 +242,8 @@ Engineered Features (GTE):
         prompt_technique: str = "base",
         num_few_shot: int = 0,
         include_explanation: bool = True,
-        reasoning_variant: str = "universal"
+        reasoning_variant: str = "universal",
+        prompt_profile: str = "standard"
     ) -> str:
         """
         Build a prompt with selected feature categories.
@@ -268,7 +270,8 @@ Engineered Features (GTE):
         # Check cache (include include_explanation in key since prompts differ)
         cache_key = self._compute_cache_key(
             building_id, meter_readings, selected_categories,
-            window_size, prompt_technique, num_few_shot, include_explanation
+            window_size, prompt_technique, num_few_shot, include_explanation,
+            prompt_profile
         )
         cached = self._cache_get(cache_key)
         if cached is not None:
@@ -320,16 +323,51 @@ Engineered Features (GTE):
                 feature_context, few_shot_section, feature_data, num_few_shot
             )
         else:  # base
-            prompt = self._build_base_prompt(
-                building_id, window_size, formatted_readings, feature_context, feature_data,
-                include_explanation=include_explanation,
-                meter_readings=meter_readings,
-                selected_categories=selected_categories
-            )
+            if prompt_profile == "meter_indices_v1":
+                prompt = self._build_meter_indices_prompt(meter_readings, include_explanation)
+            else:
+                prompt = self._build_base_prompt(
+                    building_id, window_size, formatted_readings, feature_context, feature_data,
+                    include_explanation=include_explanation,
+                    meter_readings=meter_readings,
+                    selected_categories=selected_categories
+                )
         
         # Cache and return
         self._cache_put(cache_key, prompt)
         return prompt
+
+    def _build_meter_indices_prompt(
+        self,
+        meter_readings: List[float],
+        include_explanation: bool,
+    ) -> str:
+        """Render the isolated meter-only sparse-index experiment prompt."""
+        if not self.loader:
+            raise RuntimeError("Experimental prompt profiles require the YAML prompt loader")
+        profile = self.loader.get_experimental_prompt("meter_indices_v1")
+        indexed_readings = ", ".join(
+            f"{index}:{float(value):g}" for index, value in enumerate(meter_readings)
+        )
+        if include_explanation:
+            explanation_instruction = (
+                'Also include an "explanations" list with one short reason for '
+                'each reported index. Do not explain normal readings.'
+            )
+            output_example = (
+                '{"anomaly_indices": [3, 17], "explanations": '
+                '[{"index": 3, "reason": "Brief reason"}, '
+                '{"index": 17, "reason": "Brief reason"}]}'
+            )
+        else:
+            explanation_instruction = 'Do not include explanations.'
+            output_example = '{"anomaly_indices": [3, 17]}'
+        return profile["template"].format(
+            last_index=max(0, len(meter_readings) - 1),
+            indexed_readings=indexed_readings,
+            explanation_instruction=explanation_instruction,
+            output_example=output_example,
+        )
     
     def _build_feature_context(
         self,

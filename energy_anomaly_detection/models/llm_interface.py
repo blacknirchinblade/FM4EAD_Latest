@@ -31,6 +31,8 @@ from ..schemas.response_schemas import AnomalyPrediction, LLMResponseMetadata, A
 REASONING_MODELS = [
     'deepseek-r1',
     'phi4-reasoning',
+    'gpt-oss',
+    'qwen3',
     'qwq',  # Qwen's reasoning model
     'o1',   # OpenAI's reasoning model (if used via API)
 ]
@@ -237,7 +239,7 @@ class LLMInterface:
                 all_responses.append(response_debug)
                 
                 # Check if response contains valid anomaly predictions
-                if self._contains_valid_predictions(response.get('content', '')):
+                if self._contains_valid_predictions(response.get('content', ''), expected_length):
                     successful_response = response
                     successful_response['inference_time'] = time.time() - start_time
                     successful_response['generation_time'] = total_generation_time
@@ -320,6 +322,16 @@ class LLMInterface:
     
     def _apply_retry_strategy(self, prompt: str, attempt: int) -> str:
         """Apply different strategies based on retry attempt"""
+        if '"anomaly_indices"' in prompt:
+            if attempt == 0:
+                return prompt
+            return prompt + (
+                "\n\nFORMAT REMINDER: Return only valid JSON with an "
+                '"anomaly_indices" list of zero-based integer positions from '
+                "0 to the final input index. Use [] when no anomalies are found. "
+                "Do not output a full binary array or explanations unless requested."
+            )
+
         if attempt == 0:
             return prompt  # Original prompt
         
@@ -349,7 +361,7 @@ class LLMInterface:
             
             return prompt + f"\n\nEXAMPLE OUTPUT FORMAT:\n{{\"building_{building_id}_status\": {example_list}}}\n\nIMPORTANT:\n- Copy EXACTLY this format\n- Replace values with your predictions\n- Keep list length EXACTLY {window_size}\n- ONLY output the JSON - NO other text"
     
-    def _contains_valid_predictions(self, text: str) -> bool:
+    def _contains_valid_predictions(self, text: str, expected_length: Optional[int] = None) -> bool:
         """Check if response contains valid prediction structure
         
         Logs detailed information about what was found for debugging.
@@ -364,6 +376,17 @@ class LLMInterface:
             if answer_text != text:
                 self.logger.debug(f" Using extracted answer from reasoning model for validation")
                 text = answer_text
+
+        parsed = self._extract_and_clean_json(text)
+        if isinstance(parsed, dict) and "anomaly_indices" in parsed:
+            indices = parsed["anomaly_indices"]
+            return isinstance(indices, list) and all(
+                isinstance(index, int)
+                and not isinstance(index, bool)
+                and index >= 0
+                and (expected_length is None or index < expected_length)
+                for index in indices
+            )
         
         # Try multiple extraction strategies
         extraction_strategies = [
@@ -390,20 +413,32 @@ class LLMInterface:
         self.logger.debug(f" No valid predictions found in response ({len(text)} chars)")
         return False
     
-    def _extract_json_object(self, text: str) -> Optional[List[int]]:
+    def _extract_json_object(
+        self, text: str, expected_length: Optional[int] = None
+    ) -> Optional[List[int]]:
         """Extract predictions from JSON object"""
         try:
             # Handle markdown code blocks first
             text = self._remove_markdown_code_blocks(text)
-            
-            # Find JSON object in text
-            json_match = re.search(r'\{[^{}]*\}', text)
-            if not json_match:
+
+            parsed = self._extract_and_clean_json(text)
+            if not isinstance(parsed, dict):
                 return None
             
-            json_str = json_match.group()
-            parsed = json.loads(json_str)
-            
+            if isinstance(parsed.get("anomaly_indices"), list):
+                indices = parsed["anomaly_indices"]
+                if expected_length is None:
+                    return None
+                if all(
+                    isinstance(index, int)
+                    and not isinstance(index, bool)
+                    and 0 <= index < expected_length
+                    for index in indices
+                ):
+                    anomaly_positions = set(indices)
+                    return [1 if i in anomaly_positions else 0 for i in range(expected_length)]
+                return None
+
             # Try to find prediction key
             for key in parsed.keys():
                 if isinstance(key, str) and ('status' in key.lower() or 'prediction' in key.lower()):
@@ -1089,6 +1124,7 @@ ERROR DETECTED: Your response could not be parsed successfully.
         
         # Try different key patterns
         key_patterns = [
+            "anomaly_indices",
             f"building_{building_id}_status",
             f"building_{building_id}",
             "status",
@@ -1100,6 +1136,23 @@ ERROR DETECTED: Your response could not be parsed successfully.
             if key in json_data:
                 value = json_data[key]
                 self.logger.debug(f" Found key '{key}' with value type: {type(value).__name__}")
+
+                if key == "anomaly_indices":
+                    if not isinstance(value, list):
+                        return None
+                    if any(
+                        isinstance(index, bool)
+                        or not isinstance(index, int)
+                        or index < 0
+                        or index >= expected_length
+                        for index in value
+                    ):
+                        self.logger.debug("Sparse anomaly indices contain invalid positions")
+                        return None
+                    predictions = [0] * expected_length
+                    for index in set(value):
+                        predictions[index] = 1
+                    return predictions
                 
                 if isinstance(value, list):
                     self.logger.debug(f" List has {len(value)} items")

@@ -29,6 +29,7 @@ Set provider credentials in a local `.env` file. Keep that file private. Local O
 ./start.sh experiment screen -- --quick
 ./start.sh experiment ablation -- --quick
 ./start.sh experiment single -- --building 1189 --model llama3:8b
+./start.sh experiment single -- --building 1 --model qwen3.8:latest --features none --prompt-profile meter_indices_v1 --no-explanation
 ./start.sh experiment validate -- --help
 ./start.sh commands                         # Browse workflow descriptions
 ./start.sh menu                             # Guided interactive workflow picker
@@ -55,6 +56,7 @@ energy_anomaly_detection/       installable package
   data/                         data loading, filtering, and feature selection
   prompts/                      prompt code and bundled YAML templates
     templates/                  zero-shot, reasoning, and feature prompt data
+    experiments/                versioned research prompt profiles
   models/                       LLM provider adapters
   evaluation/                   anomaly metrics and evaluation
   schemas/                      response validation
@@ -71,6 +73,12 @@ logs/                           local runtime logs (not tracked)
 ```
 
 Generated datasets and splits are stored under ignored `data/derived/` and `data/splits/`.
+
+The `meter_indices_v1` profile tests meter-only input with sparse anomaly-index
+output. See [its experiment notes](energy_anomaly_detection/prompts/experiments/meter_indices_v1/README.md)
+for the protocol and comparison metrics. Ollama model categories include text,
+reasoning, lightweight, and multimodal models. Run
+`./start.sh experiment single -- --list-models` to inspect the configured names.
 
 Experiment results are written to the output path selected by each runner. The old local validation smoke outputs were cleared; future validation and experiment results are retained under their configured output paths. Keep research results with the research record; do not commit credentials or generated caches.
 

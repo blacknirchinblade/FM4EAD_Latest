@@ -111,36 +111,47 @@ class APIModel(LLMInterface):
         OPENROUTER_MOE_REASONING_MODELS
     )
     
-    # OLLAMA LOCAL MODELS
+    # OLLAMA MODEL CATEGORIES
     OLLAMA_TEXT_MODELS = [
-        "mistral:7b",
-        "qwen2.5:14b",
-        "granite3.3:latest",
-        "phi3:14b",
-        "gemma3:27b",
-        "qwen2.5:32b",
-        "llava:34b",
+        "qwen3.8:latest",
+        "gemma4:12b",
+        "llama3.1:8b",
+        "llama3:8b",
     ]
-    
-    OLLAMA_MULTIMODAL_MODELS = [
-        "qwen2.5vl:32b",
-        "llama3.2-vision:11b",
-        "qwen3-vl:30b",
-        "qwen3-vl:32b",
-        "llama3.2-vision:latest",
-    ]
-    
-    OLLAMA_MOE_REASONING_MODELS = [
-        "deepseek-r1:14b",
-        "phi4-reasoning:14b",
+
+    OLLAMA_REASONING_MODELS = [
+        "qwen3.8:latest",
+        "gpt-oss:20b",
         "deepseek-r1:32b",
     ]
+
+    OLLAMA_LIGHTWEIGHT_MODELS = [
+        "gemma4:e2b",
+        "gemma4:e4b",
+        "llama3.2:3b",
+    ]
+
+    OLLAMA_MULTIMODAL_MODELS = [
+        "qwen3.8:latest",
+        "gemma4:12b",
+        "qwen3-vl:8b",
+    ]
+
+    OLLAMA_LARGE_MODELS = [
+        "qwen4:35b-a3b",
+        "gemma4:26b",
+    ]
+
+    # Backward-compatible name used by older experiment scripts.
+    OLLAMA_MOE_REASONING_MODELS = OLLAMA_REASONING_MODELS
     
-    OLLAMA_ALL_MODELS = (
+    OLLAMA_ALL_MODELS = list(dict.fromkeys(
         OLLAMA_TEXT_MODELS + 
         OLLAMA_MULTIMODAL_MODELS + 
-        OLLAMA_MOE_REASONING_MODELS
-    )
+        OLLAMA_REASONING_MODELS +
+        OLLAMA_LIGHTWEIGHT_MODELS +
+        OLLAMA_LARGE_MODELS
+    ))
     
     # GEMINI PREMIUM MODELS
     GEMINI_MODELS = [
@@ -177,8 +188,12 @@ class APIModel(LLMInterface):
                 models['ollama'] = cls.OLLAMA_TEXT_MODELS
             elif model_type == 'multimodal':
                 models['ollama'] = cls.OLLAMA_MULTIMODAL_MODELS
-            elif model_type == 'moe_reasoning':
-                models['ollama'] = cls.OLLAMA_MOE_REASONING_MODELS
+            elif model_type in {'reasoning', 'moe_reasoning'}:
+                models['ollama'] = cls.OLLAMA_REASONING_MODELS
+            elif model_type == 'lightweight':
+                models['ollama'] = cls.OLLAMA_LIGHTWEIGHT_MODELS
+            elif model_type == 'large':
+                models['ollama'] = cls.OLLAMA_LARGE_MODELS
                 
         if provider is None or provider == 'gemini':
             models['gemini'] = cls.GEMINI_MODELS

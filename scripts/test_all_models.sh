@@ -36,31 +36,36 @@ echo ""
 
 # Standard Text Models (Ollama)
 TEXT_MODELS=(
-    "qwen2.5:14b"
+    "qwen3.8:latest"
+    "gemma4:12b"
+    "llama3.1:8b"
     "llama3:8b"
-    "mistral:7b"
-    "falcon3:latest"
-    "mistral-small:latest"
-    "qwen2-math:latest"
 )
 
 # Reasoning Models (Ollama) - use reasoning prompts
 REASONING_MODELS=(
-    "deepseek-r1:14b"
-    "deepseek-r1:8b"
-    "phi4-reasoning:14b"
+    "qwen3.8:latest"
+    "gpt-oss:20b"
+    "deepseek-r1:32b"
 )
 
 # Multimodal Models (Ollama) - require multimodal prompts
 MULTIMODAL_MODELS=(
-    "qwen2.5vl:32b"
-    "llama3.2-vision:11b"
-    "gemma3:27b"
+    "gemma4:12b"
+    "qwen3.8:latest"
+    "qwen3-vl:8b"
 )
 
 # Large Models (Ollama) - need more VRAM
 LARGE_MODELS=(
-    "qwen2.5:32b"
+    "qwen4:35b-a3b"
+    "gemma4:26b"
+)
+
+LIGHTWEIGHT_MODELS=(
+    "gemma4:e2b"
+    "gemma4:e4b"
+    "llama3.2:3b"
 )
 
 # TEST FUNCTIONS
@@ -152,6 +157,14 @@ echo "╚═══════════════════════�
 echo ""
 
 for model in "${LARGE_MODELS[@]}"; do
+    test_ollama_model "$model" "base" || true
+done
+
+echo ""
+echo "PHASE 5: LIGHTWEIGHT MODELS"
+echo ""
+
+for model in "${LIGHTWEIGHT_MODELS[@]}"; do
     test_ollama_model "$model" "base" || true
 done
 
