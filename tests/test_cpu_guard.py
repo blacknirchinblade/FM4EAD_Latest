@@ -1,0 +1,181 @@
+"""Checks for finding and avoiding faulty CPU cores."""
+
+__author__ = "Ganesh"
+__affiliation__ = "Edge Intelligence Lab, IISc"
+
+import os
+import subprocess
+import sys
+import time
+from collections import Counter
+from pathlib import Path
+
+import pytest
+
+from energy_anomaly_detection import computer_check, menu
+from energy_anomaly_detection.utils import cpu_guard
+from test_menu import DOWN, ENTER, keys, project  # noqa: F401
+
+BEFORE_START = computer_check.before_start  # The project fixture replaces it
+SEGFAULT = "Dec 25 19:19:23 host kernel: {}[50]: segfault at 8 ip 00 sp 00 error 4 in x[3,5+a] likely on CPU {} (core 1, socket 0)\n"
+
+
+class Computer:
+    """Eight cores with two CPU numbers each; 8 and 10 are the fastest."""
+
+    def __init__(self):
+        self.answers, self.log, self.tries, self.allowed = {}, "", Counter(), set(range(16))
+
+    def try_cpu(self, cpu):
+        self.tries[cpu] += 1
+        answer = self.answers.get(cpu, "same")
+        return answer(self.tries[cpu]) if callable(answer) else answer
+
+
+@pytest.fixture
+def computer(monkeypatch):
+    fake = Computer()
+    monkeypatch.setattr(cpu_guard, "all_cpus", lambda: set(range(16)))
+    monkeypatch.setattr(cpu_guard, "same_core", lambda cpu: frozenset({cpu // 2 * 2, cpu // 2 * 2 + 1}))
+    monkeypatch.setattr(cpu_guard, "_speed", lambda cpu: 6000 if cpu in (8, 10) else 5700)
+    monkeypatch.setattr(cpu_guard, "_try_cpu", fake.try_cpu)
+    monkeypatch.setattr(cpu_guard, "_read_log", lambda since: fake.log)
+    monkeypatch.setattr(os, "sched_getaffinity", lambda process: set(fake.allowed))
+    monkeypatch.setattr(os, "sched_setaffinity", lambda process, cpus: setattr(fake, "allowed", set(cpus)))
+    return fake
+
+
+def test_cpu_lists():
+    assert cpu_guard.parse_cpus("0-3,8\n") == cpu_guard.parse_cpus("0-3 8") == {0, 1, 2, 3, 8}
+    assert cpu_guard.format_cpus({2, 3, 4, 7, 12, 13}) == "2-4,7,12-13" and cpu_guard.format_cpus([]) == ""
+
+
+def test_a_good_computer_uses_every_core(computer):
+    assert cpu_guard.check() == (set(), True)
+    assert computer.allowed == set(range(16)) and (cpu_guard.state_folder() / "good_cpus").read_text() == ""
+    assert computer.tries[8] > computer.tries[0] > 0 and computer.tries[9]
+
+
+@pytest.mark.parametrize("cpu, answer", [(8, "CPU 8 crashed"), (8, "CPU 8 hung"), (2, "wrong number"), (5, "wrong number"),
+                                         (8, lambda number: "CPU 8 crashed" if number == 15 else "same")])
+def test_a_faulty_core_is_avoided_with_both_its_numbers(computer, cpu, answer):
+    computer.answers[cpu] = answer
+    bad = {cpu // 2 * 2, cpu // 2 * 2 + 1}
+    assert cpu_guard.check() == (bad, True)
+    assert computer.allowed == set(range(16)) - bad
+    assert cpu_guard.parse_cpus((cpu_guard.state_folder() / "good_cpus").read_text()) == computer.allowed
+
+
+def test_a_known_faulty_core_stays_avoided_until_a_repair(computer):
+    cpu_guard.save_state(bad=[8, 9])
+    computer.allowed = set(range(4, 12))  # A limit set by the user is kept
+    assert cpu_guard.apply_limit() == {8, 9} and computer.allowed == {4, 5, 6, 7, 10, 11}
+    assert cpu_guard.check() == ({8, 9}, True) and not computer.tries[8]
+    cpu_guard.forget()
+    assert cpu_guard.bad_cpus() == set() and computer.allowed == set(range(16))
+
+
+def test_all_cores_can_be_forced(computer, monkeypatch):
+    cpu_guard.save_state(bad=[8, 9])
+    monkeypatch.setenv("ENERGY_ALL_CPUS", "1")
+    assert cpu_guard.apply_limit() == set() and computer.allowed == set(range(16))
+
+
+def test_errors_everywhere_do_not_switch_off_cores(computer):
+    computer.answers = {cpu: f"CPU {cpu} crashed" for cpu in range(16)}
+    assert cpu_guard.check() == (set(), False) and computer.allowed == set(range(16))
+
+
+def test_cpus_that_may_not_be_used_are_not_faulty(computer):
+    computer.answers = {0: None, 1: None}
+    assert cpu_guard.check() == (set(), True)
+
+
+@pytest.mark.parametrize("crashes, bad", [
+    ([8, 9, 8], {8, 9}),                 # One core again and again
+    ([8, 8, 9, 10], {8, 9, 10, 11}),     # A second core on a computer with a faulty one
+    ([8, 8], set()),                     # Too few to be sure
+    ([0, 2, 4, 6, 8, 10, 12, 14] * 3, set()),  # A program error crashes anywhere
+])
+def test_the_log_shows_faults_that_tests_miss(computer, crashes, bad):
+    computer.log = "".join(SEGFAULT.format("python3", cpu) for cpu in crashes) + SEGFAULT.format("firefox", 4) * 9
+    assert cpu_guard.check() == (bad, True)
+
+
+def test_state_that_cannot_be_read_is_ignored():
+    path = cpu_guard.state_folder() / "cpu_check.json"
+    path.parent.mkdir(parents=True)
+    for text in ("{", "[]", '{"bad": ["x"]}', '{"bad": null}'):
+        path.write_text(text)
+        assert cpu_guard.bad_cpus() == set()
+
+
+def _script(tmp_path, text):
+    path = tmp_path / "script.py"
+    path.write_text("from energy_anomaly_detection.utils import cpu_guard\n" + text)
+    return [sys.executable, str(path)]
+
+
+@pytest.mark.parametrize("text, code, tested", [
+    ("cpu_guard.mark_started()", 0, 0),
+    ("raise TypeError", 1, 1),                               # Crashed while loading
+    ("cpu_guard.mark_started(); raise TypeError", 1, 0),     # An ordinary error later on
+    ("cpu_guard.mark_started(); import os; os.abort()", -6, 1),
+    ("raise SystemExit(2)", 2, 0),
+    ("while True: pass", -9, 1),                             # Hangs while loading
+    ("cpu_guard.mark_started(); import time; time.sleep(3)", 0, 0),  # Slow, but started
+])
+def test_a_program_is_watched_while_it_starts(tmp_path, monkeypatch, text, code, tested):
+    calls = []
+    monkeypatch.setattr(cpu_guard, "START_SECONDS", 2)
+    monkeypatch.setattr(cpu_guard, "after_crash", lambda: calls.append(1))
+    environment = {**os.environ, "PYTHONPATH": str(Path(cpu_guard.__file__).parents[2])}
+    assert cpu_guard.run_watched(_script(tmp_path, text), env=environment, stderr=subprocess.DEVNULL) == code
+    assert len(calls) == tested
+
+
+def test_after_a_crash_the_next_attempt_avoids_the_core(computer, capfd):
+    computer.answers[8] = "CPU 8 crashed"
+    cpu_guard.after_crash()
+    assert computer.allowed == set(range(16)) - {8, 9} and "CPUs 8-9 are not used" in capfd.readouterr().out
+    computer.tries.clear()
+    computer.log = SEGFAULT.format("python3", 2)
+    cpu_guard.after_crash()  # Tested just now: only the log is read
+    assert not computer.tries and cpu_guard.bad_cpus() == {2, 3, 8, 9}
+
+
+def test_the_menu_tests_once_a_week_and_can_limit_ollama(computer, project, keys, monkeypatch):  # noqa: F811
+    commands = []
+    monkeypatch.setattr(computer_check, "_set_ollama", commands.append)
+    monkeypatch.setattr(computer_check, "_ollama_cpus", lambda: set())
+    computer.answers[8] = "CPU 8 crashed"
+    keys(ENTER)
+    assert BEFORE_START(menu.Settings()) and not commands and computer.tries[0]
+    computer.tries.clear()
+    assert BEFORE_START(menu.Settings()) and not computer.tries  # Neither tested nor asked again
+    cpu_guard.save_state(time=time.time() - 8 * 86400, ollama_declined=None)
+    keys(DOWN + ENTER)
+    assert BEFORE_START(menu.Settings()) and commands == ["0-7,10-15"] and computer.tries[0]
+
+
+def test_many_faulty_cores_are_reported_before_a_run(computer, project, keys, monkeypatch):  # noqa: F811
+    monkeypatch.setattr(computer_check, "_ollama_cpus", lambda: None)
+    computer.answers = {cpu: f"CPU {cpu} crashed" for cpu in range(16)}
+    keys(ENTER)
+    assert not BEFORE_START(menu.Settings())
+
+
+def test_start_script_uses_only_the_good_cores(tmp_path):
+    """Checked with the real start.sh and a stand-in for uv."""
+    cpus = sorted(os.sched_getaffinity(0))
+    if len(cpus) < 2 or cpu_guard.all_cpus() != set(cpus):
+        pytest.skip("needs every CPU of this computer")
+    (tmp_path / "bin").mkdir()
+    (tmp_path / "bin" / "uv").write_text('#!/bin/sh\nexec taskset -pc $$\n')
+    (tmp_path / "bin" / "uv").chmod(0o755)
+    cpu_guard.save_state(bad=[cpus[0]])
+    environment = {**os.environ, "PATH": f"{tmp_path / 'bin'}:{os.environ['PATH']}"}
+    start = Path(cpu_guard.__file__).parents[2] / "start.sh"
+    for extra, expected in (({}, set(cpus[1:])), ({"ENERGY_ALL_CPUS": "1"}, set(cpus))):
+        shown = subprocess.run([str(start), "x"], env={**environment, **extra}, capture_output=True, text=True).stdout
+        assert cpu_guard.parse_cpus(shown.splitlines()[-1].split(": ")[1]) == expected

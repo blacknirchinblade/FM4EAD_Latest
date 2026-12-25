@@ -1,17 +1,15 @@
-"""Checks for finding wrong saved results and faulty CPU cores."""
+"""Checks for finding wrong saved results."""
 
 __author__ = "Ganesh"
 __affiliation__ = "Edge Intelligence Lab, IISc"
 
-import json
 import re
-import time
 
 import pandas as pd
 import pytest
 
-from energy_anomaly_detection import cleanup, computer_check, menu, result_check
-from test_menu import ENTER, DOWN, keys, project  # noqa: F401
+from energy_anomaly_detection import cleanup, menu, result_check
+from test_menu import project  # noqa: F401
 from test_resume_all_buildings import FakeModel, workspace  # noqa: F401
 
 LABELS = {building: [int(hour % 24 == 3) for hour in range(48)] for building in (1, 2, 3)}
@@ -70,45 +68,3 @@ def test_wrong_buildings_are_kept_and_run_again(saved, monkeypatch, workspace): 
     workspace[1](model, "--resume")
     assert model.calls == 2 and saved().finished  # Only the wrong building
     assert result_check.check_run(saved(), LABELS) == []
-
-
-@pytest.fixture
-def cores(monkeypatch, project):  # noqa: F811
-    """Eight cores, of which 5 calculates wrongly and 6 crashes."""
-    limits = []
-    monkeypatch.setattr(computer_check.os, "sched_getaffinity", lambda process: set(range(8)))
-    monkeypatch.setattr(computer_check.os, "sched_setaffinity", lambda process, chosen: limits.append(chosen))
-    monkeypatch.setattr(computer_check, "_try_core", lambda core: {5: "other", 6: "crashed"}.get(core, "same"))
-    return limits
-
-
-def test_faulty_cores_are_found_and_can_be_avoided(cores, keys):  # noqa: F811
-    assert [core for core, count in computer_check.check_cores().items() if count] == [5, 6]
-    for pressed, starts, limited in ((ENTER + ENTER, False, []), (ENTER + DOWN + ENTER, True, [{0, 1, 2, 3, 4, 7}]),
-                                     (DOWN + ENTER, True, [])):
-        cores.clear()
-        keys(pressed)
-        assert REAL_QUESTION(menu.Settings()) is starts
-        assert cores == limited
-
-
-def test_the_check_is_asked_again_after_a_crash(project):  # noqa: F811
-    root, _ = project
-    settings = menu.Settings(output_root="results/study")
-    assert not computer_check.recently_passed(settings)
-    computer_check.save_check({0: 0})
-    assert computer_check.recently_passed(settings)
-    time.sleep(0.02)
-    (root / "results" / "study").mkdir()
-    (root / "results" / "study" / "restarts.log").write_text("crash")
-    assert not computer_check.recently_passed(settings)
-    computer_check.save_check({0: 0, 1: 2})
-    assert not computer_check.recently_passed(menu.Settings(output_root="results/other"))
-
-
-REAL_QUESTION = computer_check.before_start  # The project fixture replaces it
-
-
-def test_check_state_is_plain_data(project):  # noqa: F811
-    computer_check.save_check({0: 0, 3: 1})
-    assert json.loads((menu.RESULTS_ROOT / ".computer_check.json").read_text())["failed"] == [3]

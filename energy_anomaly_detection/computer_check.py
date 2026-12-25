@@ -1,131 +1,123 @@
-"""Find CPU cores that calculate wrongly, before a long experiment depends on them."""
+"""Ask about, show and apply the CPU check in the menu."""
 
 from __future__ import annotations
 
 __author__ = "Ganesh"
 __affiliation__ = "Edge Intelligence Lab, IISc"
 
-import json
-import os
 import subprocess
-import sys
 import time
-from collections import Counter
-from concurrent.futures import ThreadPoolExecutor
-from pathlib import Path
 
 from questionary import Choice
 
 from energy_anomaly_detection import menu
 from energy_anomaly_detection.menu import Settings, console
+from energy_anomaly_detection.utils import cpu_guard
 
 VALID_DAYS = 7
-# Loads the same libraries as an experiment, then calculates; every correct core prints the same text
-WORK = """
-import os, sys, hashlib
-os.sched_setaffinity(0, {int(sys.argv[1])})
-os.environ["OPENBLAS_NUM_THREADS"] = "1"
-import numpy, sklearn.metrics
-numbers = [(i * 7919) % 10007 for i in range(60000)]
-words = sorted(str(n) for n in numbers)
-total = 0
-for i, n in enumerate(numbers):
-    total = (total * 31 + n * i) % 1000000007
-grid = numpy.arange(90000, dtype=numpy.int64).reshape(300, 300) % 97
-print(hashlib.sha256(repr((total, words[::97], int((grid @ grid).sum()))).encode()).hexdigest())
-"""
+REPAIR = ("  In the BIOS, turn off overclocking and XMP or EXPO, choose the Intel default settings on an Intel CPU,\n"
+          "  and install the latest BIOS. If errors remain, the CPU or memory needs to be replaced.")
 
 
-def _try_core(core: int) -> str:
-    try:
-        result = subprocess.run([sys.executable, "-c", WORK, str(core)], capture_output=True, text=True, timeout=120)
-        return result.stdout.strip() if result.returncode == 0 else f"crashed on core {core}"
-    except subprocess.TimeoutExpired:
-        return f"no answer from core {core}"
+def recently_checked() -> bool:
+    return time.time() - cpu_guard.read_state().get("time", 0) < VALID_DAYS * 86400
 
 
-def check_cores() -> dict[int, int]:
-    """Return {core: failed tries}. Cores are tried one at a time at full speed, then twice all together."""
-    cores = sorted(os.sched_getaffinity(0))
-    outputs: list[tuple[int, str]] = []
-    with console.status("Checking the CPU") as status:
-        for number, core in enumerate(cores, 1):
-            status.update(f"Checking CPU core {number} of {len(cores)}")
-            outputs.append((core, _try_core(core)))
-        status.update("Checking all CPU cores together")
-        with ThreadPoolExecutor(len(cores)) as pool:
-            for _ in range(2):
-                outputs += zip(cores, pool.map(_try_core, cores))
-    expected = Counter(output for _, output in outputs).most_common(1)[0][0]
-    failed = Counter(core for core, output in outputs if output != expected)
-    return {core: failed[core] for core in cores}
-
-
-def _file() -> Path:
-    return menu.RESULTS_ROOT / ".computer_check.json"
-
-
-def save_check(failed: dict[int, int]) -> None:
-    _file().parent.mkdir(parents=True, exist_ok=True)
-    _file().write_text(json.dumps({"time": time.time(), "failed": [core for core, count in failed.items() if count]}))
-
-
-def recently_passed(settings: Settings) -> bool:
-    """Trust a passed check for a week, unless a run crashed after it."""
-    saved = menu._read_json(_file())
-    if not isinstance(saved, dict) or saved.get("failed") or time.time() - saved.get("time", 0) > VALID_DAYS * 86400:
-        return False
-    try:
-        return (menu.PROJECT_ROOT / settings.output_root / "restarts.log").stat().st_mtime < saved["time"]
-    except OSError:
-        return True
-
-
-def run_check() -> list[int]:
-    """Check the CPU, show the outcome and return the cores that failed."""
+def run_check() -> bool:
+    """Test the CPU, show the outcome and return whether enough good cores remain."""
     if any(run.running for run in menu.all_runs()):
-        console.print("[yellow]An experiment is running, so the check may slow it down for a minute.[/yellow]")
-    failed = check_cores()
-    save_check(failed)
-    bad = [core for core, count in failed.items() if count]
-    if not bad:
-        console.print(f"[green]✓[/green] CPU checked: all {len(failed)} cores gave the right results. "
-                      "[dim]A rare fault can still be missed.[/dim]")
-        return []
-    console.print(f"[red]✗ CPU cores with errors: {', '.join(map(str, bad))}[/red] (of {len(failed)})")
-    console.print("  This computer can crash or save wrong numbers. In the BIOS, turn off overclocking and XMP or EXPO,\n"
-                  "  install the latest BIOS, and run a memory test.")
-    return bad
+        console.print("[yellow]An experiment is running, so the test may slow it down.[/yellow]")
+    with console.status("Testing the CPU") as status:
+        bad, enough = cpu_guard.check(status.update)
+    if not enough:
+        console.print("[red]✗ Many CPU cores gave errors[/red], so this is probably not a single core.\n"
+                      f"{REPAIR}\n  A damaged installation is also possible: ./start.sh setup")
+    elif bad:
+        show_limit(bad)
+        console.print(REPAIR)
+    else:
+        console.print("[green]✓[/green] CPU tested: no faulty core found. [dim]A rare fault can still be missed.[/dim]")
+    return enough
+
+
+def show_limit(bad: set[int]) -> None:
+    good = cpu_guard.all_cpus() - bad
+    console.print(f"[yellow]! Faulty CPU cores: not using CPUs {cpu_guard.format_cpus(bad)}[/yellow] "
+                  f"({len(good)} of {len(good | bad)} are used).", highlight=False)
+
+
+def _ollama_cpus() -> set[int] | None:
+    """Return the CPUs the Ollama system service is limited to, or None without that service."""
+    try:
+        lines = subprocess.run(["systemctl", "show", "ollama", "-p", "ActiveState", "-p", "AllowedCPUs"],
+                               capture_output=True, text=True, timeout=5).stdout.splitlines()
+        values = dict(line.split("=", 1) for line in lines)
+        return cpu_guard.parse_cpus(values["AllowedCPUs"]) if values["ActiveState"] == "active" else None
+    except (OSError, subprocess.SubprocessError, ValueError, KeyError):
+        return None
+
+
+def limit_ollama() -> None:
+    """Offer to keep the Ollama service, which this project does not start, off the same cores."""
+    from energy_anomaly_detection import cleanup
+
+    bad, now = cpu_guard.bad_cpus(), _ollama_cpus()
+    if now is None or (now or cpu_guard.all_cpus()).isdisjoint(bad):
+        return
+    if cpu_guard.read_state().get("ollama_declined") == sorted(bad):
+        return
+    good = cpu_guard.format_cpus(cpu_guard.all_cpus() - bad)
+    if not cleanup.ask_yes_no("Keep Ollama off the faulty cores too?",
+                              "Needs your sudo password. Works at once and after a restart of the computer.",
+                              "Ollama may use a faulty core. Not asked again for these cores."):
+        cpu_guard.save_state(ollama_declined=sorted(bad))
+        return
+    _set_ollama(good)
+
+
+def _set_ollama(cpus: str) -> None:
+    done = subprocess.run(["sudo", "systemctl", "set-property", "ollama.service", f"AllowedCPUs={cpus}"], check=False).returncode == 0
+    console.print("[green]✓[/green] Ollama changed." if done else "[red]Ollama was not changed.[/red]")
 
 
 def before_start(settings: Settings) -> bool:
-    """Warn about an unreliable computer. The user decides; returns whether to start."""
+    """Test the CPU when needed and avoid faulty cores. Returns whether to start."""
     from energy_anomaly_detection import cleanup
 
-    if recently_passed(settings):
-        return True
-    answer = menu._select("Check this computer first?", [
-        Choice("Yes", "yes", description="Tests every CPU core, usually in about a minute. Asked again after a week or a crash."),
-        Choice("No, start now", "no", description="Wrong calculations would go unnoticed until the results are checked."),
-    ])
-    if answer != "yes":
-        return answer == "no"
-    bad = run_check()
-    if not bad:
-        return True
-    good = os.sched_getaffinity(0) - set(bad)
-    if len(good) >= len(bad):
-        answer = menu._select("Start anyway?", [
-            Choice("No", "no", description="Recommended. Repair the computer first."),
-            Choice("Yes, without these cores", "avoid",
-                   description="This menu and its runs use only the other cores. An Ollama system service is not limited."),
-            Choice("Yes, with all cores", "yes", description="Crashed runs start again, but results can be wrong."),
-        ])
-        if answer == "avoid":
-            os.sched_setaffinity(0, good)  # Programs started from here inherit it
-        return answer in ("avoid", "yes")
-    return cleanup.ask_yes_no("Start anyway?", "Crashed runs start again, but results can be wrong.", "Recommended. Repair the computer first.")
+    if recently_checked():
+        if bad := cpu_guard.apply_limit():
+            show_limit(bad)
+    else:
+        console.print("Testing the CPU first, once a week. It takes a minute or two; Ctrl+C skips it.")
+        try:
+            enough = run_check()
+        except KeyboardInterrupt:
+            console.print("[yellow]CPU test skipped.[/yellow]")
+            cpu_guard.apply_limit()
+            enough = True
+        if not enough and not cleanup.ask_yes_no("Start anyway?", "Crashed runs start again, but results can be wrong.",
+                                                 "Recommended. Repair the computer first."):
+            return False
+    if cpu_guard.bad_cpus():
+        limit_ollama()
+    return True
 
 
 def main() -> int:
-    return 1 if run_check() else 0
+    if bad := cpu_guard.bad_cpus():
+        answer = menu._select(f"CPUs {cpu_guard.format_cpus(bad)} are not used", [
+            Choice("Test the other cores", "test", description="The faulty cores stay switched off for this project."),
+            Choice("Use all cores again", "all", description="Only after a repair, such as a new CPU or BIOS. Tests every core again."),
+            Choice("Back", "back"),
+        ])
+        if answer not in ("test", "all"):
+            return 0
+        if answer == "all":
+            cpu_guard.forget()
+            if _ollama_cpus():
+                console.print("Ollama is still limited. Removing that needs your sudo password.")
+                _set_ollama("")
+    enough = run_check()
+    if cpu_guard.bad_cpus():
+        limit_ollama()
+    return 0 if enough else 1

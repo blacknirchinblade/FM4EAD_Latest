@@ -19,6 +19,8 @@ from typing import Sequence
 from rich.console import Console
 from rich.table import Table
 
+from energy_anomaly_detection.utils import cpu_guard
+
 PROJECT_ROOT = Path(__file__).resolve().parents[1]
 EXPERIMENTS = PROJECT_ROOT / "experiments" / "zero_shot_llm"
 COMMANDS = {
@@ -125,13 +127,16 @@ def _parser() -> argparse.ArgumentParser:
 
 
 def _run(command: Sequence[str], cwd: Path = PROJECT_ROOT, *, debug: bool = False,
-         env: dict[str, str] | None = None) -> int:
+         env: dict[str, str] | None = None, watch: bool = False) -> int:
     if debug:
         console.print(f"[dim]cwd: {cwd}[/dim]")
         console.print(f"[dim]exec: {shlex.join(map(str, command))}[/dim]")
     started = time.monotonic()
     try:
-        result = subprocess.run(command, cwd=cwd, check=False, env=env)
+        if watch:
+            code = cpu_guard.run_watched(command, cwd=cwd, env=env)
+        else:
+            code = subprocess.run(command, cwd=cwd, check=False, env=env).returncode
     except FileNotFoundError as exc:
         error_console.print(f"[bold red]Command could not start:[/bold red] {exc}")
         return 127
@@ -140,12 +145,12 @@ def _run(command: Sequence[str], cwd: Path = PROJECT_ROOT, *, debug: bool = Fals
         return 130
 
     elapsed = time.monotonic() - started
-    if result.returncode == 0:
+    if code == 0:
         console.print(f"[green] Completed[/green] [dim]({elapsed:.1f}s)[/dim]")
-    elif result.returncode == 130:
+    elif code == 130:
         error_console.print("[yellow]Stopped.[/yellow]")
-    elif result.returncode < 0:
-        signal_number = -result.returncode
+    elif code < 0:
+        signal_number = -code
         try:
             signal_name = signal.Signals(signal_number).name
         except ValueError:
@@ -156,14 +161,15 @@ def _run(command: Sequence[str], cwd: Path = PROJECT_ROOT, *, debug: bool = Fals
         )
     else:
         error_console.print(
-            f"[bold red]Workflow exited with status {result.returncode}[/bold red] "
+            f"[bold red]Workflow exited with status {code}[/bold red] "
             f"[dim]after {elapsed:.1f}s; use --debug for the dispatched command[/dim]"
         )
-    return result.returncode
+    return code
 
 
 def main(argv: Sequence[str] | None = None) -> int:
     values = list(sys.argv[1:] if argv is None else argv)
+    cpu_guard.apply_limit()
     parser = _parser()
     if not values and sys.stdin.isatty() and sys.stdout.isatty():
         return _open_menu("menu")
@@ -220,7 +226,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     if not script.is_file():
         error_console.print(f"[bold red]Workflow script is missing:[/bold red] {script.relative_to(PROJECT_ROOT)}")
         return 2
-    return _run([sys.executable, str(script), *args], debug=debug)
+    return _run([sys.executable, str(script), *args], debug=debug, watch=key == "experiment run")
 
 
 if __name__ == "__main__":

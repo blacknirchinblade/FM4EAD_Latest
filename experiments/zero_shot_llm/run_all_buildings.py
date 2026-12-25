@@ -93,7 +93,7 @@ from energy_anomaly_detection.data.feature_registry import (
     FeatureRegistry, PromptRegistry, print_available_options
 )
 # Import advanced metrics
-from energy_anomaly_detection.utils import notify
+from energy_anomaly_detection.utils import cpu_guard, notify
 from energy_anomaly_detection.utils.run_screen import RunScreen
 from energy_anomaly_detection.utils.time_left import TimeLeft, anomalous_windows, normal_sample_size
 from energy_anomaly_detection.evaluation.advanced_metrics import (
@@ -2298,7 +2298,7 @@ def run_thinking_modes(model_name: str, cli_args: List[str]) -> int:
         console.rule(f"[bold]Run {number} of {len(modes)}: thinking {mode}[/bold]", align="left", style="dim")
         # The last --thinking value wins, so this overrides "both" for the child run.
         command = [sys.executable, str(Path(__file__).resolve()), *cli_args, '--thinking', mode]
-        if subprocess.run(command).returncode != 0:
+        if cpu_guard.run_watched(command) != 0:
             failed.append(mode)
     if failed:
         console.print(f"[red]Failed thinking modes: {', '.join(failed)}[/red]")
@@ -2307,6 +2307,7 @@ def run_thinking_modes(model_name: str, cli_args: List[str]) -> int:
 
 def main():
     """Main execution - process all buildings"""
+    cpu_guard.mark_started()
     parser = argparse.ArgumentParser(
         description='Run LLM Anomaly Detection on ALL Buildings - NO LIMITS',
         formatter_class=argparse.RawDescriptionHelpFormatter
