@@ -69,6 +69,7 @@ class Settings:
     normal_windows: str = "off"
     output_root: str = "results/meter_indices_v1_explanations"
     email: str = ""
+    seed: int | None = 42  # None continues experiments that were started without a seed
 
 
 # Prompts. Each returns None when the user presses Ctrl+C, which means "go back".
@@ -321,12 +322,16 @@ def count_calls(settings: Settings, counts: dict) -> int:
 
 # Run an experiment
 
+def _seed(seed: int | None) -> str:
+    return "none" if seed is None else str(seed)
+
+
 def build_runs(settings: Settings) -> list[tuple[dict[str, str], list[str]]]:
     """Return the environment settings and command for each model."""
     runs = []
     for model in settings.models:
         env = {"THINKING": settings.thinking, "NORMAL_WINDOWS": settings.normal_windows,
-               "OUTPUT_ROOT": settings.output_root}
+               "OUTPUT_ROOT": settings.output_root, "SEED": _seed(settings.seed)}
         if settings.email or "ALERT_EMAIL" in notify.read_settings():
             env["ALERT_EMAIL"] = settings.email  # Empty turns off an address saved in .env
         if settings.buildings:
@@ -353,7 +358,7 @@ def read_settings(saved: Any) -> Settings | None:
             settings.normal_windows = check_normal_windows(settings.normal_windows)
         settings.email = check_optional_email(settings.email)
         settings.windows = check_window_sizes(" ".join(map(str, settings.windows)))
-        valid = bool(settings.models)
+        valid = bool(settings.models) and (settings.seed is None or isinstance(settings.seed, int))
         return settings if valid and settings.thinking in THINKING else None
     except (ValueError, TypeError, AttributeError):
         return None
@@ -388,7 +393,8 @@ def stopped_run() -> tuple[Settings, str] | None:
     saved = _read_json(LAST_RUN)
     if not isinstance(saved, dict) or saved.get("finished") or _is_locked(LAST_RUN):
         return None
-    settings = read_settings(saved.get("settings"))
+    settings = saved.get("settings")
+    settings = read_settings({"seed": None, **settings} if isinstance(settings, dict) else None)
     return (settings, str(saved.get("saved", ""))) if settings else None
 
 
@@ -797,6 +803,7 @@ def resume_command(run: SavedRun) -> list[str]:
         "--num-few-shot": config.get("num_few_shot", 0),
         "--reasoning-variant": config.get("reasoning_variant", "universal"),
         "--normal-windows": config.get("normal_windows", "off"),
+        "--seed": _seed(config.get("seed")),
         "--time-range": config.get("time_range", "all"),
         "--parallel-windows": config.get("parallel_windows", 1),
         "--data-path": config.get("data_path"),
@@ -960,16 +967,16 @@ def find_studies() -> list[tuple[Settings, set[str]]]:
         )
         if fits:
             key = (run.folder.parent.parent, config.get("buildings"), config.get("max_buildings"),
-                   config.get("normal_windows", "off"))
+                   config.get("normal_windows", "off"), config.get("seed"))
             groups.setdefault(key, []).append(run)
     studies = []
-    for (root, buildings, max_buildings, normal), runs in groups.items():
+    for (root, buildings, max_buildings, normal, seed), runs in groups.items():
         modes = {run.config["thinking_mode"] for run in runs}
         settings = Settings(
             windows=sorted({run.config["window_size"] for run in runs}), thinking="both" if len(modes) == 2 else modes.pop(),
             max_buildings=None if buildings else max_buildings,
             buildings=[int(part) for part in buildings.split(",")] if buildings else [],
-            normal_windows=normal, output_root=short_path(root), email=load_settings().email)
+            normal_windows=normal, output_root=short_path(root), email=load_settings().email, seed=seed)
         studies.append((settings, {run.config["model"] for run in runs}))
     return studies
 

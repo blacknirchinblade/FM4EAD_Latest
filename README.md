@@ -43,6 +43,8 @@ command is shown before anything runs.
   full run, which then keeps the results of that building.
 - **Window sizes:** tick them, or type any number of hours from 2 to 720. Hours
   left over at the end of the data are tested together as one shorter window.
+- **Random seed:** always 42, so a repeated run gives nearly the same answers. Runs
+  started before this was added are continued without a seed, so results are never mixed.
 - **Add a model:** reuses the settings and folder of an earlier experiment, so its
   results can be compared with the models already there.
 - **Email alert:** optional. With an address, you get an email when a model

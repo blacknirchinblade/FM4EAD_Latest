@@ -71,11 +71,13 @@ class OllamaModel(LLMInterface):
     def __init__(self, model_name: str = "llama3", 
                  base_url: Optional[str] = None,
                  logger: Optional[logging.Logger] = None,
-                 thinking: str = "default"):
+                 thinking: str = "default",
+                 seed: Optional[int] = None):
         super().__init__(model_name, logger)
         if thinking not in ("default", "on", "off"):
             raise ValueError(f"Unsupported thinking mode: {thinking!r}")
         self.thinking = thinking
+        self.seed = seed
         if thinking == "on":
             # Thinking shares the output budget, so use the reasoning-model limit.
             self.is_reasoning_model = True
@@ -98,6 +100,8 @@ class OllamaModel(LLMInterface):
                 }
             }
             
+            if self.seed is not None:
+                data["options"]["seed"] = self.seed
             if self.thinking != "default":
                 data["think"] = self.thinking == "on"
 

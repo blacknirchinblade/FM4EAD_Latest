@@ -55,6 +55,13 @@ def test_request_carries_thinking_mode(fake_ollama, mode, sent):
     assert result["thinking"] == "Reading 3 is high"
 
 
+def test_request_carries_the_seed(fake_ollama):
+    fake_ollama.reply = {"response": "{}"}
+    for seed in (42, None):
+        ollama_models.OllamaModel("gemma4:e2b", seed=seed).generate_response("prompt")
+    assert [body["options"].get("seed") for _, body in fake_ollama.requests] == [42, None]
+
+
 def test_thinking_on_gets_the_reasoning_token_budget():
     on = ollama_models.OllamaModel("gemma4:e2b", thinking="on")
     off = ollama_models.OllamaModel("gemma4:e2b", thinking="off")

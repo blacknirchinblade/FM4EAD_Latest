@@ -245,6 +245,8 @@ def prepare_start(settings: menu.Settings, ask: bool = True) -> bool:
             return False
         if delete_runs(earlier) != len(earlier):
             return False
+    elif answer == "continue":
+        settings.seed = earlier[0].config.get("seed")  # Never mix runs with and without a seed
     return answer in ("continue", "new", "delete")
 
 

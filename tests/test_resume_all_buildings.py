@@ -154,3 +154,19 @@ def test_changed_dataset_is_not_resumed(workspace):
     with pytest.raises(SystemExit) as stopped:
         run(FakeModel(), "--resume")
     assert stopped.value.code == 1
+
+
+def test_runs_with_and_without_a_seed_are_never_mixed(workspace):
+    _, run, tmp_path = workspace
+    run(FakeModel(), "--max-buildings", "1")
+    config_path = only_folder(tmp_path / "out") / "experiment_config.json"
+    config = json.loads(config_path.read_text())
+    assert config.pop("seed") == 42
+    config_path.write_text(json.dumps(config))  # As saved by an earlier version
+
+    model = FakeModel()
+    run(model, "--resume", "--seed", "none")  # Continues it
+    assert model.calls == 4 and only_folder(tmp_path / "out") == config_path.parent
+    config_path.parent.rename(tmp_path / "out" / "earlier")  # Folder names only differ by the second
+    run(FakeModel(), "--resume", "--max-buildings", "1")  # The seed starts another experiment
+    assert len(list((tmp_path / "out").iterdir())) == 2

@@ -396,3 +396,18 @@ def test_results_fit_the_terminal(project, monkeypatch):
         shown = "\n".join("".join(segment.text for segment in line) for line in lines)
         assert "nemotron-3-nano:30b" in shown and "0.5000" in shown and "Failed" in shown
         assert ("Range F1" in shown) == (width >= 120)
+
+
+def test_experiments_without_a_seed_are_continued_without_one(project):
+    root, _ = project
+    save_run(root, "old")
+    save_run(root, "new", seed=42)
+    commands = [menu.resume_command(run) for run in menu.find_runs(root / "results")]
+    assert {command[command.index("--seed") + 1] for command in commands} == {"none", "42"}
+    menu.save_last_run(menu.Settings(), finished=False)
+    saved = json.loads(menu.LAST_RUN.read_text())
+    assert menu.stopped_run()[0].seed == 42
+    del saved["settings"]["seed"]  # Saved by an earlier version
+    menu.LAST_RUN.write_text(json.dumps(saved))
+    assert menu.stopped_run()[0].seed is None
+    assert menu.build_runs(menu.stopped_run()[0])[0][0]["SEED"] == "none"
