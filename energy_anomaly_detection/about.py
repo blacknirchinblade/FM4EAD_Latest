@@ -9,7 +9,10 @@ import subprocess
 from functools import lru_cache
 from pathlib import Path
 
-from rich.console import Console, Group
+from rich import box
+from rich.align import Align
+from rich.console import Console, Group, RenderableType
+from rich.panel import Panel
 from rich.table import Table
 from rich.text import Text
 
@@ -27,7 +30,27 @@ LOGO = """\
 ██╔══╝  ██║╚██╔╝██║╚════██║██╔══╝  ██╔══██║██║  ██║
 ██║     ██║ ╚═╝ ██║     ██║███████╗██║  ██║██████╔╝
 ╚═╝     ╚═╝     ╚═╝     ╚═╝╚══════╝╚═╝  ╚═╝╚═════╝"""
-COLOURS = ("bright_cyan", "bright_cyan", "cyan", "cyan", "blue", "blue")
+START, END = (34, 211, 238), (167, 139, 250)  # The logo goes from cyan to violet
+DAY = (2, 2, 3, 5, 8, 9, 8, 6, 4, 3)  # Energy use over a day, in eighths of a line
+ANOMALIES = {17: 16, 18: 14, 36: 0, 37: 0, 44: 15}  # Position in the curve and the wrong reading
+BARS = " ▁▂▃▄▅▆▇█"
+
+
+def _colour(column: int, width: int) -> str:
+    return "#" + "".join(f"{round(a + (b - a) * column / max(1, width - 1)):02x}" for a, b in zip(START, END))
+
+
+def _logo() -> list[Text]:
+    """Draw the logo in a colour gradient, above an energy curve whose anomalies are red."""
+    lines = LOGO.splitlines()
+    width = max(map(len, lines))
+    drawn = [Text.assemble(*((sign, _colour(column, width)) for column, sign in enumerate(line.ljust(width))), no_wrap=True) for line in lines]
+    readings = [ANOMALIES.get(hour, DAY[hour % len(DAY)]) for hour in range(width)]
+    for base in (8, 0):  # Two lines, the upper one first
+        drawn.append(Text.assemble(*(
+            ("▁" if not reading and not base else BARS[min(8, max(0, reading - base))],
+             "bold red" if hour in ANOMALIES else "#3b82a0") for hour, reading in enumerate(readings)), no_wrap=True))
+    return drawn
 
 
 @lru_cache(maxsize=1)
@@ -49,16 +72,25 @@ def _facts(**rows: str) -> Table:
     return facts
 
 
-def landing(console: Console, room: int) -> Group:
+def _frame(*parts: RenderableType) -> Panel:
+    return Panel(Group(*parts), border_style=_colour(1, 3), box=box.ROUNDED, padding=(0, 2))
+
+
+def landing(console: Console, room: int) -> RenderableType:
     """Return the largest version that fits in ``room`` lines, from the logo with every fact to one line."""
-    title = Text.assemble((NAME, "bold cyan"), (f"  {FULL_NAME}", "bold"), no_wrap=True, overflow="ellipsis")
     who = {"Lab": LAB, "Authors": ", ".join(AUTHORS)}
     few, every = _facts(**who), _facts(Paper=PAPER, **who, GitHub=GITHUB, Version=version())
-    logo = [Text(line, colour, no_wrap=True) for line, colour in zip(LOGO.splitlines(), COLOURS)]
-    logo.append(Text(FULL_NAME, "bold"))
-    for parts in ([*logo, every, Text()], [*logo, few, Text()], [title, every], [title, few]):
-        shown = Group(*parts)
-        fits_width = parts[0] is title or console.width > max(map(len, LOGO.splitlines()))
-        if fits_width and len(console.render_lines(shown, console.options.update(height=None))) <= room:
+    name, title = Text(FULL_NAME, "bold"), Text.assemble((NAME, "bold cyan"), (f"  {FULL_NAME}", "bold"))
+    logo = _logo()
+    centred = [Align.center(line) for line in (*logo, name)]
+    beside = Table.grid(padding=(0, 4))
+    beside.add_column(no_wrap=True)
+    beside.add_column(ratio=1, vertical="middle")
+    beside.add_row(Group(*logo), Group(name, Text(), every))
+    versions = [(130, _frame(beside)), (60, _frame(*centred, Text(), every)), (60, _frame(*centred, few)),
+                (0, _frame(title, every)), (0, _frame(title, few))]
+    for width, shown in versions:
+        if console.width >= width and len(console.render_lines(shown, console.options.update(height=None))) <= room:
             return shown
-    return Group(title)
+    title.no_wrap, title.overflow = True, "ellipsis"
+    return title

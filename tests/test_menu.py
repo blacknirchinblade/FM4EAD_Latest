@@ -485,3 +485,7 @@ def test_the_first_page_names_the_project_and_fits(project, monkeypatch, width, 
 def _drawn(console, renderable):
     console.print(renderable)
     return console.file.getvalue().splitlines()
+
+
+def test_every_line_of_the_logo_has_the_same_width():
+    assert len({len(line.plain) for line in about._logo()}) == 1  # Otherwise centring moves the lines apart
