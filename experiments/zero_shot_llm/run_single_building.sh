@@ -51,9 +51,8 @@ MAX_WINDOWS="${5:-}"
 EXPLANATION_FLAG="${6:-}"
 
 # Display header
-echo "========================================================================"
-echo " SINGLE BUILDING LLM ANOMALY DETECTION TEST"
-echo "========================================================================"
+RULE='────────────────────────────────────────────────────────'
+printf '\n%s\n%s\n%s\n\n' "$RULE" 'Single Building Experiment' "$RULE"
 echo ""
 echo "Configuration:"
 echo "  Building:         ${BUILDING}"
@@ -64,7 +63,7 @@ echo "  Max Windows:      ${MAX_WINDOWS:-ALL (no limit)}"
 echo "  Explanation Mode: ${EXPLANATION_FLAG:-OFF}"
 echo "  Smart Select:     ALWAYS ON"
 echo ""
-echo "========================================================================"
+printf '%s\n' "$RULE"
 
 # Build command
 CMD=("${PROJECT_ROOT}/start.sh" experiment single -- --building "$BUILDING" --model "$MODEL" --window-size "$WINDOW_SIZE" --prompt-technique "$PROMPT_TECHNIQUE")
@@ -84,7 +83,7 @@ echo "Running command:"
 printf '  %q' "${CMD[@]}"
 printf '\n'
 echo ""
-echo "========================================================================"
+printf '%s\n' "$RULE"
 echo ""
 
 # Run
@@ -92,7 +91,7 @@ cd "${PROJECT_ROOT}"
 "${CMD[@]}"
 
 echo ""
-echo "========================================================================"
+printf '%s\n' "$RULE"
 echo " Test completed!"
 echo ""
 echo "Output structure:"
@@ -103,4 +102,4 @@ echo "    ├── window_predictions.jsonl"
 echo "    ├── llm_interactions.jsonl"
 echo "    ├── predictions_detailed.csv"
 echo "    └── <experiment_name>_main.log"
-echo "========================================================================"
+printf '%s\n' "$RULE"
