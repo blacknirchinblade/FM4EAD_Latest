@@ -314,7 +314,8 @@ def show(refresh: float = 2.0) -> str | None:
                         tmux.show_window("running")
                     elif key in KEYS:
                         return KEYS[key][0]
-                    if key in ("\x1b", "\x04", ""):  # Esc, Ctrl+D or a closed terminal
+                    # Esc, Ctrl+D, a closed terminal, or Ctrl+B, which only arrives here outside tmux
+                    if key in ("\x1b", "\x04", "") or key.startswith("\x02"):
                         return None
     except KeyboardInterrupt:
         return None
