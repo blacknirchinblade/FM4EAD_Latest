@@ -198,13 +198,13 @@ def check(show: Callable[[str], None] = lambda text: None, quick: bool = False) 
     tries, fast_tries = (QUICK_TRIES, QUICK_FAST_TRIES) if quick else (TRIES, FAST_TRIES)
     outputs: list[tuple[frozenset[int], str | None]] = []
     for number, core in enumerate(cores, 1):
-        show(f"Testing CPU core {number} of {len(cores)}")
-        for _ in range(fast_tries if core in fast else tries):
-            outputs.append((core, _try_cpu(min(core))))
+        show(f"Testing core {number} of {len(cores)} (CPU {format_cpus(core)})")
+        for attempt in range(fast_tries if core in fast else tries):
+            outputs.append((core, _try_cpu(sorted(core)[attempt % len(core)])))  # Both numbers of a core in turn
             if outputs[-1][1] is None or outputs[-1][1].startswith("CPU "):
                 break
-    show("Testing all CPU cores together")
     cpus = sorted(cpu for core in cores for cpu in core)
+    show(f"Testing all {len(cpus)} CPUs together")
     if cpus:
         with ThreadPoolExecutor(len(cpus)) as pool:
             for _ in range(2):
@@ -248,6 +248,7 @@ def before_run() -> None:
         due = test_due()
         if due:
             print(f"Testing the CPU cores before the run, about {'40 seconds' if due == 'quick' else '2 minutes'}.", flush=True)
+            print(f"This computer has {describe_cpus()}.", flush=True)
             bad, enough = check(quick=due == "quick")
             if not enough:
                 print("Errors on many CPU cores: results can be wrong. Check the memory, the BIOS and the installation.", flush=True)
@@ -256,6 +257,13 @@ def before_run() -> None:
             else:
                 print("CPU tested: no faulty core found.", flush=True)
     apply_limit()
+
+
+def describe_cpus() -> str:
+    """Explain why there can be more CPU numbers than cores."""
+    cpus = all_cpus()
+    cores = len({same_core(cpu) for cpu in cpus})
+    return f"{len(cpus)} CPUs" + (f" on {cores} cores, because some cores count as two CPUs" if cores < len(cpus) else "")
 
 
 def after_crash() -> None:
