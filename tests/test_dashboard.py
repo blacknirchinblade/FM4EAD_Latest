@@ -23,7 +23,7 @@ STATE = {"model": "gemma4:12b", "window_size": 48, "thinking": "off", "total": 4
 
 
 CARD = computer_usage.Usage(0, "RTX 5090", 97, 21, 32, 66, 410, 575)
-CPU = computer_usage.CpuUsage("Core i9-14900K", 12, (5.0, None, 99.0), 30, 188, 71)
+CPU = computer_usage.CpuUsage("Core i9-14900K", 12, (5.0, None, 99.0), 30, 188, 71, (3.0, 80.0))
 
 
 def render(renderable, width=80, height=24):
@@ -133,6 +133,7 @@ def test_usage_panel_shows_gpus_and_cpu(monkeypatch, width, detailed):
     assert monitor.panel() is None
     monitor.read()
     shown = render(monitor.panel(detailed), width)
+    assert ("Small" in shown) is detailed and "Small" in render(monitor.panel(cores=True), width)
     for text in ("97%", "21/32 GB", "66°C", "410/575 W", "91°C", "GPU 1", "12%", "30/188 GB", "71°C", "1 off"):
         assert text in shown
     assert max(map(len, shown.splitlines())) <= width
@@ -163,7 +164,20 @@ def test_cpu_usage_is_measured_for_each_core(monkeypatch):
     files["/proc/stat"] = second
     cpu = reader.read()
     assert (cpu.name, round(cpu.busy), cpu.memory, cpu.total, cpu.heat) == ("Core i9-13900K", 25, 1, 2, None)
-    assert round(cpu.cores[0]) == 90 and cpu.cores[1] is None
+    assert round(cpu.cores[0]) == 90 and cpu.cores[1] is None and cpu.small == ()
+    files["/sys/devices/cpu_atom/cpus"] = "2-3\n"
+    cpu = computer_usage.CpuReader().read()
+    assert len(cpu.cores) == 1 and cpu.small == (None,)
+
+
+@pytest.mark.parametrize("height, cores", [(19, False), (20, True)])
+def test_the_run_view_shows_cores_only_when_they_fit(tmp_path, monkeypatch, height, cores):
+    monkeypatch.setattr(computer_usage, "read_usage", lambda: [CARD])
+    monkeypatch.setattr(computer_usage.CpuReader, "read", lambda self: CPU)
+    screen = RunScreen(Console(file=io.StringIO(), width=100, height=height), tmp_path, **STATE)
+    screen._usage.read()
+    shown = render(screen._draw(), 100, height)
+    assert "i9-14900K" in shown and ("Small" in shown) is cores and len(shown.splitlines()) <= height
 
 
 def test_dashboard_ranks_finished_runs_first(results):

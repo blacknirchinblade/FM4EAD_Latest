@@ -14,7 +14,7 @@ from pathlib import Path
 from typing import Iterable
 
 from rich import box
-from rich.console import Console, ConsoleOptions, Group, RenderResult
+from rich.console import Console, ConsoleOptions, Group, RenderableType, RenderResult
 from rich.panel import Panel
 from rich.progress_bar import ProgressBar
 from rich.table import Table
@@ -36,6 +36,7 @@ class CpuUsage:
     memory: float | None
     total: float | None
     heat: float | None
+    small: tuple[float | None, ...] = ()  # Efficiency cores, which some Intel CPUs have beside the fast ones
 
 
 @dataclass(frozen=True)
@@ -105,6 +106,10 @@ class CpuReader:
         self._name = _cpu_name()
         self._before: dict[str, tuple[int, int]] = {}
         self._cores: dict[int, frozenset[int]] = {}
+        try:
+            self._small = cpu_guard.parse_cpus(_read_text("/sys/devices/cpu_atom/cpus"))
+        except ValueError:
+            self._small = set()
 
     def read(self) -> CpuUsage | None:
         busy: dict[str, float] = {}
@@ -135,7 +140,8 @@ class CpuReader:
             memory = total_gb - free_gb
         except (KeyError, ValueError, IndexError):
             memory = total_gb = None
-        return CpuUsage(self._name, busy["cpu"], tuple(cores[first] for first in sorted(cores)), memory, total_gb, _cpu_heat())
+        fast, small = (tuple(cores[first] for first in sorted(cores) if (first in self._small) is kind) for kind in (False, True))
+        return CpuUsage(self._name, busy["cpu"], fast or small, memory, total_gb, _cpu_heat(), small if fast else ())
 
 
 def _heat(heat: float | None, warm: float = WARM, hot: float = HOT) -> Text:
@@ -176,17 +182,27 @@ class Trend:
         yield Text.assemble(("·" * (width - len(shown)), "dim"), (shown, self.style), no_wrap=True, end="")
 
 
-def _cores(cpu: CpuUsage) -> Text:
+def _marks(cores: Iterable[float | None]) -> Text:
     """One mark per physical core; × is a faulty core that is not used."""
     text = Text(overflow="fold")
-    for value in cpu.cores:
+    for value in cores:
         text.append("×" if value is None else _level(value), "bold red" if value is None else "green")
     return text
 
 
-def _switched_off(cpu: CpuUsage) -> Text:
-    off = cpu.cores.count(None)
-    return Text(f"{off} off", "red") if off else Text(f"{len(cpu.cores)} core{'s' * (len(cpu.cores) != 1)}", "dim")
+def _switched_off(cores: tuple[float | None, ...]) -> Text:
+    off = cores.count(None)
+    return Text(f"{off} off", "red") if off else Text(f"{len(cores)} core{'s' * (len(cores) != 1)}", "dim")
+
+
+def _core_rows(cpu: CpuUsage) -> list[tuple[str, Text, Text]]:
+    kinds = (("Fast", cpu.cores), ("Small", cpu.small)) if cpu.small else (("Cores", cpu.cores),)
+    return [(name, _marks(cores), _switched_off(cores)) for name, cores in kinds]
+
+
+def count_lines(console: Console, width: int, *parts: RenderableType) -> int:
+    options = console.options.update(width=width, height=None)
+    return sum(len(console.render_lines(part, options)) for part in parts)
 
 
 class ComputerMonitor:
@@ -220,8 +236,11 @@ class ComputerMonitor:
     def stop(self) -> None:
         self._closed.set()
 
-    def panel(self, detailed: bool = False) -> Panel | None:
-        """Draw one line per GPU and one for the CPU, or more about each. Returns None when there is nothing to show."""
+    def panel(self, detailed: bool = False, cores: bool = False) -> Panel | None:
+        """Draw one line per GPU and one for the CPU, with its cores if asked, or more about each.
+
+        Returns None when there is nothing to show.
+        """
         if not self.gpus and not self.cpu:
             return None
         if detailed:
@@ -231,7 +250,7 @@ class ComputerMonitor:
                                        gpu, self.history[gpu.index], "cyan")
             if self.cpu:
                 parts += self._details(f"CPU  {self.cpu.name}", _heat(self.cpu.heat, CPU_WARM, CPU_HOT), self.cpu,
-                                       self.history["cpu"], "green", ("Cores", _cores(self.cpu), _switched_off(self.cpu)))
+                                       self.history["cpu"], "green", *_core_rows(self.cpu))
             content = Group(*parts)
         else:
             content = Table.grid(padding=(0, 2), expand=True)
@@ -245,7 +264,15 @@ class ComputerMonitor:
                                 _percent(gpu.busy), _memory(gpu), _heat(gpu.heat), _power(gpu))
             if self.cpu:
                 content.add_row("CPU", self.cpu.name, Trend(self.history["cpu"], "green"), _percent(self.cpu.busy),
-                                _memory(self.cpu), _heat(self.cpu.heat, CPU_WARM, CPU_HOT), _switched_off(self.cpu))
+                                _memory(self.cpu), _heat(self.cpu.heat, CPU_WARM, CPU_HOT), _switched_off(self.cpu.cores + self.cpu.small))
+                if cores:
+                    rows = Table.grid(padding=(0, 2), expand=True)
+                    rows.add_column(style="dim", no_wrap=True, min_width=5)
+                    rows.add_column(ratio=1)
+                    rows.add_column(justify="right", no_wrap=True)
+                    for row in _core_rows(self.cpu):
+                        rows.add_row(*row)
+                    content = Group(content, rows)
         names = [*(["GPUs" if len(self.gpus) > 1 else "GPU"] if self.gpus else []), *(["CPU"] if self.cpu else [])]
         return Panel(content, title=Text(" and ".join(names), "bold"), title_align="left",
                      border_style="magenta", box=box.ROUNDED, padding=(0, 1))

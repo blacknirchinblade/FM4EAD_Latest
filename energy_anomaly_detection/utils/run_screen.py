@@ -26,7 +26,7 @@ from rich.table import Table
 from rich.text import Text
 
 from energy_anomaly_detection.utils import tmux
-from energy_anomaly_detection.utils.computer_usage import ComputerMonitor
+from energy_anomaly_detection.utils.computer_usage import ComputerMonitor, count_lines
 from energy_anomaly_detection.utils.time_left import format_duration
 
 STATE_FILE = ".live.json"
@@ -182,13 +182,11 @@ class RunScreen:
     def _draw(self) -> Group:
         if self._unsaved:
             self._save()  # A slow answer must not hide the updates just before it
-        usage = self._usage.panel()
-        return Group(
-            run_panel(self.state),
-            *([usage] if usage else []),
-            self._keys.line(),
-            Text(f" {self.folder}", "dim", overflow="fold"),
-        )
+        run, end = run_panel(self.state), [self._keys.line(), Text(f" {self.folder}", "dim", overflow="fold")]
+        usage = self._usage.panel(cores=True)
+        if usage and count_lines(self.console, self.console.width, run, usage, *end) > self.console.height:
+            usage = self._usage.panel()
+        return Group(run, *([usage] if usage else []), *end)
 
     def update(self, **changes: Any) -> None:
         self.state.update(changes)
