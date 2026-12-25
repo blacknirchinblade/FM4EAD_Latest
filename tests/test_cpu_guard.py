@@ -54,7 +54,7 @@ def test_cpu_lists():
 def test_a_good_computer_uses_every_core(computer):
     assert cpu_guard.check() == (set(), True)
     assert computer.allowed == set(range(16)) and (cpu_guard.state_folder() / "good_cpus").read_text() == ""
-    assert computer.tries[8] > computer.tries[0] > 0 and computer.tries[9]
+    assert computer.tries[8] == computer.tries[9] > computer.tries[0] == computer.tries[1] > 0  # Every number is tried
 
 
 @pytest.mark.parametrize("cpu, answer", [(8, "CPU 8 crashed"), (8, "CPU 8 hung"), (2, "wrong number"), (5, "wrong number"),
@@ -80,6 +80,15 @@ def test_all_cores_can_be_forced(computer, monkeypatch):
     cpu_guard.save_state(bad=[8, 9])
     monkeypatch.setenv("ENERGY_ALL_CPUS", "1")
     assert cpu_guard.apply_limit() == set() and computer.allowed == set(range(16))
+
+
+def test_the_difference_between_cpus_and_cores_is_explained(computer, monkeypatch):
+    shown = []
+    cpu_guard.check(shown.append)
+    assert "Testing core 5 of 8 (CPU 8-9)" in shown and shown[-1] == "Testing all 16 CPUs together"
+    assert cpu_guard.describe_cpus().startswith("16 CPUs on 8 cores")
+    monkeypatch.setattr(cpu_guard, "same_core", lambda cpu: frozenset({cpu}))
+    assert cpu_guard.describe_cpus() == "16 CPUs"
 
 
 def test_errors_everywhere_do_not_switch_off_cores(computer):
@@ -166,10 +175,10 @@ def test_every_run_is_preceded_by_a_test(computer, capfd):
         computer.tries.clear()
         cpu_guard.save_state(**{"full": 0, "time": 0, **state})
         BEFORE_RUN()
-        together = 2 if fast else 0
-        assert (computer.tries[8], computer.tries[0]) == (fast + together, other + together)
+        together = 4 if fast else 0  # Twice for each of the two numbers
+        assert (computer.tries[8] + computer.tries[9], computer.tries[0] + computer.tries[1]) == (fast + together, other + together)
         assert cpu_guard.test_due() is None
-    computer.answers[8] = lambda number: "CPU 8 crashed" if number == 10 else "same"
+    computer.answers[8] = lambda number: "CPU 8 crashed" if number == 5 else "same"
     computer.tries.clear()
     cpu_guard.save_state(time=0)
     BEFORE_RUN()
