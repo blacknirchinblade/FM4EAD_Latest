@@ -26,7 +26,7 @@ from rich.text import Text
 
 from energy_anomaly_detection import menu
 from energy_anomaly_detection.utils import tmux
-from energy_anomaly_detection.utils.computer_usage import ComputerMonitor
+from energy_anomaly_detection.utils.computer_usage import ComputerMonitor, count_lines
 from energy_anomaly_detection.utils.run_screen import read_state, run_panel
 
 WIDE = 110  # Columns needed to show two columns of panels
@@ -158,8 +158,7 @@ def draw(snapshot: Snapshot | None, console: Console) -> Layout:
     room = max(3, height - 2)
 
     def lines(*panels: RenderableType, columns: int = width) -> int:
-        options = console.options.update(width=columns, height=None)
-        return sum(len(console.render_lines(panel, options)) for panel in panels)
+        return count_lines(console, columns, *panels)
 
     if snapshot is None:
         body: RenderableType = Text("\n Reading saved results", "dim")
@@ -173,7 +172,9 @@ def draw(snapshot: Snapshot | None, console: Console) -> Layout:
             computer = _computer_panel(snapshot)
             usage = [panel for panel in [snapshot.usage.panel(detailed=True)] if panel]
             if usage and lines(*usage, computer, columns=side) + 4 > room:
-                usage = [snapshot.usage.panel()]
+                usage = [snapshot.usage.panel(cores=True)]
+                if lines(*usage, computer, columns=side) + 4 > room:
+                    usage = [snapshot.usage.panel()]
             stopped = _stopped_panel(snapshot, max(2, room - lines(*usage, computer, columns=side) - 2))
             columns = Layout()
             columns.split_row(Layout(Group(*running, scores)), Layout(Group(*usage, computer, stopped), size=side))
@@ -193,6 +194,9 @@ def draw(snapshot: Snapshot | None, console: Console) -> Layout:
             if left >= 4:
                 panels.append(_scores_panel(snapshot, width, left - 3))
             panels += extra
+            with_cores = [snapshot.usage.panel(cores=True) if panel is usage else panel for panel in panels]
+            if usage and lines(*with_cores) <= room:
+                panels = with_cores
             body = Group(*panels)
     layout = Layout()
     layout.split_column(Layout(header, size=1), Layout(body), Layout(footer, size=1))
