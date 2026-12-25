@@ -100,10 +100,13 @@ def run_panel(state: dict[str, Any], title: str | None = None) -> Panel:
             text.append("no anomalies to test", "dim")
         else:
             text.append(f"F1 {latest['f1']:.3f}", "bold")
+            if latest.get("range_f1") is not None:
+                text.append(f"  Range F1 {latest['range_f1']:.3f}")
             text.append(f"  precision {latest['precision']:.3f}  recall {latest['recall']:.3f}")
         facts.add_row("Latest", text)
     if state.get("mean_f1") is not None:
-        facts.add_row("Average", Text(f"F1 {state['mean_f1']:.3f} so far", "bold green"))
+        ranged = f"  Range F1 {state['mean_range_f1']:.3f}" if state.get("mean_range_f1") is not None else ""
+        facts.add_row("Average", Text(f"F1 {state['mean_f1']:.3f}{ranged} so far", "bold green"))
     answers, failed = state.get("answers", 0), state.get("failed", 0)
     if answers:
         facts.add_row("Answers", Text(f"{answers:,}, {failed:,} failed", "red" if failed else ""))

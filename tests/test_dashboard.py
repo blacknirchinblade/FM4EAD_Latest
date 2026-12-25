@@ -22,8 +22,8 @@ from energy_anomaly_detection.utils.run_screen import RunScreen, read_state, run
 from test_menu import project, save_run  # noqa: F401
 
 STATE = {"model": "gemma4:12b", "window_size": 48, "thinking": "off", "total": 406, "done": 120, "building": 121,
-         "window_index": 45, "windows": 183, "latest": {"building": 120, "f1": 0.3412, "precision": 0.41, "recall": 0.29},
-         "mean_f1": 0.447, "answers": 3120, "failed": 3, "time_left": "3 h 10 min left, Fri 25 Dec 18:30"}
+         "window_index": 45, "windows": 183, "latest": {"building": 120, "f1": 0.3412, "range_f1": 0.523, "precision": 0.41, "recall": 0.29},
+         "mean_f1": 0.447, "mean_range_f1": 0.561, "answers": 3120, "failed": 3, "time_left": "3 h 10 min left, Fri 25 Dec 18:30"}
 
 
 CARD = computer_usage.Usage(0, "RTX 5090", 97, 21, 32, 66, 410, 575)
@@ -55,12 +55,15 @@ def results(project, monkeypatch):  # noqa: F811
 def test_run_view_shows_only_the_latest_building_at_any_width(width):
     shown = render(run_panel(STATE), width)
     assert "building 120" in shown and "F1 0.341" in shown and "3 failed" in shown
+    assert "0.561" in shown and "0.523" in shown
     assert shown.count("Latest") == 1
     assert max(map(len, shown.splitlines())) <= width
 
 
 def test_run_view_works_before_the_first_building():
     assert "estimating" in render(run_panel({"model": "a:1", "window_size": 24}))
+    older = {**STATE, "mean_range_f1": None, "latest": {"building": 1, "f1": 0.5, "precision": 0.5, "recall": 0.5}}
+    assert "Range" not in render(run_panel(older))
     assert "no anomalies" in render(run_panel({**STATE, "latest": {"building": 7, "f1": None}}))
 
 
@@ -186,7 +189,7 @@ def test_the_run_view_shows_cores_only_when_they_fit(tmp_path, monkeypatch, heig
 
 def test_dashboard_ranks_finished_runs_first(results):
     snapshot = dashboard.Reader().read()
-    assert [run.config["model"] for run, _, _ in snapshot.scores][0] == "done:1"
+    assert [run.config["model"] for run, _ in snapshot.scores][0] == "done:1"
     assert [run.config["model"] for run in snapshot.stopped] == ["half:1"]
     assert snapshot.running[0]["window_index"] == 45
 

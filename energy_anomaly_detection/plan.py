@@ -31,6 +31,7 @@ class Score:
     """What the finished buildings of one run say. Read once for each number of finished buildings."""
 
     f1: float | None = None
+    range_f1: float | None = None
     failed: int = 0
     calls: int = 0
     seconds: float | None = None  # For each model call
@@ -61,10 +62,13 @@ class Plan:
 
 def read_score(run: menu.SavedRun) -> Score:
     buildings = menu.notify.scored_buildings(run.folder)
-    f1 = [building["overall_f1"] for building in buildings if building.get("overall_f1") is not None]
+    def mean(key: str) -> float | None:
+        values = [building[key] for building in buildings if building.get(key) is not None]
+        return fmean(values) if values else None
+
     calls = sum(building.get("total_llm_calls") or 0 for building in buildings)
     seconds = sum(building.get("total_processing_time") or 0 for building in buildings)
-    return Score(fmean(f1) if f1 else None, sum(building.get("total_errors") or 0 for building in buildings), calls,
+    return Score(mean("overall_f1"), mean("overall_range_f_score"), sum(building.get("total_errors") or 0 for building in buildings), calls,
                  seconds / calls if calls and seconds else None)
 
 

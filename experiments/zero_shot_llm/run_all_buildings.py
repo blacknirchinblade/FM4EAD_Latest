@@ -2782,9 +2782,10 @@ def main():
     time_left = TimeLeft(round(sum(calls[-1] for calls in planned.values() if len(calls))))
 
     def scores_so_far() -> Dict[str, Any]:
-        scored = [b.overall_f1 for b in building_results if b.windows_processed]
+        scored = [b for b in building_results if b.windows_processed]
         return {
-            'mean_f1': float(np.mean(scored)) if scored else None,
+            'mean_f1': float(np.mean([b.overall_f1 for b in scored])) if scored else None,
+            'mean_range_f1': float(np.mean([b.overall_range_f_score for b in scored])) if scored else None,
             'answers': sum(b.total_llm_calls for b in building_results),
             'failed': sum(b.total_errors for b in building_results),
         }
@@ -2884,6 +2885,7 @@ def main():
             screen.update(
                 done=screen.state['done'] + 1,
                 latest={'building': int(building_id), 'f1': float(building_log.overall_f1) if scored else None,
+                        'range_f1': float(building_log.overall_range_f_score),
                         'precision': float(building_log.overall_precision), 'recall': float(building_log.overall_recall)},
                 time_left=time_left.text(),
                 **scores_so_far()

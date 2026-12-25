@@ -41,7 +41,7 @@ class Snapshot:
     """Everything the dashboard shows, read at one moment."""
 
     running: list[dict] = field(default_factory=list)
-    scores: list[tuple[menu.SavedRun, float | None, int]] = field(default_factory=list)
+    scores: list[tuple[menu.SavedRun, Score]] = field(default_factory=list)
     stopped: list[menu.SavedRun] = field(default_factory=list)
     computer: list[tuple[str, str]] = field(default_factory=list)
     usage: ComputerMonitor = field(default_factory=ComputerMonitor)
@@ -78,8 +78,8 @@ class Reader:
                 snapshot.stopped.append(run)
             if run.done:
                 score = self._score(run)
-                snapshot.scores.append((run, score.f1, score.failed))
-        snapshot.scores.sort(key=lambda item: (item[0].config["window_size"], not item[0].finished, -(item[1] or 0)))
+                snapshot.scores.append((run, score))
+        snapshot.scores.sort(key=lambda item: (item[0].config["window_size"], not item[0].finished, -(item[1].f1 or 0)))
         installed = menu.installed_models()
         snapshot.plan = read_plan(sorted(runs, key=lambda run: str(run.config.get("timestamp", "")), reverse=True), self._score)
         snapshot.problems = find_problems(snapshot.plan, snapshot.running, self._usage)
@@ -108,22 +108,26 @@ def _cut(table: Table, rows: list[tuple], limit: int, columns: int) -> None:
         table.add_row(Text(f"and {len(rows) - len(shown)} more", "dim"), *[""] * (columns - 1))
 
 
+def _number(value: float | None, best: bool = False) -> Text:
+    return Text("-" if value is None else f"{value:.3f}", "bold green" if best and value is not None else "")
+
+
 def _scores_panel(snapshot: Snapshot, width: int, limit: int) -> Panel:
     if not snapshot.scores:
         return _panel(Text("No results yet. They appear when the first building finishes.", "dim"), "Best scores")
     table = Table(box=None, header_style="dim", padding=(0, 2, 0, 0), expand=True)
     table.add_column("Model", ratio=1, no_wrap=True, overflow="ellipsis")
-    names = ["Window", "Thinking", "F1", "Buildings", "Failed"] if width >= 70 else ["Window", "F1", "Buildings"]
+    names = ["Window", "Thinking", "F1", "Range F1", "Buildings", "Failed"] if width >= 80 else ["Window", "F1", "Buildings"]
     for name in names:
         table.add_column(name, justify="left" if name in ("Window", "Thinking") else "right", no_wrap=True)
     rows, best = [], set()
-    for run, f1, failed in snapshot.scores:
+    for run, score in snapshot.scores:
         size = run.config["window_size"]
         first = size not in best and run.finished  # Few buildings say little, so only finished runs can be best
         best.add(size)
         cells = {"Window": f"{size}h", "Thinking": run.config.get("thinking_mode", "default"),
-                 "F1": Text("-" if f1 is None else f"{f1:.3f}", "bold green" if first else ""),
-                 "Buildings": run.progress, "Failed": Text(f"{failed:,}", "red" if failed else "")}
+                 "F1": _number(score.f1, first), "Range F1": _number(score.range_f1),
+                 "Buildings": run.progress, "Failed": Text(f"{score.failed:,}", "red" if score.failed else "")}
         rows.append((str(run.config.get("model", "?")), *(cells[name] for name in names)))
     _cut(table, rows, limit, len(names) + 1)
     return _panel(table, "Best scores for each window size")
@@ -131,7 +135,7 @@ def _scores_panel(snapshot: Snapshot, width: int, limit: int) -> Panel:
 
 def _other_scores(snapshot: Snapshot) -> bool:
     """Whether there are results that the plan table does not show."""
-    return any(run.folder not in snapshot.plan.folders for run, _, _ in snapshot.scores)
+    return any(run.folder not in snapshot.plan.folders for run, _ in snapshot.scores)
 
 
 def _plan_facts(plan: Plan) -> Table:
@@ -153,8 +157,10 @@ def _plan_panel(plan: Plan, width: int, limit: int) -> Panel | None:
     table.add_column("Model", ratio=1, no_wrap=True, overflow="ellipsis")
     for window in windows:
         table.add_column(f"{window}h", justify="right", no_wrap=True, min_width=7)
-    best = {window: max((cell.score.f1 for cell in plan.cells if cell.window == window and cell.state == "finished"
-                         and cell.score.f1 is not None), default=None) for window in windows}
+    names = ("f1", "range_f1") if width >= 22 + 15 * len(windows) else ("f1",)
+    best = {(window, name): max((value for cell in plan.cells if cell.window == window and cell.state == "finished"
+                                 and (value := getattr(cell.score, name)) is not None), default=None)
+            for window in windows for name in names}
     rows: dict[tuple[str, str], list] = {}
     for cell in plan.cells:
         rows.setdefault((cell.model, cell.mode), []).append(cell)
@@ -163,14 +169,14 @@ def _plan_panel(plan: Plan, width: int, limit: int) -> Panel | None:
     for (model, mode), cells in shown:
         values = []
         for cell in cells:
-            f1 = cell.score.f1
+            scores = [(getattr(cell.score, name), best[cell.window, name]) for name in names]
             values.append(
-                Text("-" if f1 is None else f"{f1:.3f}", "bold green" if f1 is not None and f1 == best[cell.window] else "")
+                Text(" / ").join(_number(value, value == highest) for value, highest in scores)
                 if cell.state == "finished" else Text("waiting", "dim") if cell.state == "waiting"
                 else Text(f"{'▶' if cell.state == 'running' else '■'} {cell.share:.0%}", "cyan" if cell.state == "running" else "yellow"))
         lines.append((f"{model}, {mode}" if several else model, *values))
     _cut(table, lines, limit, len(windows) + 1)
-    return _panel(Group(_plan_facts(plan), Text(plan.time_left, "yellow"), table), "Whole plan: F1, ▶ running, ■ stopped")
+    return _panel(Group(_plan_facts(plan), Text(plan.time_left, "yellow"), table), f"Whole plan: {'F1 / Range F1' if len(names) > 1 else 'F1'}, ▶ running, ■ stopped")
 
 
 def _short_plan_panel(plan: Plan) -> Panel:

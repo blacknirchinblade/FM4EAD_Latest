@@ -34,7 +34,7 @@ def study(project, monkeypatch):  # noqa: F811
         for building in buildings:
             (folder / f"building_{building}").mkdir(parents=True)
             (folder / f"building_{building}" / "building_summary.json").write_text(json.dumps(
-                {"overall_f1": 0.5, "total_llm_calls": 10, "total_errors": failed, "total_processing_time": 10 * seconds}))
+                {"overall_f1": 0.5, "overall_range_f_score": 0.625, "total_llm_calls": 10, "total_errors": failed, "total_processing_time": 10 * seconds}))
         folder.mkdir(parents=True, exist_ok=True)
         (folder / "experiment_config.json").write_text(json.dumps(
             {"model": model, "window_size": window, "thinking_mode": mode, "buildings_selected": total, "timestamp": stamp}))
@@ -142,6 +142,8 @@ def test_plan_and_problems_fit_every_terminal(study, width, height):
     shown = "\n".join(lines)
     if height >= 24:
         assert "1 of 4 runs finished" in shown and "20% of answers" in shown and "waiting" in shown and "0.500" in shown
+        assert ("0.500 / 0.625" in shown) is ("F1 / Range F1" in shown)
+        assert "Range F1" in shown or width < 130
         assert "Best scores" not in shown  # The table already shows every score
 
 
@@ -150,3 +152,11 @@ def test_other_results_stay_visible(study):
     study("c:1", 24, [1, 18])
     snapshot = dashboard.Reader().read()
     assert "c:1" in render(dashboard.draw(snapshot, Console(file=io.StringIO(), width=130, height=45)), 130, 45)
+
+
+def test_range_f1_is_shown_when_there_is_room(study):
+    study("a:1", 24, [1, 18])
+    shown = dashboard.Reader().read().plan
+    assert "0.500 / 0.625" in render(dashboard._plan_panel(shown, 60, 9), 60)
+    narrow = render(dashboard._plan_panel(shown, 45, 9), 45)
+    assert "0.500" in narrow and "0.625" not in narrow and "Range" not in narrow
