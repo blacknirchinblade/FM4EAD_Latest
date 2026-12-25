@@ -80,7 +80,7 @@ load_dotenv()
 
 from energy_anomaly_detection.data.data_loader import DataLoader
 from energy_anomaly_detection.data.temporal_filter import TemporalFilter
-from energy_anomaly_detection.models.ollama_models import OllamaModel, model_is_available
+from energy_anomaly_detection.models.ollama_models import OllamaModel, get_thinking_modes, model_is_available
 from energy_anomaly_detection.models.api_models import APIModel
 from energy_anomaly_detection.prompts.prompt_builder import PromptBuilder
 from energy_anomaly_detection.utils.enhanced_experiment_logger import (
@@ -186,7 +186,8 @@ OLLAMA_NUM_PARALLEL = 8
 SUPPORTED_PROVIDERS = ['ollama', 'openrouter', 'gemini', 'deepseek']
 
 
-def create_model(model_name: str, provider: str, api_key: str = None, logger=None):
+def create_model(model_name: str, provider: str, api_key: str = None, logger=None,
+                 thinking: str = 'default'):
     """
     Create appropriate model instance based on provider.
     
@@ -195,6 +196,7 @@ def create_model(model_name: str, provider: str, api_key: str = None, logger=Non
         provider: Provider type ('ollama', 'openrouter', 'gemini')
         api_key: API key for cloud providers (optional, can use env vars)
         logger: Logger instance
+        thinking: Ollama thinking mode (default/on/off)
     
     Returns:
         Model instance (OllamaModel or APIModel)
@@ -202,7 +204,7 @@ def create_model(model_name: str, provider: str, api_key: str = None, logger=Non
     provider = provider.lower()
     
     if provider == 'ollama':
-        return OllamaModel(model_name, logger=logger)
+        return OllamaModel(model_name, logger=logger, thinking=thinking)
     elif provider in ['openrouter', 'gemini', 'deepseek']:
         return APIModel(model_name, provider=provider, api_key=api_key, logger=logger)
     else:
@@ -640,6 +642,7 @@ NO LIMITS APPLIED:
                     # Experiment configuration columns (for filtering/analysis)
                     'prompt_technique': window_log.prompt_technique,
                     'prompt_profile': window_log.prompt_profile,
+                    'thinking_mode': window_log.thinking_mode,
                     'num_few_shot': window_log.num_few_shot,
                     'feature_categories': ','.join(window_log.feature_categories) if window_log.feature_categories else ''
                 })
@@ -814,6 +817,7 @@ def process_window(window: pd.DataFrame, window_index: int, building_id: int,
         true_anomaly_ratio=true_anomaly_ratio,
         llm_model=model.model_name,
         prompt_profile=prompt_profile,
+        thinking_mode=getattr(model, 'thinking', 'default'),
         explanation_needed=explanation_needed
     )
     
@@ -904,6 +908,7 @@ def process_window(window: pd.DataFrame, window_index: int, building_id: int,
             total_tokens=response.get('total_tokens', 0),
             inference_time=response.get('inference_time', 0),
             parsing_success=response.get('success', False),
+            thinking=response.get('thinking', ''),
             temperature=current_temperature
         )
         
@@ -938,6 +943,7 @@ def process_window(window: pd.DataFrame, window_index: int, building_id: int,
                         )
                         # Log retry response
                         llm_log.raw_response = retry_response.get('content', '')
+                        llm_log.thinking = retry_response.get('thinking', '')
                         llm_log.inference_time = retry_response.get('inference_time', 0)
                         llm_log.completion_tokens = retry_response.get('completion_tokens', 0)
                         logger.info(f" Retry successful for Building {building_id}, Window {window_index}")
@@ -1179,6 +1185,7 @@ def process_windows_parallel(
                 true_anomaly_ratio=0.0,
                 llm_model=model.model_name,
                 prompt_profile=prompt_profile,
+                thinking_mode=getattr(model, 'thinking', 'default'),
                 explanation_needed=explanation_needed,
                 was_skipped=True,
                 skip_reason="no_anomalies",
@@ -1363,6 +1370,7 @@ def process_building(building_id: int, building_data: pd.DataFrame,
         'features': feature_categories,
         'prompt_technique': prompt_technique,
         'prompt_profile': prompt_profile,
+        'thinking_mode': getattr(model, 'thinking', 'default'),
         'explanation_needed': explanation_needed,  # Track explanation mode
         'smart_selection': True,  # ALWAYS ON
         'no_limits': True,  # NO TRUNCATION, NO PRECISION LIMITS
@@ -1388,6 +1396,7 @@ def process_building(building_id: int, building_data: pd.DataFrame,
         # Experiment configuration (NEW v2.2)
         prompt_technique=prompt_technique,
         prompt_profile=prompt_profile,
+        thinking_mode=getattr(model, 'thinking', 'default'),
         num_few_shot=num_few_shot,
         reasoning_variant=reasoning_variant,
         feature_categories=feature_categories if feature_categories else []
@@ -1680,6 +1689,7 @@ def export_building_metrics_csv(building_results: List[BuildingLog], output_path
             # NEW v2.2: Experiment configuration columns
             'prompt_technique': bldg.prompt_technique,
             'prompt_profile': bldg.prompt_profile,
+            'thinking_mode': bldg.thinking_mode,
             'num_few_shot': bldg.num_few_shot,
             'reasoning_variant': bldg.reasoning_variant,
             'feature_categories': ','.join(bldg.feature_categories) if bldg.feature_categories else '',
@@ -1936,6 +1946,7 @@ def export_window_summary_csv(building_results: List[BuildingLog], output_path: 
                 # NEW v2.2: Experiment configuration columns
                 'prompt_technique': wl.prompt_technique,
                 'prompt_profile': wl.prompt_profile,
+                'thinking_mode': wl.thinking_mode,
                 'num_few_shot': wl.num_few_shot,
                 'feature_categories': ','.join(wl.feature_categories) if wl.feature_categories else '',
                 'llm_model': wl.llm_model
@@ -1948,7 +1959,7 @@ def export_window_summary_csv(building_results: List[BuildingLog], output_path: 
             'window_recall', 'window_accuracy', 'llm_called', 'skip_reason',
             'true_anomaly_count', 'predicted_anomaly_count', 'window_size_hours',
             'processing_time_seconds', 'prompt_tokens', 'completion_tokens', 'total_tokens',
-            'prompt_technique', 'prompt_profile', 'num_few_shot', 'feature_categories', 'llm_model'
+            'prompt_technique', 'prompt_profile', 'thinking_mode', 'num_few_shot', 'feature_categories', 'llm_model'
         ]
         
         with open(csv_path, 'w', newline='') as f:
@@ -2104,6 +2115,28 @@ def generate_robustness_recommendations_json(building_results: List[BuildingLog]
 
 # MAIN FUNCTION
 
+def run_thinking_modes(model_name: str, cli_args: List[str]) -> int:
+    """Run each supported thinking mode as its own experiment and return an exit code."""
+    console = Console()
+    if not ensure_ollama_ready(model_name):
+        console.print("[red] Failed to setup Ollama! Aborting.[/red]")
+        return 1
+    modes = get_thinking_modes(model_name)
+    if len(modes) == 1:
+        console.print(f"[yellow]{model_name} supports only thinking {modes[0]}; running that mode once.[/yellow]")
+
+    failed = []
+    for mode in modes:
+        console.print(f"[bold cyan]Starting thinking {mode} for {model_name}[/bold cyan]")
+        # The last --thinking value wins, so this overrides "both" for the child run.
+        command = [sys.executable, str(Path(__file__).resolve()), *cli_args, '--thinking', mode]
+        if subprocess.run(command).returncode != 0:
+            failed.append(mode)
+    if failed:
+        console.print(f"[red]Failed thinking modes: {', '.join(failed)}[/red]")
+    return 1 if failed else 0
+
+
 def main():
     """Main execution - process all buildings"""
     parser = argparse.ArgumentParser(
@@ -2151,6 +2184,10 @@ def main():
     parser.add_argument('--prompt-profile', choices=['standard', 'meter_indices_v1'],
                        default='standard',
                        help='Versioned prompt profile. meter_indices_v1 uses meter readings only and sparse index output.')
+
+    parser.add_argument('--thinking', choices=['default', 'on', 'off', 'both'], default='default',
+                       help='Ollama thinking mode. both runs off then on as separate experiments, or only '
+                            'the mode the model supports. default leaves the choice to Ollama.')
 
     parser.add_argument('--explanation-needed', action='store_true',
                        help='Enable explanation mode - LLM will provide reasons for detected anomalies')
@@ -2247,6 +2284,13 @@ def main():
         if args.num_few_shot:
             parser.error('--prompt-profile meter_indices_v1 is zero-shot; set --num-few-shot 0')
 
+    if args.thinking != 'default' and args.provider != 'ollama':
+        parser.error('--thinking is supported only with --provider ollama')
+    if args.thinking == 'both':
+        if args.clean:
+            parser.error('--thinking both cannot be combined with --clean; the second run would delete the first')
+        sys.exit(run_thinking_modes(args.model, sys.argv[1:]))
+
     if args.window_size in WINDOW_SIZES:
         window_size = WINDOW_SIZES[args.window_size]
     else:
@@ -2258,7 +2302,8 @@ def main():
     # Replace problematic characters in model name for directory names
     model_name_safe = args.model.replace(':', '_').replace('/', '_').replace('\\', '_')
     profile_suffix = "" if args.prompt_profile == "standard" else f"_{args.prompt_profile}"
-    experiment_name = f"all_buildings_{model_name_safe}_{window_size}h_{feature_str}{profile_suffix}_{timestamp}"
+    thinking_suffix = "" if args.thinking == "default" else f"_thinking_{args.thinking}"
+    experiment_name = f"all_buildings_{model_name_safe}_{window_size}h_{feature_str}{profile_suffix}{thinking_suffix}_{timestamp}"
     
     # Setup directories
     output_dir = project_root / args.output_dir
@@ -2288,6 +2333,7 @@ def main():
     console.print(f"[yellow]Features:[/yellow] {selected_features if selected_features else 'none (baseline)'}")
     console.print(f"[yellow]Prompt Technique:[/yellow] {args.prompt_technique}")
     console.print(f"[yellow]Prompt Profile:[/yellow] {args.prompt_profile}")
+    console.print(f"[yellow]Thinking:[/yellow] {args.thinking}")
     console.print(f"[yellow]Explanations:[/yellow] {'Enabled' if args.explanation_needed else 'Disabled'}")
     console.print(f"[yellow]Few-shot:[/yellow] {args.num_few_shot} examples (zero-shot)" if args.num_few_shot == 0 else f"[yellow]Few-shot:[/yellow] {args.num_few_shot} examples")
     console.print(f"[yellow]API Sleep:[/yellow] {args.api_sleep}s between requests")
@@ -2323,6 +2369,7 @@ def main():
     logger.info(f"Window Size: {window_size}h")
     logger.info(f"Features: {selected_features if selected_features else 'none'}")
     logger.info(f"Prompt Profile: {args.prompt_profile}")
+    logger.info(f"Thinking: {args.thinking}")
     logger.info(f"Explanations: {args.explanation_needed}")
     logger.info(f"API Sleep: {args.api_sleep}s")
     logger.info(f"Parallel Windows: {args.parallel_windows}")
@@ -2336,7 +2383,12 @@ def main():
         console.print("[cyan]Setting up Ollama...[/cyan]")
         if not ensure_ollama_ready(args.model):
             console.print("[red] Failed to setup Ollama! Aborting.[/red]")
-            return
+            sys.exit(1)
+        if args.thinking != 'default':
+            supported = get_thinking_modes(args.model)
+            if args.thinking not in supported:
+                console.print(f"[red] {args.model} does not support thinking {args.thinking}; supported: {', '.join(supported)}[/red]")
+                sys.exit(1)
     else:
         console.print(f"[cyan]Using {args.provider} API provider...[/cyan]")
         console.print(f"[green] {args.provider.upper()} API ready[/green]")
@@ -2351,6 +2403,7 @@ def main():
         'features': selected_features,
         'prompt_technique': args.prompt_technique,
         'prompt_profile': args.prompt_profile,
+        'thinking_mode': args.thinking,
         'explanation_needed': args.explanation_needed,  # Track explanation mode
         # NEW v3.0: Enhanced prompt engineering config
         'num_few_shot': args.num_few_shot,
@@ -2439,7 +2492,8 @@ def main():
         model_name=args.model,
         provider=args.provider,
         api_key=api_key,
-        logger=logger
+        logger=logger,
+        thinking=args.thinking
     )
     prompt_builder = PromptBuilder(logger=logger)
     

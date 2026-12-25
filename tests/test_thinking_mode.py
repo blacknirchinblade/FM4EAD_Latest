@@ -1,0 +1,103 @@
+"""Checks for the Ollama thinking on/off comparison."""
+
+__author__ = "Ganesh"
+__affiliation__ = "Edge Intelligence Lab, IISc"
+
+import importlib.util
+import subprocess
+import sys
+from pathlib import Path
+from types import SimpleNamespace
+
+import pytest
+
+from energy_anomaly_detection.models import ollama_models
+
+
+RUNNER_PATH = Path(__file__).resolve().parents[1] / "experiments" / "zero_shot_llm" / "run_all_buildings.py"
+
+
+@pytest.fixture
+def fake_ollama(monkeypatch):
+    """Serve canned Ollama replies and record request bodies."""
+    state = SimpleNamespace(capabilities=[], reply={}, requests=[])
+
+    def post(url, json, timeout):
+        state.requests.append((url, json))
+        body = {"capabilities": state.capabilities} if url.endswith("/show") else state.reply
+        return SimpleNamespace(raise_for_status=lambda: None, json=lambda: body)
+
+    monkeypatch.setattr(ollama_models.requests, "post", post)
+    return state
+
+
+@pytest.mark.parametrize(
+    "capabilities, reply, expected",
+    [
+        (["completion"], {}, ["off"]),
+        (["completion", "thinking"], {"response": "OK"}, ["off", "on"]),
+        (["completion", "thinking"], {"response": "OK", "thinking": "The user says"}, ["on"]),
+        (["completion", "thinking"], {"response": "<think>\nOkay"}, ["on"]),
+    ],
+)
+def test_supported_modes_are_verified(fake_ollama, capabilities, reply, expected):
+    fake_ollama.capabilities = capabilities
+    fake_ollama.reply = reply
+    assert ollama_models.get_thinking_modes("any-model") == expected
+
+
+@pytest.mark.parametrize("mode, sent", [("default", None), ("on", True), ("off", False)])
+def test_request_carries_thinking_mode(fake_ollama, mode, sent):
+    fake_ollama.reply = {"response": "{}", "thinking": "Reading 3 is high"}
+    model = ollama_models.OllamaModel("gemma4:e2b", thinking=mode)
+    result = model.generate_response("prompt")
+    assert fake_ollama.requests[0][1].get("think") is sent
+    assert result["thinking"] == "Reading 3 is high"
+
+
+def test_thinking_on_gets_the_reasoning_token_budget():
+    on = ollama_models.OllamaModel("gemma4:e2b", thinking="on")
+    off = ollama_models.OllamaModel("gemma4:e2b", thinking="off")
+    assert on.calculate_dynamic_max_tokens(24) > off.calculate_dynamic_max_tokens(24)
+
+
+@pytest.fixture(scope="module")
+def runner():
+    sys.path.insert(0, str(RUNNER_PATH.parent))
+    spec = importlib.util.spec_from_file_location("run_all_buildings_thinking", RUNNER_PATH)
+    module = importlib.util.module_from_spec(spec)
+    sys.modules[spec.name] = module
+    spec.loader.exec_module(module)
+    return module
+
+
+def test_both_runs_every_mode_and_reports_failure(runner, monkeypatch):
+    commands = []
+
+    def run(command):
+        commands.append(command)
+        return SimpleNamespace(returncode=1 if command[-1] == "off" else 0)
+
+    monkeypatch.setattr(runner, "ensure_ollama_ready", lambda model: True)
+    monkeypatch.setattr(runner, "get_thinking_modes", lambda model: ["off", "on"])
+    monkeypatch.setattr(runner.subprocess, "run", run)
+
+    assert runner.run_thinking_modes("m", ["--thinking", "both", "--window-size", "48"]) == 1
+    assert [command[-2:] for command in commands] == [["--thinking", "off"], ["--thinking", "on"]]
+    assert all("48" in command for command in commands)
+
+
+@pytest.mark.parametrize(
+    "arguments, message",
+    [
+        (["--thinking", "both", "--clean"], "cannot be combined with --clean"),
+        (["--thinking", "on", "--provider", "deepseek"], "only with --provider ollama"),
+    ],
+)
+def test_unsafe_combinations_are_rejected(arguments, message, tmp_path):
+    result = subprocess.run(
+        [sys.executable, str(RUNNER_PATH), "--output-dir", str(tmp_path / "out"), *arguments],
+        capture_output=True, text=True, timeout=60,
+    )
+    assert result.returncode == 2
+    assert message in result.stderr

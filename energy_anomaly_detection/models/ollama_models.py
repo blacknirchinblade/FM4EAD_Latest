@@ -35,13 +35,50 @@ def model_is_available(model_name: str, available_models: List[str]) -> bool:
     return False
 
 
+def get_thinking_modes(model_name: str) -> List[str]:
+    """Return the thinking modes a model really supports, in run order.
+
+    Some models advertise thinking but keep reasoning when it is disabled, so the
+    ``off`` mode is confirmed with a short request instead of trusted.
+    """
+    generate_url = get_ollama_base_url()
+    show_url = generate_url[: -len("/generate")] + "/show"
+    response = requests.post(show_url, json={"model": model_name}, timeout=30)
+    response.raise_for_status()
+    if "thinking" not in response.json().get("capabilities", []):
+        return ["off"]
+
+    response = requests.post(
+        generate_url,
+        json={
+            "model": model_name,
+            "prompt": "Reply with OK.",
+            "stream": False,
+            "think": False,
+            "options": {"temperature": 0, "num_predict": 64},
+        },
+        timeout=600,
+    )
+    response.raise_for_status()
+    result = response.json()
+    still_thinks = bool(result.get("thinking")) or "<think>" in result.get("response", "").lower()
+    return ["on"] if still_thinks else ["off", "on"]
+
+
 class OllamaModel(LLMInterface):
     """Interface for Ollama local LLMs with Pydantic validation"""
     
     def __init__(self, model_name: str = "llama3", 
                  base_url: Optional[str] = None,
-                 logger: Optional[logging.Logger] = None):
+                 logger: Optional[logging.Logger] = None,
+                 thinking: str = "default"):
         super().__init__(model_name, logger)
+        if thinking not in ("default", "on", "off"):
+            raise ValueError(f"Unsupported thinking mode: {thinking!r}")
+        self.thinking = thinking
+        if thinking == "on":
+            # Thinking shares the output budget, so use the reasoning-model limit.
+            self.is_reasoning_model = True
         # Use provided base_url or get from environment
         self.base_url = base_url if base_url else get_ollama_base_url()
         self.logger.info(f"Initialized Ollama interface with model: {model_name}, URL: {self.base_url}")
@@ -61,6 +98,9 @@ class OllamaModel(LLMInterface):
                 }
             }
             
+            if self.thinking != "default":
+                data["think"] = self.thinking == "on"
+
             response = requests.post(
                 self.base_url,
                 json=data,
@@ -75,6 +115,7 @@ class OllamaModel(LLMInterface):
             
             return {
                 'content': content,
+                'thinking': result.get('thinking') or '',
                 'prompt_tokens': prompt_eval_count,
                 'completion_tokens': eval_count,
                 'total_tokens': prompt_eval_count + eval_count,

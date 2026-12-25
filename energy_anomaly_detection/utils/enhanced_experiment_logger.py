@@ -74,6 +74,7 @@ class WindowLog:
     # Prompt configuration
     prompt_technique: str = ""
     prompt_profile: str = "standard"
+    thinking_mode: str = "default"
     num_few_shot: int = 0
     feature_categories: List[str] = field(default_factory=list)
     
@@ -113,6 +114,7 @@ class BuildingLog:
     # Prompt configuration
     prompt_technique: str = ""
     prompt_profile: str = "standard"
+    thinking_mode: str = "default"
     num_few_shot: int = 0
     reasoning_variant: str = ""
     feature_categories: List[str] = field(default_factory=list)
@@ -221,6 +223,7 @@ class LLMInteractionLog:
     # Processing
     inference_time: float
     parsing_success: bool
+    thinking: str = ""  # Reasoning text returned separately by the model
     parsed_predictions: Optional[List[int]] = None
     
     # Error handling
