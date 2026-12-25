@@ -170,3 +170,93 @@ def test_runs_with_and_without_a_seed_are_never_mixed(workspace):
     config_path.parent.rename(tmp_path / "out" / "earlier")  # Folder names only differ by the second
     run(FakeModel(), "--resume", "--max-buildings", "1")  # The seed starts another experiment
     assert len(list((tmp_path / "out").iterdir())) == 2
+
+
+class FailingModel(FakeModel):
+    """Give no usable answer to the calls with these numbers."""
+
+    def __init__(self, *failing):
+        super().__init__()
+        self.failing = failing
+
+    def generate_response(self, prompt, max_tokens=-1, temperature=0.0, **kwargs):
+        answer = super().generate_response(prompt, max_tokens, temperature, **kwargs)
+        return {**answer, "content": "I cannot help"} if self.calls in self.failing else answer
+
+
+def read_lines(path):
+    return [json.loads(line) for line in path.read_text().splitlines()]
+
+
+def test_only_failed_windows_are_redone(workspace):
+    _, run, tmp_path = workspace
+    run(FakeModel(), output="reference")
+    # Three attempts each: window 1 of building 1 and window 0 of building 3
+    run(FailingModel(2, 3, 4, 7, 8, 9))
+    folder = only_folder(tmp_path / "out")
+    errors = [int(row["total_errors"]) for row in metrics(folder)]
+    assert errors == [1, 0, 1]
+    before = read_lines(folder / "building_1" / "window_predictions.jsonl")
+    untouched = (folder / "building_2" / "building_summary.json").read_bytes()
+
+    model = FakeModel()
+    run(model, "--redo-failed")
+
+    assert model.calls == 2  # Only the failed windows
+    assert metrics(folder) == metrics(only_folder(tmp_path / "reference"))
+    assert (folder / "building_2" / "building_summary.json").read_bytes() == untouched
+    after = read_lines(folder / "building_1" / "window_predictions.jsonl")
+    for key in ("predictions", "total_tokens", "retry_count"):
+        assert after[0][key] == before[0][key]
+    assert after[0]["processing_time_seconds"] >= before[0]["processing_time_seconds"]
+    config = json.loads((folder / "experiment_config.json").read_text())
+    assert config["seed"] == 42
+    assert [(entry["windows"], entry["still_failed"]) for entry in config["redone"]] == [
+        ({"1": [1], "3": [0]}, {"1": 0, "3": 0})]
+    summary = json.loads((folder / "experiment_summary.json").read_text())
+    assert sum(building["total_errors"] for building in summary["per_building_results"]) == 0
+    assert len(list((folder / "interrupted").iterdir())) == 2
+
+    again = FakeModel()
+    run(again, "--redo-failed")
+    assert again.calls == 0
+
+
+def test_a_redo_that_fails_or_stops_keeps_the_saved_results(workspace):
+    _, run, tmp_path = workspace
+    run(FailingModel(2, 3, 4))
+    folder = only_folder(tmp_path / "out")
+    saved = {path: path.read_bytes() for path in (folder / "building_1").iterdir()}
+
+    with pytest.raises(KeyboardInterrupt):
+        run(FakeModel(stop_after=0, error=KeyboardInterrupt), "--redo-failed")
+    assert {path: path.read_bytes() for path in (folder / "building_1").iterdir()} == saved
+
+    run(FailingModel(1, 2, 3), "--redo-failed")
+    assert {path: path.read_bytes() for path in (folder / "building_1").iterdir()} == saved
+
+    model = FakeModel()
+    run(model, "--redo-failed")
+    assert model.calls == 1
+    config = json.loads((folder / "experiment_config.json").read_text())
+    assert [entry["still_failed"] for entry in config["redone"]] == [{"1": 1}, {"1": 0}]
+
+
+def test_redo_stops_when_the_prompt_has_changed(workspace):
+    _, run, tmp_path = workspace
+    run(FailingModel(2, 3, 4))
+    folder = only_folder(tmp_path / "out")
+    log = folder / "building_1" / "llm_interactions.jsonl"
+    log.write_text("".join(json.dumps({**line, "full_prompt": "old"}) + "\n" for line in read_lines(log)))
+    model = FakeModel()
+    with pytest.raises(SystemExit) as stopped:
+        run(model, "--redo-failed")
+    assert stopped.value.code == 2 and model.calls == 0
+    assert (folder / "building_1" / "building_summary.json").is_file()
+
+
+def test_redo_needs_an_earlier_experiment(workspace):
+    _, run, tmp_path = workspace
+    with pytest.raises(SystemExit):
+        run(FakeModel(), "--redo-failed")
+    assert not (tmp_path / "out").exists()

@@ -49,6 +49,7 @@ DESCRIPTIONS = {
 MENU_SECTIONS = {
     "run": "Set up and start an experiment",
     "resume": "Continue a stopped run",
+    "redo": "Ask again only for the windows that failed",
     "dashboard": "Live full-screen view of runs, scores and the GPU",
     "results": "Compare scores and find the result files",
     "add": "Add a model to an earlier experiment",
@@ -56,7 +57,7 @@ MENU_SECTIONS = {
     "clean": "Stop, free the GPU, delete old results or close tmux",
     "alerts": "Set up emails",
 }
-IN_TMUX = ("menu", "run", "resume", "add")  # These can start an experiment
+IN_TMUX = ("menu", "run", "resume", "redo", "add")  # These can start an experiment
 console = Console()
 error_console = Console(stderr=True)
 
