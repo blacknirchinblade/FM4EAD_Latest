@@ -16,7 +16,10 @@ from energy_anomaly_detection.evaluation.advanced_metrics import METRICS_VERSION
 from energy_anomaly_detection.models.api_models import APIModel
 
 
-UP, DOWN, ENTER, CTRL_C = "\x1b[A", "\x1b[B", "\r", "\x03"
+UP, DOWN, ENTER, SPACE, CTRL_C, CTRL_U = "\x1b[A", "\x1b[B", "\r", " ", "\x03", "\x15"
+# 12 days each; building 1 has 3 anomalous days and building 18 has 5
+LABELS_1 = [int(hour % 24 == 5 and hour // 24 < 3) for hour in range(288)]
+LABELS_18 = [int(hour % 24 == 5 and hour // 24 < 5) for hour in range(288)]
 
 
 @pytest.fixture
@@ -34,7 +37,9 @@ def project(tmp_path, monkeypatch):
     monkeypatch.setattr(menu, "RESULTS_ROOT", tmp_path / "results")
     monkeypatch.setattr(menu, "LAST_SETTINGS", tmp_path / "results" / ".last_menu_settings.json")
     monkeypatch.setattr(menu, "installed_models", lambda: {"gemma4:e2b": 4.6})
-    monkeypatch.setattr(menu, "read_windows", lambda: {size: {1: (3, 10), 18: (5, 20)} for size in menu.WINDOWS})
+    monkeypatch.setattr(menu, "read_labels", lambda: {1: LABELS_1, 18: LABELS_18})
+    monkeypatch.setattr(menu.notify, "ENV_FILE", tmp_path / ".env")
+    monkeypatch.delenv("ALERT_EMAIL", raising=False)
     monkeypatch.setattr(menu, "_run", lambda command, env=None: calls.append((command, env)) or 0)
     return tmp_path, calls
 
@@ -60,6 +65,9 @@ def save_run(root, name="run", done=1, summary=False, **config):
     (menu.check_model_name, "llama3", "llama3:latest"),
     (lambda value: menu.check_building_count(value, 406), "20", 20),
     (lambda value: menu.check_building_ids(value, {1, 18}), "1, 18 1", [1, 18]),
+    (menu.check_window_sizes, "96h, 6 6", [6, 96]),
+    (menu.check_optional_email, " ", ""),
+    (menu.check_optional_email, " me@example.com ", "me@example.com"),
     (menu.check_normal_windows, "10", "10"),
     (menu.check_normal_windows, "10 %", "10%"),
     (menu.check_folder, "results/trial/", "results/trial"),
@@ -75,6 +83,10 @@ def test_typed_input_is_accepted(check, value, expected):
     (lambda value: menu.check_building_count(value, 406), "0"),
     (lambda value: menu.check_building_ids(value, {1, 18}), "1, 2"),
     (lambda value: menu.check_building_ids(value, None), "all"),
+    (menu.check_window_sizes, "1"),
+    (menu.check_window_sizes, "day"),
+    (menu.check_window_sizes, "721"),
+    (menu.check_optional_email, "me@home"),
     (menu.check_normal_windows, "0"),
     (menu.check_normal_windows, "150%"),
     (menu.check_folder, " "),
@@ -133,7 +145,7 @@ def test_stopping_does_not_start_the_next_model(project, monkeypatch):
 def test_damaged_saved_settings_fall_back_to_defaults(project):
     root, _ = project
     menu.LAST_SETTINGS.parent.mkdir(parents=True)
-    for text in ("{", "[]", '{"models": ["--x"]}', '{"windows": [5]}', '{"unknown": 1}', '{"models": 3}'):
+    for text in ("{", "[]", '{"models": ["--x"]}', '{"windows": [1]}', '{"unknown": 1}', '{"models": 3}'):
         menu.LAST_SETTINGS.write_text(text)
         assert menu.load_settings() == menu.Settings()
 
@@ -195,3 +207,123 @@ def test_menu_needs_a_terminal(monkeypatch, capsys):
     monkeypatch.setattr(cli.sys.stdin, "isatty", lambda: False, raising=False)
     assert cli.main(["menu"]) == 2
     assert "interactive terminal" in capsys.readouterr().err
+
+
+def test_expected_time_uses_measured_speeds(project):
+    root, _ = project
+    counts = {24: {1: (3, 10), 18: (5, 20)}}
+    settings = menu.Settings(models=["gemma4:e2b"], windows=[24], thinking="off")
+    assert "not known yet" in menu.estimate_time(settings, counts)
+    folder = save_run(root)
+    (folder / "building_0" / "building_summary.json").write_text(
+        json.dumps({"total_llm_calls": 2, "total_processing_time": 120}))
+    assert menu.estimate_time(settings, counts).startswith("about 8 min")  # 8 calls at 60 s
+    settings.thinking = "both"
+    assert "not known yet" in menu.estimate_time(settings, counts)
+
+
+def test_progress_shows_running_experiments(project, capsys, monkeypatch):
+    root, _ = project
+    monkeypatch.setattr(menu.console, "width", 200)
+    menu.show_progress()
+    assert "No experiment is running" in capsys.readouterr().out
+    folder = save_run(root, done=0)
+    (folder / "building_1").mkdir()
+    (folder / "building_1" / "building_summary.json").write_text(
+        json.dumps({"total_llm_calls": 3, "total_processing_time": 180}))
+    with open(folder / ".run.lock", "w") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        menu.show_progress()
+    shown = capsys.readouterr().out
+    assert "1/2" in shown and "5 min left" in shown  # Building 18 needs 5 calls at 60 s
+
+
+def test_typed_window_sizes_reach_the_script(project, keys):
+    root, calls = project
+    keys(DOWN * 2 + ENTER)                              # Window sizes
+    keys(DOWN * 7 + SPACE + ENTER + "6, 100" + ENTER)   # Type other sizes, next to 24, 48 and 72
+    keys(UP * 2 + ENTER + ENTER)
+    menu.run_experiment()
+    assert calls[0][0][2] == "6 24 48 72 100"
+    assert menu.describe_leftover([24, 100]) == "100h: the last window has only 88 hours"
+
+
+def test_email_is_optional_and_passed_to_the_script(project, keys, monkeypatch):
+    root, calls = project
+    keys(ENTER + ENTER)
+    menu.run_experiment()
+    assert "ALERT_EMAIL" not in dict(menu.build_runs(menu.Settings())[0][0])
+    menu.save_alert_settings({"SMTP_HOST": "mail.example.com"})
+    keys(UP * 2 + ENTER + "me@example.com" + ENTER)     # Email alert is second from the bottom
+    keys(UP * 7 + ENTER + ENTER)
+    menu.run_experiment()
+    assert calls[1][1]["ALERT_EMAIL"] == "me@example.com"
+
+
+def test_rejected_mail_account_is_not_kept(project, keys, monkeypatch):
+    monkeypatch.setattr(menu.notify, "send", lambda *arguments: "the mail server refused the account or password")
+    keys("me@example.com" + ENTER + ENTER + ENTER + "wrong" + ENTER)  # Address, Gmail, same account, password
+    assert menu.choose_email("") == ""
+    assert "SMTP_PASSWORD" not in menu.notify.dotenv_values(menu.notify.ENV_FILE)
+
+
+def test_added_model_uses_the_earlier_settings(project, keys):
+    root, calls = project
+    common = {"prompt_profile": "meter_indices_v1", "explanation_needed": True, "stride": 24, "normal_windows": "10%",
+              "buildings": "1,18"}
+    save_run(root, "a", **common)
+    save_run(root, "b", **{**common, "thinking_mode": "on"})
+    save_run(root, "c", **{**common, "prompt_profile": "standard"})  # Not comparable
+    [(settings, models)] = menu.find_studies()
+    assert models == {"gemma4:e2b"} and settings.thinking == "both"
+    keys(ENTER)                    # The only experiment
+    keys(DOWN + SPACE + ENTER)     # The second model in the list
+    keys(ENTER + ENTER)            # Start, confirm
+    menu.add_model()
+    command, env = calls[0]
+    assert command[1:] == [APIModel.OLLAMA_ALL_MODELS[1], "24"]
+    assert (env["BUILDINGS"], env["NORMAL_WINDOWS"], env["OUTPUT_ROOT"]) == ("1,18", "10%", "results/study")
+
+
+def test_every_option_is_explained_and_has_a_number(monkeypatch):
+    choices = [menu.Choice("Run", "run", description="Starts it."), menu.Choice("Old", "old", disabled="not now")]
+    monkeypatch.setattr(menu.console, "height", 40)
+    first, second = menu._explain(choices, numbered=True)
+    assert [text for _, text in first.title] == ["1. Run", "\n      Starts it."]
+    assert menu._explain([menu.Choice("Back", "back")], numbered=True)[0].title == [("bold", "1. Back")]
+    assert second.title == "2. Old" and second.disabled == "not now"
+    monkeypatch.setattr(menu.console, "height", 5)  # Too small: only the highlighted option is explained
+    assert menu._explain(choices, numbered=True)[0].description == "Starts it."
+
+
+def test_number_key_moves_to_an_option(project, keys):
+    keys("3" + ENTER)
+    assert menu._select("Pick", [menu.Choice(name, name) for name in ("a", "b", "c")]) == "c"
+
+
+def test_ticking_everything_does_not_require_typing(project, keys):
+    keys("a" + ENTER + ENTER)
+    assert menu.choose_windows([24]) == sorted({*menu.WINDOWS, *menu.MORE_WINDOWS})
+
+
+def test_several_model_names_can_be_typed():
+    assert menu.check_model_names("gemma4:12b, llama3") == ["gemma4:12b", "llama3:latest"]
+
+
+def test_gmail_account_is_saved_after_a_successful_test(project, keys, monkeypatch):
+    sent = []
+    monkeypatch.setattr(menu.notify, "send", lambda title, message, address: sent.append(address) or "sent")
+    keys("you@example.com" + ENTER + ENTER + CTRL_U + "lab@gmail.com" + ENTER + "abcd efgh ijkl mnop" + ENTER)
+    assert menu.choose_email("") == "you@example.com"
+    assert sent == ["you@example.com"]
+    assert menu.notify.dotenv_values(menu.notify.ENV_FILE) == {
+        "SMTP_HOST": "smtp.gmail.com", "SMTP_PORT": "587", "SMTP_USER": "lab@gmail.com",
+        "SMTP_PASSWORD": "abcdefghijklmnop"}
+
+
+def test_another_mail_server_can_be_used(project, keys, monkeypatch):
+    monkeypatch.setattr(menu.notify, "send", lambda *arguments: "sent")
+    keys("2" + ENTER + "mail.example.com" + ENTER + CTRL_U + "465" + ENTER + ENTER + "a pass word" + ENTER)
+    assert menu.set_up_sender("me@example.com")
+    saved = menu.notify.dotenv_values(menu.notify.ENV_FILE)
+    assert (saved["SMTP_HOST"], saved["SMTP_PORT"], saved["SMTP_PASSWORD"]) == ("mail.example.com", "465", "a pass word")

@@ -73,7 +73,7 @@ def _parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         prog="energy-anomaly",
         description="Run zero shot energy time series anomaly detection workflows.",
-        epilog="Run without arguments, or with `menu`, for the interactive menu. Shortcuts: `run`, `resume`, `results`. "
+        epilog="Run without arguments, or with `menu`, for the interactive menu. Shortcuts: `run`, `add`, `resume`, `progress`, `results`, `alerts`. "
                "Use `commands` to browse workflows.",
     )
     parser.add_argument("--debug", action="store_true", help="Print dispatcher diagnostics and command details.")
@@ -138,7 +138,11 @@ def main(argv: Sequence[str] | None = None) -> int:
     if values and values[0] == "commands":
         _show_commands()
         return 0
-    if values and values[0] in ("menu", "run", "resume", "results"):
+    if values and values[0] == "notify":
+        from energy_anomaly_detection.utils.notify import main as notify
+
+        return notify([value for value in values[1:] if value != "--"])
+    if values and values[0] in ("menu", "run", "add", "resume", "results", "progress", "alerts"):
         if len(values) > 1:
             parser.error(f"`{values[0]}` opens the interactive menu and takes no options; "
                          "use `experiment run -- [options]` instead")

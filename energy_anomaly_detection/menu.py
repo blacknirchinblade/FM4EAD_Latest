@@ -11,6 +11,7 @@ import os
 import re
 import shlex
 from dataclasses import asdict, dataclass, field
+from functools import lru_cache
 from pathlib import Path
 from statistics import fmean
 from typing import Any, Callable
@@ -23,6 +24,10 @@ from rich.panel import Panel
 from rich.table import Table
 
 from energy_anomaly_detection.cli import COMMANDS, DESCRIPTIONS, PROJECT_ROOT, _run
+from energy_anomaly_detection.utils import notify
+from energy_anomaly_detection.utils.time_left import (
+    anomalous_windows, format_duration, format_time_left, normal_sample_size,
+)
 
 DATA_PATH = PROJECT_ROOT / "data" / "final" / "train_features_cleaned.csv"
 RESULTS_ROOT = PROJECT_ROOT / "results"
@@ -30,6 +35,8 @@ LAST_SETTINGS = RESULTS_ROOT / ".last_menu_settings.json"
 RUN_SCRIPT = "experiments/zero_shot_llm/run_all_buildings.sh"
 CHECK_SCRIPT = "scripts/test_all_models.sh"
 WINDOWS = (24, 48, 72)
+MORE_WINDOWS = (6, 12, 96, 168)
+MAX_WINDOW = 720
 THINKING = {
     "both": "Off, then on, as two separate experiments. A model with one mode runs once.",
     "off": "Fast answers without reasoning. A model that always thinks still runs with thinking on.",
@@ -54,20 +61,52 @@ class Settings:
     buildings: list[int] = field(default_factory=list)
     normal_windows: str = "off"
     output_root: str = "results/meter_indices_v1_explanations"
+    email: str = ""
 
 
 # Prompts. Each returns None when the user presses Ctrl+C, which means "go back".
 
-def _select(message: str, choices: list, default: Any = None) -> Any:
-    return questionary.select(message, choices=choices, default=default, style=STYLE, qmark="", pointer="❯",
-                              instruction="(↑↓ to move, Enter to choose)").ask(kbi_msg="")
+def _explain(choices: list, numbered: bool) -> list[Choice]:
+    """Number the options and show each explanation below its option, when the terminal is tall enough."""
+    lines = sum(2 if choice.description else 1 for choice in choices)
+    inline = lines + 6 <= console.height
+    shown = []
+    for number, choice in enumerate(choices, 1):
+        key = str(number) if numbered and number <= 9 else None
+        label = f"{f'{key}.' if key else '  '} {choice.title}" if numbered else choice.title
+        title: Any = label
+        if not choice.disabled:
+            title = [("bold", label)]
+            if inline and choice.description:
+                title.append(("fg:ansibrightblack", f"\n      {choice.description}"))
+        shown.append(Choice(title, choice.value, disabled=choice.disabled, checked=choice.checked,
+                            shortcut_key=key, description=None if inline else choice.description))
+    return shown
 
 
-def _checkbox(message: str, choices: list) -> list | None:
-    return questionary.checkbox(
-        message, choices=choices, style=STYLE, qmark="", pointer="❯",
+def _show_answer(message: str, answer: str) -> None:
+    console.print(f" [bold]{message}[/bold] [cyan]{answer}[/cyan]", highlight=False)
+
+
+def _select(message: str, choices: list[Choice], default: Any = None) -> Any:
+    answer = questionary.select(
+        message, choices=_explain(choices, numbered=True), default=default, style=STYLE, qmark="", pointer="❯",
+        use_shortcuts=True, use_jk_keys=False, instruction="(↑↓ or number, then Enter; Ctrl+C goes back)",
+        erase_when_done=True).ask(kbi_msg="")
+    if answer is not None:
+        _show_answer(message, next(" ".join(choice.title.split()) for choice in choices if choice.value is answer))
+    return answer
+
+
+def _checkbox(message: str, choices: list[Choice]) -> list | None:
+    answer = questionary.checkbox(
+        message, choices=_explain(choices, numbered=False), style=STYLE, qmark="", pointer="❯",
         validate=lambda chosen: bool(chosen) or "Choose at least one with Space",
-        instruction="(Space to tick, Enter to accept)").ask(kbi_msg="")
+        instruction="(Space ticks, a ticks all or none, Enter accepts; Ctrl+C goes back)",
+        erase_when_done=True).ask(kbi_msg="")
+    if answer is not None:
+        _show_answer(message, ", ".join(str(value) for value in answer if value != "type") or "typed below")
+    return answer
 
 
 def _text(message: str, example: str, check: Callable[[str], Any], default: str = "") -> Any:
@@ -91,6 +130,22 @@ def check_model_name(value: str) -> str:
     if not re.fullmatch(r"[A-Za-z0-9][\w./-]*(:[\w.-]+)?", name):
         raise ValueError("Type an Ollama model name, such as gemma4:12b")
     return name if ":" in name else f"{name}:latest"
+
+
+def check_model_names(value: str) -> list[str]:
+    return [check_model_name(name) for name in re.split(r"[\s,]+", value.strip()) if name]
+
+
+def check_window_sizes(value: str) -> list[int]:
+    parts = [part for part in re.split(r"[\s,]+", value.strip().lower()) if part]
+    sizes = [part.removesuffix("h") for part in parts]
+    if not sizes or not all(size.isdecimal() and 2 <= int(size) <= MAX_WINDOW for size in sizes):
+        raise ValueError(f"Type hours from 2 to {MAX_WINDOW}, such as 6 or 6, 96")
+    return sorted({int(size) for size in sizes})
+
+
+def check_optional_email(value: str) -> str:
+    return check_email(value) if value.strip() else ""
 
 
 def check_building_count(value: str, total: int | None) -> int:
@@ -135,21 +190,34 @@ def check_folder(value: str) -> str:
 
 # Facts shown beside the choices
 
-def read_windows() -> dict[int, dict[int, tuple[int, int]]] | None:
-    """Return {window size: {building: (windows with anomalies, normal windows)}}."""
+@lru_cache(maxsize=1)
+def read_labels() -> dict[int, Any] | None:
+    """Return the hourly anomaly labels of every building, or None without a dataset."""
     if not DATA_PATH.is_file():
         return None
     import pandas as pd
 
     data = pd.read_csv(DATA_PATH, usecols=["building_id", "timestamp", "anomaly"])
     data = data.sort_values(["building_id", "timestamp"])
-    hour = data.groupby("building_id").cumcount()
+    return {int(building): labels.to_numpy() for building, labels in data.groupby("building_id")["anomaly"]}
+
+
+def count_windows(sizes: list[int]) -> dict[int, dict[int, tuple[int, int]]] | None:
+    """Return {window size: {building: (windows with anomalies, normal windows)}}."""
+    labels = read_labels()
+    if labels is None:
+        return None
     counts = {}
-    for size in WINDOWS:
-        windows = data.groupby(["building_id", hour // size])["anomaly"].agg(["sum", "size"])
-        anomalous = (windows[windows["size"] == size]["sum"] > 0).groupby(level=0)
-        counts[size] = {int(building): (int(group.sum()), int((~group).sum())) for building, group in anomalous}
+    for size in sizes:
+        flags = {building: anomalous_windows(values, size, size) for building, values in labels.items()}
+        counts[size] = {building: (int(flag.sum()), int((~flag).sum())) for building, flag in flags.items()}
     return counts
+
+
+def describe_leftover(sizes: list[int]) -> str:
+    """Explain which window sizes end with a shorter window."""
+    hours = max((len(values) for values in (read_labels() or {}).values()), default=0)
+    return "; ".join(f"{size}h: the last window has only {hours % size} hours" for size in sizes if hours % size)
 
 
 def installed_models() -> dict[str, float] | None:
@@ -176,14 +244,7 @@ def count_calls(settings: Settings, counts: dict) -> int:
     for size in settings.windows:
         for building in selected_buildings(settings, sorted(counts[size])):
             anomalous, normal = counts[size][building]
-            amount = settings.normal_windows
-            if amount == "all":
-                sample = normal
-            elif amount.endswith("%"):
-                sample = max(1, round(normal * float(amount[:-1]) / 100)) if normal else 0
-            else:
-                sample = 0 if amount == "off" else min(int(amount), normal)
-            calls += anomalous + sample
+            calls += anomalous + normal_sample_size(normal, settings.normal_windows)
     return calls * len(settings.models) * (2 if settings.thinking == "both" else 1)
 
 
@@ -195,6 +256,8 @@ def build_runs(settings: Settings) -> list[tuple[dict[str, str], list[str]]]:
     for model in settings.models:
         env = {"THINKING": settings.thinking, "NORMAL_WINDOWS": settings.normal_windows,
                "OUTPUT_ROOT": settings.output_root}
+        if settings.email or "ALERT_EMAIL" in notify.read_settings():
+            env["ALERT_EMAIL"] = settings.email  # Empty turns off an address saved in .env
         if settings.buildings:
             env["BUILDINGS"] = ",".join(map(str, settings.buildings))
         command = [f"./{RUN_SCRIPT}", model, " ".join(map(str, settings.windows))]
@@ -216,7 +279,9 @@ def load_settings() -> Settings:
         settings.output_root = check_folder(settings.output_root)
         if settings.normal_windows not in ("off", "all"):
             settings.normal_windows = check_normal_windows(settings.normal_windows)
-        valid = settings.models and settings.windows and set(settings.windows) <= set(WINDOWS)
+        settings.email = check_optional_email(settings.email)
+        settings.windows = check_window_sizes(" ".join(map(str, settings.windows)))
+        valid = bool(settings.models)
         return settings if valid and settings.thinking in THINKING else Settings()
     except (OSError, ValueError, TypeError, AttributeError):
         return Settings()
@@ -239,17 +304,46 @@ def choose_models(current: list[str]) -> list[str] | None:
     for model in listed:
         size = (installed or {}).get(model, sizes.get(model))
         size_text = f"{size:.1f} GB" if size else "size unknown"
+        thinking = ("no thinking" if model in APIModel.OLLAMA_NO_THINKING
+                    else "always thinks" if model in APIModel.OLLAMA_ALWAYS_THINKING
+                    else "can think" if model in sizes else "")
         state = "" if installed is None else "installed" if model in installed else "will be downloaded"
-        choices.append(Choice(f"{model:<26} {size_text:>12}  {state}", model, checked=model in current))
-    choices.append(Choice("Type another model name", "type", description="Any model from ollama.com/library"))
+        choices.append(Choice(f"{model:<26} {size_text:>12}  {thinking:<14} {state}".rstrip(), model, checked=model in current))
+    choices.append(Choice("Type other model names", "type", description="Tick this to enter any models from ollama.com/library."))
     chosen = _checkbox("Models to run, one after another", choices)
     if chosen and "type" in chosen:
         chosen.remove("type")
-        typed = _text("Model name", "for example gemma4:12b", check_model_name)
+        typed = _text("Model names", "for example gemma4:12b, qwen3.6:27b; empty to skip", check_model_names)
         if typed is None:
             return None
-        chosen = list(dict.fromkeys([*chosen, typed]))
+        chosen = list(dict.fromkeys([*chosen, *typed]))
     return chosen
+
+
+def choose_windows(current: list[int]) -> list[int] | None:
+    sizes = sorted({*WINDOWS, *MORE_WINDOWS, *current})
+    chosen = _checkbox("Window sizes, each a separate experiment", [
+        *(Choice(f"{size} hours", size, checked=size in current,
+                 description=f"The model reads {size} hourly readings at a time.") for size in sizes),
+        Choice("Type other sizes", "type", description=f"Tick this to enter any number of hours from 2 to {MAX_WINDOW}."),
+    ])
+    if chosen and "type" in chosen:
+        chosen.remove("type")
+        typed = _text("Window sizes in hours", "for example 36, or 36, 120; empty to skip",
+                      lambda value: check_window_sizes(value) if value.strip() else [])
+        if typed is None:
+            return None
+        chosen = sorted({*chosen, *typed})
+    return chosen
+
+
+def choose_email(current: str) -> str | None:
+    """Ask for an optional address, and for a sending account the first time."""
+    address = _text("Email address", "for example you@example.com; leave empty for no emails", check_optional_email, current)
+    if address and "SMTP_HOST" not in notify.read_settings() and not set_up_sender(address):
+        console.print("Without a sending account no email can be sent, so alerts stay off.")
+        return ""
+    return address
 
 
 def choose_buildings(settings: Settings, known: list[int] | None) -> None:
@@ -292,9 +386,7 @@ def edit_setting(settings: Settings, name: str, known: list[int] | None) -> None
     if name == "models":
         settings.models = choose_models(settings.models) or settings.models
     elif name == "windows":
-        choices = [Choice(f"{size} hours", size, checked=size in settings.windows,
-                          description=f"The model reads {size} hourly readings at a time.") for size in WINDOWS]
-        settings.windows = _checkbox("Window sizes, each a separate experiment", choices) or settings.windows
+        settings.windows = choose_windows(settings.windows) or settings.windows
     elif name == "thinking":
         choices = [Choice(mode.capitalize(), mode, description=text) for mode, text in THINKING.items()]
         settings.thinking = _select("Thinking mode", choices, settings.thinking) or settings.thinking
@@ -305,6 +397,9 @@ def edit_setting(settings: Settings, name: str, known: list[int] | None) -> None
     elif name == "folder":
         folder = _text("Results folder", "inside the project, or a full path", check_folder, settings.output_root)
         settings.output_root = folder or settings.output_root
+    elif name == "email":
+        address = choose_email(settings.email)
+        settings.email = settings.email if address is None else address
 
 
 def describe_buildings(settings: Settings, known: list[int] | None) -> str:
@@ -315,6 +410,25 @@ def describe_buildings(settings: Settings, known: list[int] | None) -> str:
     return f"all {len(known)}" if known else "all"
 
 
+def estimate_time(settings: Settings, counts: dict) -> str:
+    """Estimate from the measured speed of earlier runs with the same model, window and thinking mode."""
+    speeds = {}
+    for run in reversed(all_runs()):  # Newest last, so it wins
+        speed = seconds_per_call(run)
+        if speed:
+            config = run.config
+            speeds[config["model"], config["window_size"], config.get("thinking_mode", "default")] = speed
+    seconds = 0.0
+    for model in settings.models:
+        for size in settings.windows:
+            for mode in ("off", "on") if settings.thinking == "both" else (settings.thinking,):
+                if (model, size, mode) not in speeds:
+                    return "not known yet; shown during the run"
+                one = Settings([model], [size], mode, settings.max_buildings, settings.buildings, settings.normal_windows)
+                seconds += speeds[model, size, mode] * count_calls(one, counts)
+    return f"about {format_duration(seconds)}, from the speed of earlier runs"
+
+
 def confirm_run(settings: Settings, counts: dict | None, known: list[int] | None) -> bool:
     from energy_anomaly_detection.models.api_models import APIModel
 
@@ -323,6 +437,8 @@ def confirm_run(settings: Settings, counts: dict | None, known: list[int] | None
     summary.add_column()
     summary.add_row("Models", ", ".join(settings.models))
     summary.add_row("Windows", ", ".join(map(str, settings.windows)) + " hours")
+    if leftover := describe_leftover(settings.windows):
+        summary.add_row("", f"[dim]{leftover}[/dim]")
     summary.add_row("Thinking", settings.thinking)
     summary.add_row("Buildings", describe_buildings(settings, known))
     summary.add_row("Normal windows", settings.normal_windows)
@@ -330,6 +446,7 @@ def confirm_run(settings: Settings, counts: dict | None, known: list[int] | None
         calls = count_calls(settings, counts)
         note = " (fewer if a model has one thinking mode)" if settings.thinking == "both" else ""
         summary.add_row("Model calls", f"{calls:,}{note}")
+        summary.add_row("Expected time", estimate_time(settings, counts))
     installed = installed_models()
     if installed is not None:
         missing = [model for model in settings.models if model not in installed]
@@ -337,6 +454,7 @@ def confirm_run(settings: Settings, counts: dict | None, known: list[int] | None
             sizes = [APIModel.OLLAMA_MODEL_SIZES_GB.get(model) for model in missing]
             total = f", {sum(sizes):.0f} GB" if all(sizes) else ""
             summary.add_row("To download", f"{', '.join(missing)}{total}")
+    summary.add_row("Email alert", settings.email or "off")
     summary.add_row("Results", ", ".join(f"{settings.output_root}/ws{size}/" for size in settings.windows))
     console.print(Panel(summary, title="[bold]Ready to run[/bold]", title_align="left", border_style="cyan", padding=(1, 2)))
     console.print("[dim]The same run as commands:[/dim]")
@@ -363,23 +481,24 @@ def start_runs(settings: Settings) -> int:
     return 1 if failed else 0
 
 
-def run_experiment() -> int:
-    settings = load_settings()
+def run_experiment(settings: Settings | None = None) -> int:
+    settings = settings or load_settings()
     with console.status("Reading the dataset"):
-        counts = read_windows()
-    known = sorted(counts[WINDOWS[0]]) if counts else None
-    if not counts:
+        labels = read_labels()
+    known = sorted(labels) if labels else None
+    if not known:
         console.print(f"[yellow]Dataset not found:[/yellow] {DATA_PATH.relative_to(PROJECT_ROOT)}. Copy it there before you start.")
     focus = "start"
     while True:
+        counts = count_windows(settings.windows)
         calls = f"up to {count_calls(settings, counts):,} model calls" if counts else "dataset missing"
         focus = _select("Set up the experiment", [
             Choice(f"Start            {calls}", "start", disabled=None if counts else "dataset missing",
                    description="Shows a summary first. Nothing runs until you confirm."),
             Choice(f"Models           {', '.join(settings.models)}", "models",
-                   description="Which language models to test. Missing ones are downloaded."),
+                   description="Tick models or type a name. Missing ones are downloaded."),
             Choice(f"Window sizes     {', '.join(map(str, settings.windows))} hours", "windows",
-                   description="How many hours of readings the model sees at once."),
+                   description="How many hours the model sees at once. Tick sizes or type your own, such as 6 or 96."),
             Choice(f"Thinking         {settings.thinking}", "thinking",
                    description="Whether the model reasons before it answers."),
             Choice(f"Buildings        {describe_buildings(settings, known)}", "buildings",
@@ -388,6 +507,8 @@ def run_experiment() -> int:
                    description="Also test windows without anomalies, to measure false alarms."),
             Choice(f"Results folder   {settings.output_root}", "folder",
                    description="Where results are saved, with one subfolder per window size."),
+            Choice(f"Email alert      {settings.email or 'off'}", "email",
+                   description="Optional. Type an address to hear when a model finishes or a run fails."),
             Choice("Back", "back"),
         ], focus if counts or focus != "start" else "models")
         if focus in (None, "back"):
@@ -533,12 +654,75 @@ def resume_run() -> int:
                   "For those, run the same settings again; finished buildings are skipped.[/dim]")
     command = resume_command(run)
     console.print(shlex.join(command), style="dim", highlight=False, markup=False, soft_wrap=True)
-    return _run(command)
+    email = load_settings().email
+    code = _run(command, env={**os.environ, "ALERT_EMAIL": email})
+    if email and code != 130:
+        ending = "finished" if code == 0 else "did not finish"
+        notify.send(f"{run.config['model']}: {run.config['window_size']}h {ending}",
+                    f"Results: {short_path(run.folder)}", email)
+    return code
+
+
+def find_studies() -> list[tuple[Settings, set[str]]]:
+    """Group comparable experiments that this menu can extend, newest first, with their models."""
+    from energy_anomaly_detection.evaluation.advanced_metrics import METRICS_VERSION
+
+    groups: dict[tuple, list[SavedRun]] = {}
+    for run in all_runs():
+        config = run.config
+        size = config["window_size"]
+        fits = (
+            run.folder.parent.name == f"ws{size}" and config.get("stride", size) == size
+            and config.get("provider") == "ollama" and config.get("prompt_profile") == "meter_indices_v1"
+            and config.get("explanation_needed") and not config.get("features") and not config.get("max_windows")
+            and config.get("time_range", "all") == "all" and config.get("thinking_mode") in ("off", "on")
+            and not any((config.get("temporal_filter") or {}).get(key) for key in ("last_months", "last_percent"))
+            and config.get("metrics_version") == METRICS_VERSION
+        )
+        if fits:
+            key = (run.folder.parent.parent, config.get("buildings"), config.get("max_buildings"),
+                   config.get("normal_windows", "off"))
+            groups.setdefault(key, []).append(run)
+    studies = []
+    for (root, buildings, max_buildings, normal), runs in groups.items():
+        modes = {run.config["thinking_mode"] for run in runs}
+        settings = Settings(
+            windows=sorted({run.config["window_size"] for run in runs}), thinking="both" if len(modes) == 2 else modes.pop(),
+            max_buildings=None if buildings else max_buildings,
+            buildings=[int(part) for part in buildings.split(",")] if buildings else [],
+            normal_windows=normal, output_root=short_path(root), email=load_settings().email)
+        studies.append((settings, {run.config["model"] for run in runs}))
+    return studies
+
+
+def add_model() -> int:
+    """Run more models with exactly the settings of an earlier experiment."""
+    studies = find_studies()
+    if not studies:
+        console.print("No earlier experiment was found that models can be added to. Choose Run an experiment first.")
+        return 0
+    choices = []
+    for settings, models in studies:
+        title = (f"{len(models)} model{'s' if len(models) > 1 else ''}, {', '.join(map(str, settings.windows))}h, "
+                 f"buildings: {describe_buildings(settings, None)}, thinking {settings.thinking}, "
+                 f"normal windows {settings.normal_windows}")
+        choices.append(Choice(title, (settings, models),
+                              description=f"{settings.output_root}: {', '.join(sorted(models))}"))
+    chosen = _select("Add models to which experiment?", [*choices, Choice("Back", "back")])
+    if not isinstance(chosen, tuple):
+        return 0
+    settings, done = chosen
+    console.print(f"[dim]Already there: {', '.join(sorted(done))}. Choosing one of these again only finishes what is missing.[/dim]")
+    models = choose_models([])
+    if not models:
+        return 0
+    settings.models = models
+    return run_experiment(settings)
 
 
 def read_scores(run: SavedRun) -> dict[str, float | None]:
     """Average the saved scores over finished buildings."""
-    summaries = [json.loads(path.read_text()) for path in run.folder.glob("building_*/building_summary.json")]
+    summaries = read_summaries(run)
 
     def mean(key: str) -> float | None:
         values = [summary[key] for summary in summaries if summary.get(key) is not None]
@@ -566,6 +750,46 @@ def show_run(run: SavedRun) -> None:
     console.print(files)
     if not run.finished:
         console.print("[dim]The first two files are complete only when the run finishes.[/dim]")
+
+
+def read_summaries(run: SavedRun) -> list[dict]:
+    return [json.loads(path.read_text()) for path in run.folder.glob("building_*/building_summary.json")]
+
+
+def seconds_per_call(run: SavedRun) -> float | None:
+    summaries = read_summaries(run)
+    calls = sum(summary.get("total_llm_calls", 0) for summary in summaries)
+    return sum(summary.get("total_processing_time", 0) for summary in summaries) / calls if calls else None
+
+
+def show_progress() -> int:
+    """Show running experiments, for use from a second terminal."""
+    running = [run for run in all_runs() if run.running]
+    if not running:
+        console.print("No experiment is running now.")
+        return 0
+    with console.status("Reading the dataset"):
+        counts = count_windows(sorted({run.config["window_size"] for run in running}))
+    table = Table(header_style="bold cyan", box=None, padding=(0, 2, 0, 0))
+    for name in ("Model", "Window", "Thinking", "Buildings", "Time left"):
+        table.add_column(name)
+    for run in running:
+        config, size = run.config, run.config["window_size"]
+        left = "after the first building"
+        speed = seconds_per_call(run)
+        if speed and counts and not config.get("max_windows"):
+            ids = [int(part) for part in (config.get("buildings") or "").split(",") if part.strip()]
+            settings = Settings([config["model"]], [size], "off", config.get("max_buildings"), ids,
+                                config.get("normal_windows", "off"))
+            done = {int(path.name.split("_")[1]) for path in run.folder.glob("building_*")
+                    if (path / "building_summary.json").is_file()}
+            calls = sum(counts[size][building][0] + normal_sample_size(counts[size][building][1], settings.normal_windows)
+                        for building in selected_buildings(settings, sorted(counts[size])) if building not in done)
+            left = format_time_left(speed * calls)
+        table.add_row(config["model"], f"{size}h", config.get("thinking_mode", "default"), run.progress, left)
+    console.print(table)
+    console.print("[dim]Updated after each building. Models and window sizes still waiting are not included.[/dim]")
+    return 0
 
 
 def view_results() -> int:
@@ -623,6 +847,119 @@ def setup_computer() -> int:
     return _run(["./start.sh", "setup", *([action] if action else [])])
 
 
+SENDER = ("SMTP_HOST", "SMTP_PORT", "SMTP_USER", "SMTP_PASSWORD")
+
+
+def save_alert_settings(values: dict[str, str]) -> None:
+    """Write alert settings to the private .env file and keep its other lines."""
+    from dotenv import set_key, unset_key
+
+    notify.ENV_FILE.touch(mode=0o600)
+    notify.ENV_FILE.chmod(0o600)
+    for name, value in values.items():
+        if value:
+            set_key(notify.ENV_FILE, name, value)
+        elif name in notify.dotenv_values(notify.ENV_FILE):
+            unset_key(notify.ENV_FILE, name)
+
+
+def check_email(value: str) -> str:
+    if not re.fullmatch(r"[^@\s]+@[^@\s]+\.[^@\s]+", value.strip()):
+        raise ValueError("Type an email address, such as name@example.com")
+    return value.strip()
+
+
+def check_host(value: str) -> str:
+    if not re.fullmatch(r"[A-Za-z0-9.-]+", value.strip()):
+        raise ValueError("Type a mail server, such as smtp.gmail.com")
+    return value.strip()
+
+
+def check_port(value: str) -> str:
+    if not value.strip().isdecimal() or not 1 <= int(value) <= 65535:
+        raise ValueError("Type a port number, usually 587 or 465")
+    return value.strip()
+
+
+def set_up_sender(address: str) -> bool:
+    """Ask for the mail account that sends alerts, and check it with a test email."""
+    console.print(Panel(
+        "An email needs an account to send it from. You enter it once, here in the terminal.\n"
+        "It is saved only in [bold].env[/bold] on this computer; Git ignores that file.\n\n"
+        "[bold]Example[/bold]\n"
+        "  Send alerts to    you@example.com          who receives them\n"
+        "  Sending account   my.lab.alerts@gmail.com  can be the same address\n"
+        "  Password          abcd efgh ijkl mnop      a Gmail app password, 16 letters",
+        title="[bold]Sending account[/bold]", title_align="left", border_style="cyan", padding=(1, 2)))
+    provider = _select("Which mail service sends the alerts?", [
+        Choice("Gmail", "gmail", description="Recommended. Needs an app password, which takes about 2 minutes to create."),
+        Choice("Another mail server", "other", description="For example your institute's. Ask its IT team for the server and port."),
+        Choice("Cancel", "cancel"),
+    ])
+    if provider == "gmail":
+        console.print("\n  1. Turn on 2-Step Verification: [bold]myaccount.google.com/security[/bold]\n"
+                      "  2. Create an app password:      [bold]myaccount.google.com/apppasswords[/bold]\n"
+                      "  3. Copy its 16 letters and paste them below. Your normal Gmail password does not work.\n")
+        host, port = "smtp.gmail.com", "587"
+    elif provider == "other":
+        host = _text("Mail server", "for example smtp.example.com", check_host)
+        port = host and _text("Port", "usually 587, or 465", check_port, "587")
+        if not port:
+            return False
+    else:
+        return False
+    user = _text("Sending account", "for example my.lab.alerts@gmail.com", check_email, address)
+    password = user and questionary.password("Password (hidden while you type or paste)", style=STYLE, qmark="").ask(kbi_msg="")
+    if not password:
+        return False
+    if provider == "gmail":
+        password = "".join(password.split())  # Google shows it in groups of four
+    saved = notify.dotenv_values(notify.ENV_FILE)
+    before = {name: saved.get(name) or "" for name in SENDER}
+    save_alert_settings({"SMTP_HOST": host, "SMTP_PORT": port, "SMTP_USER": user, "SMTP_PASSWORD": password})
+    if send_test(address):
+        return True
+    save_alert_settings(before)
+    console.print("The account was not saved. Check the account and password, then try again.")
+    return False
+
+
+def send_test(address: str) -> bool:
+    with console.status("Sending a test email"):
+        outcome = notify.send("Test alert", "Alerts from your experiments will look like this.", address)
+    console.print(f"[green]✓[/green] Test email sent to {address}" if outcome == "sent"
+                  else f"[red]✗ Test email not sent:[/red] {outcome}")
+    return outcome == "sent"
+
+
+def alerts() -> int:
+    settings = load_settings()
+    ready = "SMTP_HOST" in notify.read_settings()
+    choice = _select("Email alerts", [
+        Choice(f"Address          {settings.email or 'off'}", "address",
+               description="Who is told when a model finishes or a run fails. Empty means no emails."),
+        Choice("Send a test email", "test", disabled=None if settings.email and ready else "no address yet"),
+        Choice("Change the sending account", "sender", disabled=None if settings.email else "no address yet"),
+        Choice("Remove address and account", "remove", description="Also deletes the saved mail password."),
+        Choice("Back", "back"),
+    ])
+    if choice == "address":
+        address = choose_email(settings.email)
+        settings.email = settings.email if address is None else address
+        save_settings(settings)
+        console.print(f"Email alerts: {settings.email or 'off'}")
+    elif choice == "test":
+        send_test(settings.email)
+    elif choice == "sender":
+        set_up_sender(settings.email)
+    elif choice == "remove":
+        settings.email = ""
+        save_settings(settings)
+        save_alert_settings(dict.fromkeys(("ALERT_EMAIL", *SENDER), ""))
+        console.print("Email alerts are off, and the saved account was deleted.")
+    return 0
+
+
 def other_tools() -> int:
     import sys
 
@@ -647,7 +984,7 @@ def other_tools() -> int:
 def main(section: str = "menu") -> int:
     """Open one section, or the main menu until the user leaves it."""
     sections = {"run": run_experiment, "resume": resume_run, "results": view_results, "models": check_models,
-                "setup": setup_computer, "tools": other_tools}
+                "setup": setup_computer, "tools": other_tools, "progress": show_progress, "add": add_model, "alerts": alerts}
     if section != "menu":
         try:
             return sections[section]()
@@ -658,9 +995,13 @@ def main(section: str = "menu") -> int:
     while True:
         choice = _select("What would you like to do?", [
             Choice("Run an experiment", "run", description="Choose models, windows and buildings, then start."),
+            Choice("Add a model to an earlier experiment", "add",
+                   description="Uses the same settings and folder, so all models can be compared."),
             Choice("Continue a stopped run", "resume", description="Pick up an unfinished run where it stopped."),
+            Choice("Show progress", "progress", description="Running experiments and their time left, from any terminal."),
             Choice("View results", "results", description="Compare scores and see where the files are."),
             Choice("Check models", "models", description="Test models on a few windows before a long run."),
+            Choice("Email alerts", "alerts", description="Optional email when a model finishes or a run fails."),
             Choice("Set up this computer", "setup", description="Check, install or update uv, Ollama, packages and models."),
             Choice("Other tools", "tools", description="Dataset, evaluation and test commands."),
             Choice("Exit", "exit"),
