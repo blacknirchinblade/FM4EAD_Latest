@@ -435,6 +435,46 @@ Separate names with commas or spaces. They run one after another.
 Find names at [bold]ollama.com/library[/bold]. Missing models are downloaded."""
 
 
+def correct_names(models: list[str]) -> list[str] | None:
+    """Look up models that are not installed, and ask again for each one that does not exist."""
+    from energy_anomaly_detection.models import model_names
+
+    installed = installed_models() or {}
+    correct: list[str] = []
+    unknown: list[str] = []
+    waiting = list(models)
+    while waiting:
+        model = waiting.pop(0)
+        if model in installed:
+            correct.append(model)
+            continue
+        with console.status(f"Looking up {model}"):
+            found = model_names.exists(model)
+            similar = model_names.suggest(model, installed) if found is False else []
+        if found is not False:
+            correct.append(model)
+            if found is None:
+                unknown.append(model)
+            continue
+        answer = _select(f"Ollama has no model named {model}. Which one did you mean?", [
+            *(Choice(name, name, description="Installed." if name in installed else "Downloaded when the run starts.") for name in similar),
+            Choice("Type it again", "type", description="Names are listed at ollama.com/library."),
+            Choice("Leave it out", "skip", description="The other models are kept."),
+        ])
+        if answer is None:
+            return None
+        if answer == "type":
+            typed = _text(f"Correct name for {model}", "such as gemma4:12b", check_model_name, default=model)
+            if typed is None:
+                return None
+            waiting.insert(0, typed)
+        elif answer != "skip":
+            correct.append(answer)
+    if unknown:
+        console.print(f"[yellow]Could not be looked up, so check the spelling: {', '.join(unknown)}[/yellow]")
+    return list(dict.fromkeys(correct))
+
+
 def choose_models(current: list[str]) -> list[str] | None:
     from energy_anomaly_detection.models.api_models import APIModel
 
@@ -458,6 +498,9 @@ def choose_models(current: list[str]) -> list[str] | None:
         chosen.remove("type")
         console.print(Panel(MODEL_EXAMPLES, title="[bold]How to type models[/bold]", title_align="left", border_style="cyan"))
         typed = _text("Model names", "Enter accepts; empty to skip", check_model_names)
+        if typed is None:
+            return None
+        typed = correct_names(typed)
         if typed is None:
             return None
         chosen = list(dict.fromkeys([*chosen, *typed]))
@@ -747,7 +790,13 @@ def run_experiment(settings: Settings | None = None) -> int:
             edit_setting(settings, focus, known)
             if own:
                 save_settings(settings)
-        elif answer := confirm_run(settings, counts, known):
+            continue
+        models = correct_names(settings.models)  # Also saved names from an earlier session
+        if not models:
+            focus = "models"
+            continue
+        settings.models = models
+        if answer := confirm_run(settings, counts, known):
             from energy_anomaly_detection import cleanup, computer_check
 
             if not cleanup.prepare_start(settings) or not computer_check.before_start():

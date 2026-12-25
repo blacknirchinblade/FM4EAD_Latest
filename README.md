@@ -45,6 +45,8 @@ command is shown before anything runs.
   left over at the end of the data are tested together as one shorter window.
 - **Random seed:** always 42, so a repeated run gives nearly the same answers. Runs
   started before this was added are continued without a seed, so results are never mixed.
+- **Model names** are looked up at Ollama. For a typing mistake, the menu suggests names that
+  exist and asks again for only that model.
 - **Add a model:** reuses the settings and folder of an earlier experiment, so its
   results can be compared with the models already there.
 - **Email alert:** optional. With an address, you get an email when a model
@@ -82,10 +84,8 @@ GPUs. Models on single GPUs use a context length of 32,768 tokens unless
 
 A faulty CPU or memory can crash a run or, worse, save a wrong number without an error.
 
-- **Before every run**, the CPU cores are tested, however the run is started. The full
-  test takes about 2 minutes and is done once a day; in between, a short test of about
-  40 seconds is done unless the last one is less than an hour old. The fastest cores are
-  tested most, because weak cores mostly fail at top speed.
+- **Every time you start or continue a run**, all CPU cores are tested, which takes about
+  2 minutes. The fastest cores are tested most, because weak cores mostly fail at top speed.
   It also reads the last 30 days of the system log for Python crashes on one core.
 - **Faulty cores are not used any more.** This covers the menu, its experiments and the
   private Ollama servers. For the Ollama system service, the menu asks for `sudo`.
@@ -121,7 +121,10 @@ a new folder, or start fresh and delete them.
 
 `./start.sh dashboard` fills the terminal with running experiments and their time
 left, the best scores, stopped runs, free disk space, and the usage, memory,
-temperature and power of every GPU. The CPU is shown too, with one mark for each
+temperature and power of every GPU. **Whole plan** shows
+every model with every window size, how many runs are finished and a rough time for all of
+them. **Problems** appears for restarts, failed answers, a model that seems stuck, heat or
+a nearly full disk. The CPU is shown too, with one mark for each
 fast and small core if there is room; a red `×` is a faulty core that is not used. The graphs show the last few minutes. It
 updates by itself and adapts to the size of the terminal. While an experiment runs, press `m`
 for the menu or `d` for the dashboard; the run goes on in its own window, and `w` in

@@ -79,6 +79,7 @@ for i in "${!WINDOWS[@]}"; do
     for (( attempt = 1; ; attempt++ )); do
         code=0
         RUN_POSITION="${RUN_POSITION:+$RUN_POSITION, }window size $((i + 1)) of ${#WINDOWS[@]}" "${command[@]}" || code=$?
+        export ENERGY_CPU_TESTED=1  # The first window size tested the CPU for all of them
         (( code != 0 && code != 130 && code != 2 && attempt < ATTEMPTS )) || break
         restarts=$((restarts + 1))
         if [[ -t 0 && -t 1 ]]; then  # A crash can leave the terminal in full-screen mode

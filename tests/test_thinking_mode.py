@@ -68,6 +68,30 @@ def test_thinking_on_gets_the_reasoning_token_budget():
     assert on.calculate_dynamic_max_tokens(24) > off.calculate_dynamic_max_tokens(24)
 
 
+def test_an_endless_answer_is_cut_off_and_asked_again(fake_ollama, monkeypatch):
+    monkeypatch.setattr("time.sleep", lambda seconds: None)
+    answer = '{"anomaly_indices": [3]}'
+    replies = [{"response": answer + " and again" * 50, "done_reason": "length"}, {"response": answer, "done_reason": "stop"}]
+    monkeypatch.setattr(ollama_models.requests, "post", lambda url, json, timeout: fake_ollama.requests.append((url, json)) or SimpleNamespace(
+        raise_for_status=lambda: None, json=lambda: replies.pop(0)))
+    result = ollama_models.OllamaModel("llama3.1:8b", thinking="off").generate_response_with_retry("p", 6, max_retries=3)
+    assert result["success"] and result["retry_count"] == 1 and result["content"] == answer
+    limits = [body["options"]["num_predict"] for _, body in fake_ollama.requests]
+    assert limits == [4096 + 40 * 6] * 2
+
+
+def test_a_model_that_never_ends_becomes_a_failed_answer(fake_ollama, monkeypatch):
+    monkeypatch.setattr("time.sleep", lambda seconds: None)
+    fake_ollama.reply = {"response": '{"anomaly_indices": [3]}', "done_reason": "length"}
+    result = ollama_models.OllamaModel("llama3.1:8b", thinking="off").generate_response_with_retry("p", 6, max_retries=3)
+    assert not result["success"] and len(fake_ollama.requests) == 3
+
+
+@pytest.mark.parametrize("thinking, hours, limit", [("off", 6, 4336), ("off", 168, 10816), ("on", 6, 32768), ("default", 6, 32768)])
+def test_every_answer_has_a_limit(thinking, hours, limit):
+    assert ollama_models.OllamaModel("gemma4:e2b", thinking=thinking).calculate_dynamic_max_tokens(hours) == limit
+
+
 @pytest.fixture(scope="module")
 def runner():
     sys.path.insert(0, str(RUNNER_PATH.parent))

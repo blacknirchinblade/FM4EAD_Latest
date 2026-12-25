@@ -6,8 +6,12 @@ __affiliation__ = "Edge Intelligence Lab, IISc"
 import fcntl
 import io
 import json
+import os
+import pty
 import shutil
 import subprocess
+import threading
+import time
 
 import pytest
 from rich.console import Console
@@ -204,6 +208,47 @@ def test_menu_opens_without_tmux_when_it_cannot_be_used(monkeypatch):
     monkeypatch.setattr(tmux.shutil, "which", lambda name: "/usr/bin/tmux")
     monkeypatch.setenv("TMUX", "/tmp/x,1,0")  # Never one tmux inside another
     assert tmux.open_session("menu") is None
+
+
+@pytest.mark.skipif(not shutil.which("tmux"), reason="tmux is not installed")
+@pytest.mark.parametrize("key", [b"d", b"D", b"\x04"])
+def test_ctrl_b_then_d_leaves_the_session_running(tmp_path, monkeypatch, key):
+    """Pressed on a real terminal, also with Shift, Caps Lock or Ctrl held."""
+    monkeypatch.delenv("TMUX", raising=False)
+    monkeypatch.setenv("TERM", "xterm-256color")
+    command = ["tmux", "-S", str(tmp_path / "socket"), "-f", str(tmux.PROJECT_ROOT / "scripts" / "tmux.conf")]
+    ours, theirs = pty.openpty()
+    try:
+        client = subprocess.Popen([*command, "new-session", "sleep 30"], stdin=theirs, stdout=theirs, stderr=theirs, start_new_session=True)
+        drain = threading.Thread(target=lambda: [None for _ in iter(lambda: _read(ours), b"")], daemon=True)
+        drain.start()
+        time.sleep(1)
+        os.write(ours, b"\x02")
+        time.sleep(0.1)
+        os.write(ours, key)
+        assert client.wait(5) == 0
+        assert subprocess.run([*command, "has-session"], capture_output=True).returncode == 0
+    finally:
+        subprocess.run([*command, "kill-server"], capture_output=True)
+        os.close(theirs)
+
+
+def _read(descriptor):
+    try:
+        return os.read(descriptor, 4096)
+    except OSError:
+        return b""
+
+
+@pytest.mark.parametrize("key", [b"\x02", b"\x02d", b"q", b"\x1b", b"\x04"])
+def test_dashboard_outside_tmux_closes(results, monkeypatch, key):
+    ours, theirs = pty.openpty()
+    with os.fdopen(theirs, "r+b", buffering=0) as terminal:
+        monkeypatch.setattr(dashboard.sys, "stdin", terminal)
+        monkeypatch.setattr(dashboard, "Console", lambda: Console(file=io.StringIO(), width=100, height=30, force_terminal=True))
+        threading.Timer(0.3, os.write, (ours, key)).start()
+        assert dashboard.show(refresh=0.1) is None
+    os.close(ours)
 
 
 @pytest.mark.skipif(not shutil.which("tmux"), reason="tmux is not installed")

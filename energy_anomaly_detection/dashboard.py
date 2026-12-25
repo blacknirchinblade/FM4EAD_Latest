@@ -1,4 +1,4 @@
-"""Full-screen dashboard: running experiments, best scores, stopped runs and the computer."""
+"""Full-screen dashboard: running experiments, the whole plan, scores, problems and the computer."""
 
 from __future__ import annotations
 
@@ -21,10 +21,12 @@ from rich.console import Console, Group, RenderableType
 from rich.layout import Layout
 from rich.live import Live
 from rich.panel import Panel
+from rich.progress_bar import ProgressBar
 from rich.table import Table
 from rich.text import Text
 
 from energy_anomaly_detection import menu
+from energy_anomaly_detection.plan import Plan, Score, find_problems, read_plan, read_score
 from energy_anomaly_detection.utils import tmux
 from energy_anomaly_detection.utils.computer_usage import ComputerMonitor, count_lines
 from energy_anomaly_detection.utils.run_screen import read_state, run_panel
@@ -43,6 +45,8 @@ class Snapshot:
     stopped: list[menu.SavedRun] = field(default_factory=list)
     computer: list[tuple[str, str]] = field(default_factory=list)
     usage: ComputerMonitor = field(default_factory=ComputerMonitor)
+    plan: Plan | None = None
+    problems: list[tuple[str, str]] = field(default_factory=list)
     can_watch: bool = False  # The run has a window in this tmux session
 
 
@@ -50,13 +54,13 @@ class Reader:
     """Read saved runs again and again, opening unchanged runs only once."""
 
     def __init__(self) -> None:
-        self._scores: dict[tuple, tuple[float | None, int]] = {}
+        self._scores: dict[tuple, Score] = {}
         self._usage = ComputerMonitor()
 
-    def _score(self, run: menu.SavedRun) -> tuple[float | None, int]:
+    def _score(self, run: menu.SavedRun) -> Score:
         key = (run.folder, run.done, run.config.get("resumed_at") and len(run.config["resumed_at"]))
         if key not in self._scores:
-            self._scores[key] = (menu.read_scores(run)["F1"], menu.count_failures(run))
+            self._scores[key] = read_score(run)
         return self._scores[key]
 
     def read(self) -> Snapshot:
@@ -73,13 +77,17 @@ class Reader:
             elif not run.finished:
                 snapshot.stopped.append(run)
             if run.done:
-                snapshot.scores.append((run, *self._score(run)))
+                score = self._score(run)
+                snapshot.scores.append((run, score.f1, score.failed))
         snapshot.scores.sort(key=lambda item: (item[0].config["window_size"], not item[0].finished, -(item[1] or 0)))
         installed = menu.installed_models()
+        snapshot.plan = read_plan(sorted(runs, key=lambda run: str(run.config.get("timestamp", "")), reverse=True), self._score)
+        snapshot.problems = find_problems(snapshot.plan, snapshot.running, self._usage)
         snapshot.computer = [
             *([] if self._usage.gpus else [("GPU", "not found")]),
             ("Ollama", "not running" if installed is None else f"running, {len(installed)} models installed"),
             ("Free disk", menu.describe_disk()),
+            *([] if snapshot.problems else [("Problems", "none")]),
             ("Dataset", "found" if menu.DATA_PATH.is_file() else "missing"),
         ]
         return snapshot
@@ -119,6 +127,62 @@ def _scores_panel(snapshot: Snapshot, width: int, limit: int) -> Panel:
         rows.append((str(run.config.get("model", "?")), *(cells[name] for name in names)))
     _cut(table, rows, limit, len(names) + 1)
     return _panel(table, "Best scores for each window size")
+
+
+def _other_scores(snapshot: Snapshot) -> bool:
+    """Whether there are results that the plan table does not show."""
+    return any(run.folder not in snapshot.plan.folders for run, _, _ in snapshot.scores)
+
+
+def _plan_facts(plan: Plan) -> Table:
+    row = Table.grid(padding=(0, 2), expand=True)
+    row.add_column(ratio=1)
+    row.add_column(justify="right", no_wrap=True)
+    row.add_row(ProgressBar(total=max(1, len(plan.cells)), completed=plan.finished, complete_style="cyan", finished_style="green"),
+                f"{plan.finished} of {len(plan.cells)} runs finished")
+    return row
+
+
+def _plan_panel(plan: Plan, width: int, limit: int) -> Panel | None:
+    """Show every model with every window size. Returns None when that does not fit."""
+    windows = list(dict.fromkeys(cell.window for cell in plan.cells))
+    several = len({cell.mode for cell in plan.cells}) > 1
+    if width < 22 + 9 * len(windows) or limit < 2:
+        return None
+    table = Table(box=None, header_style="dim", padding=(0, 2, 0, 0), expand=True)
+    table.add_column("Model", ratio=1, no_wrap=True, overflow="ellipsis")
+    for window in windows:
+        table.add_column(f"{window}h", justify="right", no_wrap=True, min_width=7)
+    best = {window: max((cell.score.f1 for cell in plan.cells if cell.window == window and cell.state == "finished"
+                         and cell.score.f1 is not None), default=None) for window in windows}
+    rows: dict[tuple[str, str], list] = {}
+    for cell in plan.cells:
+        rows.setdefault((cell.model, cell.mode), []).append(cell)
+    shown = sorted(rows.items(), key=lambda row: not any(cell.state == "running" for cell in row[1])) if len(rows) > limit else rows.items()
+    lines = []
+    for (model, mode), cells in shown:
+        values = []
+        for cell in cells:
+            f1 = cell.score.f1
+            values.append(
+                Text("-" if f1 is None else f"{f1:.3f}", "bold green" if f1 is not None and f1 == best[cell.window] else "")
+                if cell.state == "finished" else Text("waiting", "dim") if cell.state == "waiting"
+                else Text(f"{'▶' if cell.state == 'running' else '■'} {cell.share:.0%}", "cyan" if cell.state == "running" else "yellow"))
+        lines.append((f"{model}, {mode}" if several else model, *values))
+    _cut(table, lines, limit, len(windows) + 1)
+    return _panel(Group(_plan_facts(plan), Text(plan.time_left, "yellow"), table), "Whole plan: F1, ▶ running, ■ stopped")
+
+
+def _short_plan_panel(plan: Plan) -> Panel:
+    return _panel(Group(_plan_facts(plan), Text(plan.time_left, "yellow", no_wrap=True, overflow="ellipsis")), "Whole plan")
+
+
+def _problems_panel(problems: list[tuple[str, str]], limit: int = 5) -> Panel:
+    shown = problems if len(problems) <= limit else problems[:limit - 1]
+    text = Text("\n").join(Text(f"! {problem}", style) for problem, style in shown)
+    if len(shown) < len(problems):
+        text.append(f"\nand {len(problems) - len(shown)} more", "dim")
+    return _panel(text, "Problems", "red" if any(style == "red" for _, style in problems) else "yellow")
 
 
 def _stopped_panel(snapshot: Snapshot, limit: int) -> Panel:
@@ -168,16 +232,26 @@ def draw(snapshot: Snapshot | None, console: Console) -> Layout:
         if width >= WIDE:
             side = 48 if width < 150 else 60
             main = width - side
-            scores = _scores_panel(snapshot, main, max(3, room - lines(*running, columns=main) - 3))
+            left = room - lines(*running, columns=main)
+            results = []
+            if snapshot.plan:
+                full = _plan_panel(snapshot.plan, main, left - 5)
+                panel = full or _short_plan_panel(snapshot.plan)
+                if lines(panel, columns=main) <= left:
+                    results.append(panel)
+                    left -= lines(panel, columns=main)
+            if not results or left >= 5 and (not full or _other_scores(snapshot)):
+                results.append(_scores_panel(snapshot, main, max(3, left - 3)))
+            problems = [_problems_panel(snapshot.problems)] if snapshot.problems else []
             computer = _computer_panel(snapshot)
             usage = [panel for panel in [snapshot.usage.panel(detailed=True)] if panel]
-            if usage and lines(*usage, computer, columns=side) + 4 > room:
+            if usage and lines(*problems, *usage, computer, columns=side) + 4 > room:
                 usage = [snapshot.usage.panel(cores=True)]
-                if lines(*usage, computer, columns=side) + 4 > room:
+                if lines(*problems, *usage, computer, columns=side) + 4 > room:
                     usage = [snapshot.usage.panel()]
-            stopped = _stopped_panel(snapshot, max(2, room - lines(*usage, computer, columns=side) - 2))
+            stopped = _stopped_panel(snapshot, max(2, room - lines(*problems, *usage, computer, columns=side) - 2))
             columns = Layout()
-            columns.split_row(Layout(Group(*running, scores)), Layout(Group(*usage, computer, stopped), size=side))
+            columns.split_row(Layout(Group(*running, *results)), Layout(Group(*problems, *usage, computer, stopped), size=side))
             body = columns
         else:
             stopped = _stopped_panel(snapshot, 3)
@@ -187,13 +261,21 @@ def draw(snapshot: Snapshot | None, console: Console) -> Layout:
             # Drop the least important panels first when the terminal is low
             extra = []
             usage = snapshot.usage.panel()
-            for panel in (usage, stopped, computer) if usage else (stopped, computer):
+            problems = _problems_panel(snapshot.problems, 3) if snapshot.problems else None
+            plan = _short_plan_panel(snapshot.plan) if snapshot.plan else None
+            for panel in filter(None, (problems, plan, usage, stopped, computer)):
                 if left - lines(panel) >= 4:  # The smallest scores panel
                     left -= lines(panel)
                     extra.append(panel)
+            panels += [panel for panel in extra if panel in (problems, plan)]
             if left >= 4:
-                panels.append(_scores_panel(snapshot, width, left - 3))
-            panels += extra
+                full = _plan_panel(snapshot.plan, width, left + lines(plan) - 5) if plan in extra and snapshot.plan else None
+                if full:
+                    panels[panels.index(plan)] = full
+                    left -= lines(full) - lines(plan)
+                if left >= 4 and (not full or _other_scores(snapshot)):
+                    panels.append(_scores_panel(snapshot, width, left - 3))
+            panels += [panel for panel in extra if panel not in (problems, plan)]
             with_cores = [snapshot.usage.panel(cores=True) if panel is usage else panel for panel in panels]
             if usage and lines(*with_cores) <= room:
                 panels = with_cores
@@ -232,7 +314,8 @@ def show(refresh: float = 2.0) -> str | None:
                         tmux.show_window("running")
                     elif key in KEYS:
                         return KEYS[key][0]
-                    if key in ("\x1b", "\x04", ""):  # Esc, Ctrl+D or a closed terminal
+                    # Esc, Ctrl+D, a closed terminal, or Ctrl+B, which only arrives here outside tmux
+                    if key in ("\x1b", "\x04", "") or key.startswith("\x02"):
                         return None
     except KeyboardInterrupt:
         return None
