@@ -159,6 +159,16 @@ class APIModel(LLMInterface):
         OLLAMA_LARGE_MODELS
     ))
     
+    # Download sizes in the Ollama registry, in GB
+    OLLAMA_MODEL_SIZES_GB = {
+        "qwen3.8:latest": 17.7, "gemma4:12b": 8.0, "llama3.1:8b": 4.9, "llama3:8b": 4.7,
+        "gpt-oss:20b": 13.8, "deepseek-r1:32b": 19.9, "qwen3-vl:8b": 6.2,
+        "gemma4:e2b": 4.6, "gemma4:e4b": 6.6, "llama3.2:3b": 2.0,
+        "qwen3.6:35b-a3b": 22.6, "gemma4:26b": 18.7, "gemma4:31b": 20.4,
+        "muse-glimmer-1.5:30b": 19.2, "inkling-2-mini:26b-a5b": 19.0,
+        "nemotron-3-nano:30b": 24.3, "glm-4.7-flash:latest": 19.0, "mistral-small3.2:24b": 15.2,
+    }
+
     # GEMINI PREMIUM MODELS
     GEMINI_MODELS = [
         "gemini-3-flash-preview",  # Primary model for experiments

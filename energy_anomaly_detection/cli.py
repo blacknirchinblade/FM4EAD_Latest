@@ -16,8 +16,6 @@ from pathlib import Path
 from typing import Sequence
 
 from rich.console import Console
-from rich.panel import Panel
-from rich.prompt import Prompt
 from rich.table import Table
 
 PROJECT_ROOT = Path(__file__).resolve().parents[1]
@@ -61,46 +59,22 @@ def _show_commands() -> None:
     console.print("  [dim]./start.sh --debug experiment validate -- --quick[/dim]")
 
 
-def _interactive_menu() -> int:
-    """Offer a guided launcher for terminals where users prefer a menu."""
-    keys = list(DESCRIPTIONS)
-    console.print(Panel.fit(
-        "[bold cyan]Energy Anomaly Detection[/bold cyan]\n"
-        "Choose a zero shot experiment or project workflow.",
-        border_style="cyan",
-    ))
-    table = Table(show_header=True, header_style="bold cyan")
-    table.add_column("#", style="yellow", justify="right")
-    table.add_column("Workflow", style="green")
-    table.add_column("What it does")
-    for index, key in enumerate(keys, start=1):
-        table.add_row(str(index), key, DESCRIPTIONS[key])
-    console.print(table)
-    selected = Prompt.ask("Select workflow", choices=[str(i) for i in range(1, len(keys) + 1)])
-    key = keys[int(selected) - 1]
-    raw_args = Prompt.ask("Runner arguments (leave blank for defaults)", default="")
-    try:
-        args = shlex.split(raw_args)
-    except ValueError as exc:
-        error_console.print(f"[red]Could not parse arguments:[/red] {exc}")
+def _open_menu(section: str) -> int:
+    """Open the interactive menu, which needs a real terminal."""
+    if not (sys.stdin.isatty() and sys.stdout.isatty()):
+        error_console.print("The menu needs an interactive terminal. Run [bold]./start.sh --help[/bold] for commands.")
         return 2
-    script = COMMANDS.get(key)
-    if key == "test":
-        command = [sys.executable, "-m", "pytest", *args]
-    elif script is not None:
-        command = [sys.executable, str(script), *args]
-    else:
-        error_console.print("[red]That workflow has no interactive runner.[/red]")
-        return 2
-    console.print(Panel(f"[bold]{key}[/bold]\n[dim]{DESCRIPTIONS[key]}[/dim]", border_style="green"))
-    return _run(command)
+    from energy_anomaly_detection import menu
+
+    return menu.main(section)
 
 
 def _parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         prog="energy-anomaly",
         description="Run zero shot energy time series anomaly detection workflows.",
-        epilog="Use `energy-anomaly commands` to browse workflows or `energy-anomaly menu` for a guided launcher.",
+        epilog="Run without arguments, or with `menu`, for the interactive menu. Shortcuts: `run`, `resume`, `results`. "
+               "Use `commands` to browse workflows.",
     )
     parser.add_argument("--debug", action="store_true", help="Print dispatcher diagnostics and command details.")
     parser.add_argument("workflow", nargs="?", help="experiment, evaluate, data, test, commands, or exec")
@@ -108,13 +82,14 @@ def _parser() -> argparse.ArgumentParser:
     return parser
 
 
-def _run(command: Sequence[str], cwd: Path = PROJECT_ROOT, *, debug: bool = False) -> int:
+def _run(command: Sequence[str], cwd: Path = PROJECT_ROOT, *, debug: bool = False,
+         env: dict[str, str] | None = None) -> int:
     if debug:
         console.print(f"[dim]cwd: {cwd}[/dim]")
         console.print(f"[dim]exec: {shlex.join(map(str, command))}[/dim]")
     started = time.monotonic()
     try:
-        result = subprocess.run(command, cwd=cwd, check=False)
+        result = subprocess.run(command, cwd=cwd, check=False, env=env)
     except FileNotFoundError as exc:
         error_console.print(f"[bold red]Command could not start:[/bold red] {exc}")
         return 127
@@ -125,6 +100,8 @@ def _run(command: Sequence[str], cwd: Path = PROJECT_ROOT, *, debug: bool = Fals
     elapsed = time.monotonic() - started
     if result.returncode == 0:
         console.print(f"[green] Completed[/green] [dim]({elapsed:.1f}s)[/dim]")
+    elif result.returncode == 130:
+        error_console.print("[yellow]Stopped.[/yellow]")
     elif result.returncode < 0:
         signal_number = -result.returncode
         try:
@@ -146,6 +123,8 @@ def _run(command: Sequence[str], cwd: Path = PROJECT_ROOT, *, debug: bool = Fals
 def main(argv: Sequence[str] | None = None) -> int:
     values = list(sys.argv[1:] if argv is None else argv)
     parser = _parser()
+    if not values and sys.stdin.isatty() and sys.stdout.isatty():
+        return _open_menu("menu")
     if not values or values == ["--help"] or values == ["-h"]:
         parser.print_help()
         console.print("\nRun [bold]commands[/bold] to see workflow descriptions.")
@@ -159,8 +138,11 @@ def main(argv: Sequence[str] | None = None) -> int:
     if values and values[0] == "commands":
         _show_commands()
         return 0
-    if values and values[0] == "menu":
-        return _interactive_menu()
+    if values and values[0] in ("menu", "run", "resume", "results"):
+        if len(values) > 1:
+            parser.error(f"`{values[0]}` opens the interactive menu and takes no options; "
+                         "use `experiment run -- [options]` instead")
+        return _open_menu(values[0])
 
     if "--" in values:
         separator = values.index("--")
