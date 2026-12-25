@@ -702,6 +702,13 @@ def start_runs(settings: Settings, remember: bool = True) -> int:
 
 
 def _start_runs(settings: Settings, remember: bool) -> int:
+    code = _start_and_check(settings, remember)
+    if remember and code != 130 and (failed := redoable_runs(runs_of(settings))):
+        offer_to_redo(failed)
+    return code
+
+
+def _start_and_check(settings: Settings, remember: bool) -> int:
     from energy_anomaly_detection import result_check
 
     if not remember:
@@ -994,6 +1001,75 @@ def run_again_after_crash(command: list[str], env: dict[str, str], log: Path, at
     return code
 
 
+def redoable_runs(runs: list[SavedRun]) -> list[tuple[SavedRun, int]]:
+    """Return the runs that have failed windows and are not running, with the number of failed windows."""
+    from energy_anomaly_detection.evaluation.advanced_metrics import METRICS_VERSION
+
+    found = [(run, count_failures(run)) for run in runs
+             if not run.running and run.config.get("metrics_version") == METRICS_VERSION]
+    return [(run, failed) for run, failed in found if failed]
+
+
+def redo_runs(runs: list[SavedRun]) -> int:
+    """Ask the models again for the failed windows of these runs, then show how many are left."""
+    from energy_anomaly_detection import cleanup
+
+    email = load_settings().email
+    before = sum(map(count_failures, runs))
+    worst = 0
+    with tmux.window_role("running"):
+        for number, run in enumerate(runs, 1):
+            env = {**os.environ, "ALERT_EMAIL": email, "RUN_POSITION": f"redo {number} of {len(runs)}"}
+            code = run_again_after_crash([*resume_command(run), "--redo-failed"], env, run.folder.parent.parent / "restarts.log")
+            cleanup.free_gpu([run.config["model"]])
+            if code == 130:
+                console.print("Stopped. Finished buildings are saved; choose [bold]Redo failed windows[/bold] to go on.")
+                return 130
+            worst = worst or code
+    left = sum(map(count_failures, runs))
+    console.print(f"[bold]{before - left:,} of {before:,} failed windows now have an answer.[/bold]"
+                  + (f" {left:,} still failed." if left else ""))
+    if left:
+        console.print("[dim]The seed is the same, so a window that failed twice will probably fail again: "
+                      "the model cannot answer it, and that is a result too.[/dim]")
+    return worst
+
+
+def offer_to_redo(failed: list[tuple[SavedRun, int]]) -> int:
+    """After an experiment, ask whether to try its failed windows again."""
+    total = sum(count for _, count in failed)
+    answer = _select(f"{total:,} windows failed. Ask the models again for only these?", [
+        Choice("Yes, redo the failed windows", True,
+               description="Good answers are kept and not asked again. Scores are calculated again."),
+        Choice("Not now", False, description="Later: Redo failed windows in the main menu. Failed windows count as nothing found."),
+    ])
+    return redo_runs([run for run, _ in failed]) if answer else 0
+
+
+def redo_failed() -> int:
+    """Choose finished or stopped runs and redo only their failed windows."""
+    failed = redoable_runs(all_runs())
+    if not failed:
+        console.print("[green]✓[/green] No failed windows in the saved results.")
+        return 0
+    choices = [Choice(f"{run.label}  {count:,} failed", run, description=f"Saved in {short_path(run.folder)}")
+               for run, count in failed]
+    if len(failed) > 1:
+        total = sum(count for _, count in failed)
+        choices.insert(0, Choice(f"All of them: {total:,} failed windows in {len(failed)} runs", "all",
+                                 description="One run after another."))
+    chosen = _select("Redo the failed windows of which run?", [*choices, Choice("Back", "back")], above=lambda: Text(
+        "Only failed windows are asked again, with the same seed. Good answers are reused and the scores are "
+        "calculated again. The old files are kept in the folder interrupted.", "dim"))
+    if chosen != "all" and not isinstance(chosen, SavedRun):
+        return 0
+    from energy_anomaly_detection import computer_check
+
+    if not computer_check.before_start():
+        return 0
+    return redo_runs([run for run, _ in failed] if chosen == "all" else [chosen])
+
+
 def resume_run() -> int:
     from energy_anomaly_detection.evaluation.advanced_metrics import METRICS_VERSION
 
@@ -1001,7 +1077,8 @@ def resume_run() -> int:
     if stopped := stopped_run():
         choices.append(Choice("Everything left of the last run", "last",
                               description=f"{describe_plan(stopped[0])}. Includes models that never started."))
-    for run in all_runs():
+    runs = all_runs()
+    for run in runs:
         if run.finished:
             continue
         reason = None
@@ -1011,6 +1088,9 @@ def resume_run() -> int:
             reason = "older metric definitions, start a new run"
         folder = short_path(run.folder)
         choices.append(Choice(run.label, run, disabled=reason, description=f"Saved in {folder}"))
+    if failed := redoable_runs(runs):
+        choices.append(Choice(f"Redo failed windows ({sum(count for _, count in failed):,})", "redo",
+                              description="Ask again only for windows without a usable answer."))
     if not choices:
         console.print("No unfinished runs were found.")
         return 0
@@ -1020,6 +1100,8 @@ def resume_run() -> int:
         console.print("None of these can be continued now.")
         return 0
     run = _select("Continue which run?", [*choices, Choice("Back", "back")])
+    if run == "redo":
+        return redo_failed()
     if run != "last" and not isinstance(run, SavedRun):
         return 0
     from energy_anomaly_detection import computer_check
@@ -1362,7 +1444,7 @@ def other_tools() -> int:
 
 def main(section: str = "menu") -> int:
     """Open one section, or the main menu until the user leaves it."""
-    sections = {"run": run_experiment, "resume": resume_run, "results": view_results, "models": check_models,
+    sections = {"run": run_experiment, "resume": resume_run, "redo": redo_failed, "results": view_results, "models": check_models,
                 "setup": setup_computer, "tools": other_tools, "progress": open_dashboard, "dashboard": open_dashboard,
                 "add": add_model, "alerts": alerts, "clean": clean_up, "stop": stop_running}
     if section != "menu":
@@ -1387,6 +1469,7 @@ def main_menu(sections: dict[str, Any]) -> int:
             *watch,
             Choice("Run an experiment", "run", description="Choose models, windows and buildings, then start."),
             Choice("Continue a stopped run", "resume", description="Go on where it stopped. Finished buildings are kept."),
+            Choice("Redo failed windows", "redo", description="Ask again only for windows without a usable answer. Good answers are kept."),
             Choice("Dashboard", "dashboard", description="Full screen: progress, time left, best scores and the GPU, live."),
             Choice("View results", "results", description="Compare scores and see where the files are."),
             Choice("Add a model to an earlier experiment", "add",

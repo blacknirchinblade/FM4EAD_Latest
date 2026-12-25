@@ -56,7 +56,7 @@ command is shown before anything runs.
   The sender and receiver can be the same address. The email lists the scores,
   failed windows, the results folder and the computer it is on.
 
-Shortcuts: `./start.sh run`, `add`, `resume`, `dashboard`, `results` and `alerts`.
+Shortcuts: `./start.sh run`, `add`, `resume`, `redo`, `dashboard`, `results` and `alerts`.
 Ctrl+C goes back, or stops a running experiment; finished buildings are saved.
 
 A window size that crashes is started again by itself, up to 3 attempts in total,
@@ -101,6 +101,26 @@ A faulty CPU or memory can crash a run or, worse, save a wrong number without an
 
 A rare fault can pass the CPU test, and the second check cannot see a wrong answer
 from the GPU itself.
+
+### Failed windows
+
+A window fails when the model gives no usable answer. Each window gets up to 3 attempts,
+plus one more that explains the mistake to the model. A window that still fails counts as
+"nothing found", which lowers the scores.
+
+**Redo failed windows** (`./start.sh redo`, also under **Continue a stopped run**, and
+offered when a run ends with failed windows) asks the model again for only those windows:
+
+- Good answers are reused, not asked again, and all scores are calculated again.
+- The seed and all other settings stay the same. This helps most when something outside the
+  model went wrong, such as Ollama stopping; a model that cannot answer a window will often
+  fail on it again.
+- A building is replaced only when it has fewer failed windows than before. The old files
+  are kept in `interrupted/`.
+- `experiment_config.json` lists under `redone` which windows were redone. Mention this in
+  a report.
+
+Without the menu, add `--redo-failed` to the command of the experiment.
 
 ### Stop, start fresh or clean up
 

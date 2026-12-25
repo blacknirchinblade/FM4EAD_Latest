@@ -836,7 +836,8 @@ def process_window(window: pd.DataFrame, window_index: int, building_id: int,
                    num_few_shot: int = 0,
                    reasoning_variant: str = 'universal',
                    prompt_profile: str = 'standard',
-                   test_normal: bool = False) -> tuple:
+                   test_normal: bool = False,
+                   saved: Optional[Dict[str, Any]] = None) -> tuple:
     """Process a single window - SMART SELECTION ALWAYS ON, FULL DATA
     
     Args:
@@ -855,6 +856,7 @@ def process_window(window: pd.DataFrame, window_index: int, building_id: int,
         reasoning_variant: Reasoning variant for reasoning models (universal/compact/structured)
         prompt_profile: Versioned prompt profile (standard/meter_indices_v1)
         test_normal: Send the window to the model even if it has no labeled anomalies
+        saved: An earlier good answer to reuse instead of asking the model, from ``load_saved_answers``
     """
     start_time = time.time()
     
@@ -950,18 +952,27 @@ def process_window(window: pd.DataFrame, window_index: int, building_id: int,
         # Set temperature based on prompt technique (CoT needs slightly higher for reasoning)
         current_temperature = TEMPERATURE_COT if prompt_technique == 'chain_of_thought' else TEMPERATURE_BASE
         
-        response = model.generate_response_with_retry(
-            prompt=prompt,
-            expected_length=len(window),
-            base_temperature=current_temperature,
-            max_retries=3
-        )
+        if saved:
+            if saved['full_prompt'] != prompt:
+                # Not an Exception, so that it ends the run instead of counting as one more failed window
+                Console(stderr=True).print("[red]The prompt or the data has changed since this experiment ran, so its "
+                                           "failed windows cannot be redone.[/red] The saved results are unchanged.")
+                sys.exit(2)
+            response = {**saved, 'content': saved['raw_response'], 'success': True}
+            start_time -= saved['processing_time_seconds']  # Keep the time that the answer really took
+        else:
+            response = model.generate_response_with_retry(
+                prompt=prompt,
+                expected_length=len(window),
+                base_temperature=current_temperature,
+                max_retries=3
+            )
         
         llm_log = LLMInteractionLog(
             building_id=building_id,
             window_index=window_index,
             model_name=model.model_name,
-            timestamp=datetime.now().isoformat(),
+            timestamp=saved['timestamp'] if saved else datetime.now().isoformat(),
             full_prompt=prompt,  # COMPLETE - NO TRUNCATION
             prompt_tokens=response.get('prompt_tokens', 0),
             raw_response=response.get('content', ''),  # COMPLETE - NO TRUNCATION
@@ -1403,7 +1414,8 @@ def process_building(building_id: int, building_data: pd.DataFrame,
                     time_range: str = 'all',
                     parallel_windows: int = 1,
                     normal_windows: str = 'off',
-                    console: Optional[Console] = None) -> BuildingLog:
+                    console: Optional[Console] = None,
+                    saved_answers: Optional[Dict[int, Dict[str, Any]]] = None) -> BuildingLog:
     """Process entire building with building-specific logging - NO LIMITS
     
     Args:
@@ -1426,6 +1438,7 @@ def process_building(building_id: int, building_data: pd.DataFrame,
         time_range: Time range filter ('all', 'daytime', 'nighttime')
         parallel_windows: Number of parallel API calls (default: 1 = sequential)
         console: Rich console for output
+        saved_answers: Good answers to reuse, by window index (sequential mode only)
     """
     if console is None:
         console = Console()
@@ -1583,7 +1596,8 @@ def process_building(building_id: int, building_data: pd.DataFrame,
                 num_few_shot=num_few_shot,
                 reasoning_variant=reasoning_variant,
                 prompt_profile=prompt_profile,
-                test_normal=idx in normal_sample
+                test_normal=idx in normal_sample,
+                saved=(saved_answers or {}).get(idx)
             )
             
             # Sleep between API requests to avoid rate limiting (only if not skipped)
@@ -2275,6 +2289,26 @@ def set_aside_unfinished_building(experiment_dir: Path, building_id: int) -> Non
         building_dir.rename(interrupted_dir / f"building_{building_id}_{stamp}")
 
 
+def load_saved_answers(building_dir: Path) -> Tuple[Dict[int, Dict[str, Any]], List[int]]:
+    """Return the good answers of a finished building by window index, and the windows that failed."""
+    def read(name: str) -> List[Dict[str, Any]]:
+        path = building_dir / name
+        return [json.loads(line) for line in path.read_text().splitlines()] if path.is_file() else []
+
+    answers = {answer['window_index']: answer for answer in read('llm_interactions.jsonl')}
+    good, failed = {}, []
+    for window in read('window_predictions.jsonl'):
+        index = window['window_index']
+        if window['was_skipped']:
+            continue
+        if window['success'] and index in answers:
+            good[index] = {**answers[index], 'retry_count': window['retry_count'],
+                           'processing_time_seconds': window['processing_time_seconds']}
+        else:
+            failed.append(index)
+    return good, failed
+
+
 def resolve_thinking_mode(model_name: str, requested: str) -> str:
     """Return the requested mode, or the only mode the model has when it lacks that one."""
     if requested == "default":
@@ -2417,6 +2451,9 @@ def main():
     parser.add_argument('--resume', action='store_true',
                        help='Continue the newest matching experiment in --output-dir, skipping finished '
                             'buildings. Starts a new experiment when none matches.')
+    parser.add_argument('--redo-failed', action='store_true',
+                       help='Ask the model again only for the failed windows of the newest matching experiment, with '
+                            'the same seed and settings. Good answers are reused and the scores are calculated again.')
     parser.add_argument('--list-options', action='store_true',
                        help='List available options')
     
@@ -2465,6 +2502,8 @@ def main():
         if args.num_few_shot:
             parser.error('--prompt-profile meter_indices_v1 is zero-shot; set --num-few-shot 0')
 
+    if args.redo_failed:
+        args.resume = True
     if args.resume and args.clean:
         parser.error('--resume cannot be combined with --clean')
     if args.thinking != 'default' and args.provider != 'ollama':
@@ -2542,12 +2581,17 @@ def main():
     resumed_config = None
     if args.resume:
         resumable_dir = find_resumable_experiment(output_dir, config)
+        if args.redo_failed and not resumable_dir:
+            Console().print(f"[red]No experiment with these settings was found in[/red] {output_dir}")
+            sys.exit(2)
         if resumable_dir:
             resumed_config = json.loads((resumable_dir / "experiment_config.json").read_text())
             experiment_name = resumable_dir.name
             config['experiment_name'] = experiment_name
             config['timestamp'] = resumed_config['timestamp']
             config['resumed_at'] = resumed_config.get('resumed_at', []) + [timestamp]
+            if 'redone' in resumed_config:
+                config['redone'] = resumed_config['redone']
     experiment_dir = output_dir / experiment_name
     
     console = Console()
@@ -2576,7 +2620,7 @@ def main():
     
     # Display settings; options left at their defaults stay out of the way
     if args.resume:
-        run_status = 'Resuming a saved run' if resumed_config else 'New run (nothing to resume)'
+        run_status = 'Redoing failed windows' if args.redo_failed else 'Resuming a saved run' if resumed_config else 'New run (nothing to resume)'
     else:
         run_status = 'New run'
     settings = Table.grid(padding=(0, 3))
@@ -2695,6 +2739,21 @@ def main():
     console.print(f"[green]✓[/green] Loaded {len(df):,} readings; buildings selected: {total_buildings}")
     logger.info(f"Processing {total_buildings} buildings")
     
+    completed_buildings = load_completed_buildings(experiment_dir)
+    # Good answers and failed windows of each building that is redone
+    redo = {b: load_saved_answers(experiment_dir / f"building_{b}") for b in map(int, all_buildings)
+            if args.redo_failed and b in completed_buildings and completed_buildings[b].total_errors}
+    if args.redo_failed:
+        if not redo:
+            console.print("[green]✓[/green] No failed windows; nothing to redo.")
+            return
+        rounds = config.setdefault('redone', [])
+        rounds.append({'at': timestamp, 'windows': {}, 'still_failed': {}})
+        all_buildings = list(redo)
+        total_buildings = len(redo)
+        console.print(f"[green]✓[/green] Redoing {sum(len(failed) for _, failed in redo.values())} failed windows "
+                      f"in {total_buildings} buildings; good answers are reused")
+
     # Initialize model and prompt builder (shared across buildings)
     model = create_model(
         model_name=args.model,
@@ -2708,15 +2767,18 @@ def main():
     
     # Process all buildings
     # Results already in the folder stay in the summaries, whatever is selected now
-    completed_buildings = load_completed_buildings(experiment_dir)
     building_results: List[BuildingLog] = list(completed_buildings.values())
     if completed_buildings:
-        console.print(f"[green]✓[/green] Buildings already complete: {len(completed_buildings)}")
+        if not redo:
+            console.print(f"[green]✓[/green] Buildings already complete: {len(completed_buildings)}")
         logger.info(f"Resuming with {len(completed_buildings)} completed buildings")
     
     warned = False  # Email once per run when a model keeps failing
-    remaining = [b for b in all_buildings if int(b) not in completed_buildings]
-    planned = plan_calls(df, remaining, window_size, args.stride or window_size, args.max_windows, args.normal_windows)
+    remaining = [b for b in all_buildings if int(b) in redo or int(b) not in completed_buildings]
+    if redo:  # Only the failed windows take time
+        planned = {b: np.cumsum(np.isin(np.arange(completed_buildings[b].total_windows), failed)) for b, (_, failed) in redo.items()}
+    else:
+        planned = plan_calls(df, remaining, window_size, args.stride or window_size, args.max_windows, args.normal_windows)
     time_left = TimeLeft(round(sum(calls[-1] for calls in planned.values() if len(calls))))
 
     def scores_so_far() -> Dict[str, Any]:
@@ -2732,9 +2794,12 @@ def main():
                    # Parallel windows do not report single answers
                    **({'last_answer': None} if args.parallel_windows > 1 else {})) as screen:
         for building_idx, building_id in enumerate(all_buildings):
-            if int(building_id) in completed_buildings:
+            if int(building_id) in completed_buildings and not redo:
                 continue
-            set_aside_unfinished_building(experiment_dir, building_id)
+            saved_answers, failed = redo.get(int(building_id), ({}, []))
+            # A redone building replaces the saved one only when it is complete, so a crash cannot lose results
+            work_dir = experiment_dir / 'redo' if redo else experiment_dir
+            set_aside_unfinished_building(work_dir, building_id)
 
             building_data = df[df['building_id'] == building_id].copy()
             
@@ -2749,7 +2814,7 @@ def main():
             def window_callback(idx, total, status):
                 calls = planned.get(int(building_id), ())
                 done = calls[min(idx, len(calls)) - 1] if idx and len(calls) else 0
-                if status.startswith('F1='):  # Not a skipped window
+                if status.startswith('F1=') and idx - 1 not in saved_answers:  # The model answered it now
                     screen.answered()
                 screen.update(window_index=int(idx), windows=int(total), time_left=time_left.text(done))
             
@@ -2761,7 +2826,7 @@ def main():
                 window_size=window_size,
                 feature_categories=selected_features,
                 prompt_technique=args.prompt_technique,
-                base_experiment_dir=experiment_dir,
+                base_experiment_dir=work_dir,
                 logger=logger,
                 max_windows=args.max_windows,
                 stride=args.stride,
@@ -2769,27 +2834,46 @@ def main():
                 num_few_shot=args.num_few_shot,
                 reasoning_variant=args.reasoning_variant,
                 prompt_profile=args.prompt_profile,
-                window_progress_callback=window_callback if args.parallel_windows <= 1 else None,
+                window_progress_callback=window_callback if args.parallel_windows <= 1 or redo else None,
                 api_sleep=args.api_sleep,
                 time_range=args.time_range,
-                parallel_windows=args.parallel_windows,
+                parallel_windows=1 if redo else args.parallel_windows,
                 normal_windows=args.normal_windows,
-                console=console
+                console=console,
+                saved_answers=saved_answers
             )
             
             # Requests to a stopped server fail as all-normal predictions, so do not keep them
             if args.provider == 'ollama' and building_log.total_errors and not check_ollama_running():
-                set_aside_unfinished_building(experiment_dir, building_id)
+                set_aside_unfinished_building(work_dir, building_id)
                 screen.stop()
                 logger.error(f"Ollama stopped during building {building_id}. Run the same command with --resume to continue.")
                 sys.exit(1)
 
-            time_left.finished += building_log.total_llm_calls
-            building_results.append(building_log)
+            if redo:
+                time_left.finished += len(failed)
+                old = completed_buildings[int(building_id)]
+                rounds[-1]['still_failed'][str(building_id)] = building_log.total_errors
+                rounds[-1]['windows'][str(building_id)] = failed
+                if building_log.total_errors < old.total_errors:
+                    set_aside_unfinished_building(experiment_dir, building_id)
+                    (work_dir / f"building_{building_id}").rename(experiment_dir / f"building_{building_id}")
+                    building_results.remove(old)
+                    building_results.append(building_log)
+                else:  # No better, so the saved building stays
+                    set_aside_unfinished_building(work_dir, building_id)
+                    building_log = old
+                with open(config_path, 'w') as f:
+                    json.dump(config, f, indent=2)
+                # The finished experiment already has a summary, which must not keep the old scores
+                export_experiment_summary_json(building_results, experiment_dir, config, start_time)
+            else:
+                time_left.finished += building_log.total_llm_calls
+                building_results.append(building_log)
             export_building_metrics_csv(sorted(building_results, key=lambda b: int(b.building_id)), experiment_dir)
             
             errors, calls = (sum(getattr(b, name) for b in building_results) for name in ('total_errors', 'total_llm_calls'))
-            if not warned and errors >= 5 and errors >= 0.2 * calls:
+            if not warned and not redo and errors >= 5 and errors >= 0.2 * calls:
                 warned = True
                 logger.warning(f"{errors} of {calls} model answers failed so far")
                 notify.send(f"{args.model}: many failed answers at {window_size}h",
@@ -2856,6 +2940,9 @@ def main():
     totals.add_row("Buildings", f"{len(building_results):,}")
     totals.add_row("LLM windows", f"{sum(b.windows_processed for b in building_results):,}")
     totals.add_row("Failed windows", f"[red]{failed_windows:,}[/red]" if failed_windows else "0")
+    if redo:
+        tried = sum(len(failed) for _, failed in redo.values())
+        totals.add_row("Redone windows", f"{tried:,} tried, {tried - sum(rounds[-1]['still_failed'].values()):,} now answered")
     totals.add_row("Model time", str(timedelta(seconds=round(sum(b.total_processing_time for b in building_results)))))
     totals.add_row("Tokens", f"{sum(b.total_tokens for b in building_results):,}")
     totals.add_row("Metrics", building_csv.name)

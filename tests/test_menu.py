@@ -416,3 +416,46 @@ def test_experiments_without_a_seed_are_continued_without_one(project):
     menu.LAST_RUN.write_text(json.dumps(saved))
     assert menu.stopped_run()[0].seed is None
     assert menu.build_runs(menu.stopped_run()[0])[0][0]["SEED"] == "none"
+
+
+def fail_windows(folder, count):
+    path = folder / "building_0" / "building_summary.json"
+    path.write_text(json.dumps({**json.loads(path.read_text()), "total_errors": count, "windows_processed": 9,
+                                "total_llm_calls": 9}))
+
+
+def test_failed_windows_can_be_redone(project, keys, capsys, monkeypatch):
+    root, calls = project
+    first = save_run(root, "a", done=2, summary=True)
+    second = save_run(root, "b", done=2, summary=True, model="gemma4:12b")
+    save_run(root, "c", done=2, summary=True, model="qwen3.5:2b")  # Nothing failed
+    fail_windows(first, 3)
+    fail_windows(second, 1)
+
+    def redo(command, env=None):
+        calls.append((command, env))
+        fail_windows(first, 1)
+        return 0
+
+    monkeypatch.setattr(menu, "_run", redo)
+    keys(ENTER)  # All of them
+    assert menu.redo_failed() == 0
+    assert [command[command.index("--model") + 1] for command, _ in calls] == ["gemma4:12b", "gemma4:e2b"]
+    assert all(command[-2:] == ["--resume", "--redo-failed"] for command, _ in calls)
+    assert "2 of 4 failed windows now have an answer" in capsys.readouterr().out
+
+
+def test_redo_says_when_nothing_failed(project, capsys):
+    root, calls = project
+    save_run(root, done=2, summary=True)
+    assert menu.redo_failed() == 0
+    assert calls == [] and "No failed windows" in capsys.readouterr().out
+
+
+@pytest.mark.parametrize("answer, redone", [(ENTER, 1), (DOWN + ENTER, 0)])
+def test_a_run_that_ends_with_failed_windows_offers_a_redo(project, keys, answer, redone):
+    root, calls = project
+    fail_windows(save_run(root, done=2, summary=True), 2)
+    keys(answer)
+    menu.start_runs(menu.Settings(models=["gemma4:e2b"], windows=[24], thinking="off", output_root="results/study"))
+    assert sum("--redo-failed" in command for command, _ in calls) == redone
