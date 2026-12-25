@@ -29,7 +29,7 @@ from rich.text import Text
 
 from energy_anomaly_detection import menu
 from energy_anomaly_detection.menu import Settings, console
-from energy_anomaly_detection.utils.gpu_usage import GpuMonitor
+from energy_anomaly_detection.utils.computer_usage import ComputerMonitor
 from energy_anomaly_detection.utils.run_screen import WindowKeys, read_state, run_panel
 
 # What Ollama itself chooses for one GPU of 24 to 47 GB. Fixed, so that every GPU treats a model alike.
@@ -202,7 +202,7 @@ class Queue:
         self.failed: list[Job] = []
         self.states: dict[int, dict[str, Any]] = {}
         self.keys = WindowKeys()
-        self.monitor = GpuMonitor()
+        self.monitor = ComputerMonitor()
 
     def log(self, gpu: int) -> Path:
         return self.root / f"gpu_{gpu}.log"

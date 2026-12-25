@@ -26,7 +26,7 @@ from rich.table import Table
 from rich.text import Text
 
 from energy_anomaly_detection.utils import tmux
-from energy_anomaly_detection.utils.gpu_usage import GpuMonitor
+from energy_anomaly_detection.utils.computer_usage import ComputerMonitor
 from energy_anomaly_detection.utils.time_left import format_duration
 
 STATE_FILE = ".live.json"
@@ -175,17 +175,17 @@ class RunScreen:
         self._lock = threading.Lock()  # The drawing thread also saves
         self._closed = threading.Event()
         self._keys = WindowKeys()
-        self._gpus = GpuMonitor()
+        self._usage = ComputerMonitor()
         self._live = Live(get_renderable=self._draw, console=console, screen=True, refresh_per_second=5) \
             if console.is_terminal else None
 
     def _draw(self) -> Group:
         if self._unsaved:
             self._save()  # A slow answer must not hide the updates just before it
-        gpus = self._gpus.panel()
+        usage = self._usage.panel()
         return Group(
             run_panel(self.state),
-            *([gpus] if gpus else []),
+            *([usage] if usage else []),
             self._keys.line(),
             Text(f" {self.folder}", "dim", overflow="fold"),
         )
@@ -228,13 +228,13 @@ class RunScreen:
         if self._live:
             self._live.stop()
             self._keys.__exit__()
-            self._gpus.stop()
+            self._usage.stop()
 
     def __enter__(self) -> "RunScreen":
         self.update()
         if self._live:
             self._keys.__enter__()
-            self._gpus.start()
+            self._usage.start()
             self._live.start()
         else:
             threading.Thread(target=self._keep_saving, daemon=True).start()
