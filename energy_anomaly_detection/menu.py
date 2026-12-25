@@ -28,6 +28,7 @@ from rich.panel import Panel
 from rich.table import Table
 from rich.text import Text
 
+from energy_anomaly_detection import about
 from energy_anomaly_detection.cli import COMMANDS, DESCRIPTIONS, PROJECT_ROOT, _open_menu, _run
 from energy_anomaly_detection.utils import notify, tmux
 from energy_anomaly_detection.utils.time_left import (
@@ -119,6 +120,12 @@ class _Option(Choice):
 
 def _height(above: Callable[[], Any] | None) -> int:
     return len(console.render_lines(above(), console.options.update(height=None))) if above else 0
+
+
+def _with_landing(content: Any, choices: int) -> Group:
+    """Put the project name above ``content``, as large as the terminal allows with this many choices below."""
+    taken = _height(lambda: content) + choices + 5  # The question, the explanation of one choice and a free line
+    return Group(about.landing(console, console.height - taken), content)
 
 
 def _explain(choices: list, numbered: bool, above: Callable[[], Any] | None = None) -> list[Choice]:
@@ -974,7 +981,7 @@ def offer_to_continue() -> None:
                description="You choose whether the old results are kept or deleted."),
         Choice("Not now", "later", description="Asks again next time. It also stays under Continue a stopped run."),
         Choice("No, and do not ask again", "never", description="Its saved results are kept."),
-    ], above=box)
+    ], above=lambda: _with_landing(box(), 4))
     if answer == "yes":
         start_runs(settings)
     elif answer == "fresh":
@@ -1465,7 +1472,7 @@ def main_menu(sections: dict[str, Any]) -> int:
         status = read_status()
         watch = [Choice("Watch the running experiment", "watch", description="Go to its window. This menu stays open.")] \
             if tmux.find_window("running") else []
-        choice = _select("What would you like to do?", [
+        choices = [
             *watch,
             Choice("Run an experiment", "run", description="Choose models, windows and buildings, then start."),
             Choice("Continue a stopped run", "resume", description="Go on where it stopped. Finished buildings are kept."),
@@ -1480,7 +1487,8 @@ def main_menu(sections: dict[str, Any]) -> int:
             Choice("Set up this computer", "setup", description="Check, install or update uv, Ollama, tmux and models."),
             Choice("Other tools", "tools", description="Dataset, evaluation and test commands."),
             Choice("Exit", "exit"),
-        ], above=lambda: status)
+        ]
+        choice = _select("What would you like to do?", choices, above=lambda: _with_landing(status, len(choices)))
         if choice in (None, "exit"):
             return 0
         try:
@@ -1536,4 +1544,4 @@ def read_status() -> Panel:
         "dataset found" if DATA_PATH.is_file() else "[red]dataset missing[/red]",
         "Ollama starts with a run" if installed is None else f"{len(installed)} models installed",
         f"{describe_disk()} free")))
-    return Panel(facts, title="[bold cyan]Energy Anomaly Detection[/bold cyan]", title_align="left", border_style="cyan", padding=(0, 1))
+    return Panel(facts, title="[bold]Status[/bold]", title_align="left", border_style="cyan", padding=(0, 1))
