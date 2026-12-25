@@ -11,7 +11,7 @@ from prompt_toolkit.application import create_app_session
 from prompt_toolkit.input import create_pipe_input
 from prompt_toolkit.output import DummyOutput
 
-from energy_anomaly_detection import cli, menu
+from energy_anomaly_detection import cleanup, cli, menu
 from energy_anomaly_detection.evaluation.advanced_metrics import METRICS_VERSION
 from energy_anomaly_detection.models.api_models import APIModel
 
@@ -37,6 +37,7 @@ def project(tmp_path, monkeypatch):
     monkeypatch.setattr(menu, "RESULTS_ROOT", tmp_path / "results")
     monkeypatch.setattr(menu, "LAST_SETTINGS", tmp_path / "results" / ".last_menu_settings.json")
     monkeypatch.setattr(menu, "LAST_RUN", tmp_path / "results" / ".last_menu_run.json")
+    monkeypatch.setattr(cleanup, "loaded_models", lambda: {})  # Never touch the real Ollama
     monkeypatch.setattr(menu, "installed_models", lambda: {"gemma4:e2b": 4.6})
     monkeypatch.setattr(menu, "read_labels", lambda: {1: LABELS_1, 18: LABELS_18})
     monkeypatch.setattr(menu.notify, "ENV_FILE", tmp_path / ".env")
@@ -330,7 +331,7 @@ def test_a_run_that_stopped_is_offered_again(project, keys):
     assert [command[1] for command, _ in calls] == ["a:1", "b:1"]
     assert menu.stopped_run() is None
     menu.save_last_run(settings, finished=False)
-    keys("3" + ENTER)  # Do not ask again
+    keys("4" + ENTER)  # Do not ask again
     menu.offer_to_continue()
     assert menu.stopped_run() is None and len(calls) == 2
 

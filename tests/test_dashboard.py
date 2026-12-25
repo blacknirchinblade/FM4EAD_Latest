@@ -111,3 +111,15 @@ def test_tmux_settings_are_accepted(tmp_path):
         assert subprocess.check_output([*command, "show", "-gv", "mouse"], text=True).strip() == "on"
     finally:
         subprocess.run([*command, "kill-server"], capture_output=True)
+
+
+def test_menu_does_not_reopen_after_the_session_is_closed(monkeypatch):
+    for name in ("TMUX", "STY", "ENERGY_NO_TMUX"):
+        monkeypatch.delenv(name, raising=False)
+    clock = iter([0, 60, 0, 0.1])
+    monkeypatch.setattr(tmux.shutil, "which", lambda name: "/usr/bin/tmux")
+    monkeypatch.setattr(tmux, "session_exists", lambda: False)
+    monkeypatch.setattr(tmux.time, "monotonic", lambda: next(clock))
+    monkeypatch.setattr(tmux.subprocess, "run", lambda *args, **options: type("Result", (), {"returncode": 1})())
+    assert tmux.open_session("menu") == 0      # Closed after a minute
+    assert tmux.open_session("menu") is None   # Could not start, so the menu opens without it

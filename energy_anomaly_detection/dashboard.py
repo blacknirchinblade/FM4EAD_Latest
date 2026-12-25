@@ -31,7 +31,7 @@ from energy_anomaly_detection.utils.run_screen import read_state, run_panel
 
 WIDE = 110  # Columns needed to show two columns of panels
 KEYS = {"r": ("run", "new run"), "c": ("resume", "continue"), "a": ("add", "add model"),
-        "v": ("results", "results"), "m": ("menu", "menu"), "q": (None, "close")}
+        "v": ("results", "results"), "s": ("stop", "stop"), "m": ("menu", "menu"), "q": (None, "close")}
 
 
 @dataclass

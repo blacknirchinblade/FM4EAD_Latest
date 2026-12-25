@@ -167,14 +167,14 @@ def _select(message: str, choices: list[Choice], default: Any = None, above: Cal
     return answer
 
 
-def _checkbox(message: str, choices: list[Choice]) -> list | None:
+def _checkbox(message: str, choices: list[Choice], show: Callable[[Any], str] = str) -> list | None:
     answer = _ask(questionary.checkbox(
         message, choices=_explain(choices, numbered=False), style=STYLE, qmark="", pointer="❯",
         validate=lambda chosen: bool(chosen) or "Choose at least one with Space",
         instruction=_fit("(Space ticks, a all, Enter accepts; Ctrl+C back)", message),
         erase_when_done=True))
     if answer is not None:
-        _show_answer(message, ", ".join(str(value) for value in answer if value != "type") or "typed below")
+        _show_answer(message, ", ".join(show(value) for value in answer if value != "type") or "typed below")
     return answer
 
 
@@ -638,10 +638,13 @@ def start_runs(settings: Settings, remember: bool = True) -> int:
 
 
 def _run_models(settings: Settings) -> int:
+    from energy_anomaly_detection import cleanup
+
     failed = []
     runs = build_runs(settings)
     for number, (env, command) in enumerate(runs, 1):
         code = _run(command, env={**os.environ, **env, "RUN_POSITION": f"model {number} of {len(runs)}"})
+        cleanup.free_gpu([command[1]])
         if code == 130:
             console.print("Choose [bold]Continue a stopped run[/bold] to go on later. Finished buildings are saved.")
             return 130
@@ -691,6 +694,10 @@ def run_experiment(settings: Settings | None = None) -> int:
             if own:
                 save_settings(settings)
         elif answer := confirm_run(settings, counts, known):
+            from energy_anomaly_detection import cleanup
+
+            if not cleanup.prepare_start(settings):
+                continue
             save_settings(settings)
             return try_one_building(settings) if answer == "trial" else start_runs(settings)
 
@@ -837,7 +844,7 @@ def offer_to_continue() -> None:
         facts.add_row("", f"{run.config['model']}, {run.config['window_size']}h, thinking "
                           f"{run.config.get('thinking_mode', 'default')}: {run.progress} buildings")
     tips = ["Finished buildings are kept; only the interrupted one starts again."]
-    if not tmux.inside():
+    if not shutil.which("tmux"):
         tips.append("Install tmux with ./start.sh setup, so closing the terminal cannot stop a run.")
     more = ["Models and window sizes that never started are run too.",
             "If a model failed to answer, test it first with Check models."]
@@ -852,11 +859,18 @@ def offer_to_continue() -> None:
 
     answer = _select("Continue the previous run?", [
         Choice("Yes, continue it", "yes", description="Runs only what is still missing."),
+        Choice("Start it again from the beginning", "fresh",
+               description="You choose whether the old results are kept or deleted."),
         Choice("Not now", "later", description="Asks again next time. It also stays under Continue a stopped run."),
         Choice("No, and do not ask again", "never", description="Its saved results are kept."),
     ], above=box)
     if answer == "yes":
         start_runs(settings)
+    elif answer == "fresh":
+        from energy_anomaly_detection import cleanup
+
+        if cleanup.prepare_start(settings, ask=False):
+            start_runs(settings)
     elif answer == "never":
         save_last_run(settings, finished=True)
 
@@ -895,6 +909,9 @@ def resume_run() -> int:
     console.print(shlex.join(command), style="dim", highlight=False, markup=False, soft_wrap=True)
     email = load_settings().email
     code = _run(command, env={**os.environ, "ALERT_EMAIL": email})
+    from energy_anomaly_detection import cleanup
+
+    cleanup.free_gpu([run.config["model"]])
     if email and code != 130:
         ending = "finished" if code == 0 else "did not finish"
         notify.send(f"{run.config['model']}: {run.config['window_size']}h {ending}",
@@ -1209,7 +1226,7 @@ def main(section: str = "menu") -> int:
     """Open one section, or the main menu until the user leaves it."""
     sections = {"run": run_experiment, "resume": resume_run, "results": view_results, "models": check_models,
                 "setup": setup_computer, "tools": other_tools, "progress": open_dashboard, "dashboard": open_dashboard,
-                "add": add_model, "alerts": alerts}
+                "add": add_model, "alerts": alerts, "clean": clean_up, "stop": stop_running}
     if section != "menu":
         try:
             return sections[section]()
@@ -1229,6 +1246,7 @@ def main(section: str = "menu") -> int:
             Choice("Add a model to an earlier experiment", "add",
                    description="Uses the same settings and folder, so all models can be compared."),
             Choice("Check models", "models", description="Test models on a few windows before a long run."),
+            Choice("Stop or clean up", "clean", description="Stop a run, free the GPU, delete old results, or close tmux."),
             Choice("Email alerts", "alerts", description="Optional email when a model finishes or a run fails."),
             Choice("Set up this computer", "setup", description="Check, install or update uv, Ollama, tmux and models."),
             Choice("Other tools", "tools", description="Dataset, evaluation and test commands."),
@@ -1244,6 +1262,18 @@ def main(section: str = "menu") -> int:
         except KeyboardInterrupt:
             pass  # Ctrl+C while something loads also goes back
         console.print()
+
+
+def clean_up() -> int:
+    from energy_anomaly_detection import cleanup
+
+    return cleanup.main()
+
+
+def stop_running() -> int:
+    from energy_anomaly_detection import cleanup
+
+    return cleanup.stop_runs()
 
 
 def open_dashboard(in_menu: bool = False) -> int:
