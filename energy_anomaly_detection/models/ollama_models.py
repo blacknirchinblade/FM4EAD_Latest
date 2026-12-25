@@ -65,6 +65,18 @@ def get_thinking_modes(model_name: str) -> List[str]:
     return ["on"] if still_thinks else ["off", "on"]
 
 
+THINKING_LIMIT = 32768
+
+
+def answer_limit(expected_length: int, thinks: bool) -> int:
+    """Return the most tokens one answer may have.
+
+    A model can get stuck repeating itself and, without a limit, never ends its answer. Normal answers
+    for 6 hours used up to about 1,000 tokens, so this limit leaves room for a long comment on every hour.
+    """
+    return THINKING_LIMIT if thinks else 4096 + 40 * expected_length
+
+
 class OllamaModel(LLMInterface):
     """Interface for Ollama local LLMs with Pydantic validation"""
     
@@ -85,6 +97,9 @@ class OllamaModel(LLMInterface):
         self.base_url = base_url if base_url else get_ollama_base_url()
         self.logger.info(f"Initialized Ollama interface with model: {model_name}, URL: {self.base_url}")
     
+    def calculate_dynamic_max_tokens(self, expected_length: int) -> int:
+        return answer_limit(expected_length, self.is_reasoning_model or self.thinking == "default")
+
     def generate_response(self, prompt: str, max_tokens: int = -1, 
                          temperature: float = 0.2, **kwargs) -> Dict[str, Any]:
         start_time = time.time()
@@ -116,6 +131,8 @@ class OllamaModel(LLMInterface):
             content = result.get('response', '')
             prompt_eval_count = result.get('prompt_eval_count', 0)
             eval_count = result.get('eval_count', 0)
+            # Cut off at the limit: the model was repeating itself, so its answer cannot be trusted
+            endless = result.get('done_reason') == 'length'
             
             return {
                 'content': content,
@@ -124,7 +141,8 @@ class OllamaModel(LLMInterface):
                 'completion_tokens': eval_count,
                 'total_tokens': prompt_eval_count + eval_count,
                 'inference_time': time.time() - start_time,
-                'success': True,
+                'success': not endless,
+                'endless': endless,
                 'model_name': self.model_name,
                 'model_type': 'ollama'
             }

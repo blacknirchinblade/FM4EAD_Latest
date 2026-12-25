@@ -239,7 +239,9 @@ class LLMInterface:
                 all_responses.append(response_debug)
                 
                 # Check if response contains valid anomaly predictions
-                if self._contains_valid_predictions(response.get('content', ''), expected_length):
+                if response.get('endless'):
+                    self.logger.warning(f"The model did not end its answer within {dynamic_max_tokens:,} tokens")
+                elif self._contains_valid_predictions(response.get('content', ''), expected_length):
                     successful_response = response
                     successful_response['inference_time'] = time.time() - start_time
                     successful_response['generation_time'] = total_generation_time
