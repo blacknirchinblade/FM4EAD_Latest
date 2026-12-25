@@ -154,8 +154,9 @@ class PromptConfigLoader:
             return {}
         
         try:
-            with open(filepath, 'r', encoding='utf-8') as f:
-                data = yaml.safe_load(f) or {}
+            text = filepath.read_text(encoding="utf-8")
+            safe_loader = getattr(yaml, "CSafeLoader", yaml.SafeLoader)
+            data = yaml.load(text, Loader=safe_loader) or {}
             self.logger.debug(f"Loaded: {filename}")
             return data
         except yaml.YAMLError as e:
