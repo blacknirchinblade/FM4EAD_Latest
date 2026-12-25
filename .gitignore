@@ -43,3 +43,6 @@ ray_results/
 # Temporary and backup exports
 *.tmp
 main.text.backup_v2
+
+# Private assistant session exports
+codex-session-*.md
