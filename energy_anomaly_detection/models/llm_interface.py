@@ -536,6 +536,9 @@ class LLMInterface:
     
     def _extract_predictions_from_text(self, text: str) -> Optional[List[int]]:
         """Extract predictions from natural language text"""
+        if "anomaly_indices" in text:
+            return None  # Positions must never be read as 0/1 labels
+
         try:
             # Clean text first
             text = self._remove_markdown_code_blocks(text)
@@ -960,6 +963,19 @@ ERROR DETECTED: Your response could not be parsed successfully.
         json_str = text[json_start:json_end]
         self.logger.debug(f" Extracted JSON string ({len(json_str)} chars): {json_str[:200]}{'...' if len(json_str) > 200 else ''}")
         
+        # Valid JSON must not be repaired: the repairs below also rewrite quotes and colons inside text
+        try:
+            return json.loads(json_str, strict=False)
+        except json.JSONDecodeError:
+            pass
+
+        # A cut-off index list can miss or shorten its last entries, so ask again instead of closing it
+        if "anomaly_indices" in json_str and (
+            json_str.count("[") != json_str.count("]") or json_str.count("{") != json_str.count("}")
+        ):
+            self.logger.debug(" Index answer is incomplete")
+            return None
+
         # Step 4: Fix common JSON issues from your specific outputs
         json_str = self._fix_common_json_issues_from_actual_outputs(json_str)
         self.logger.debug(f" After fixing common issues ({len(json_str)} chars)")
@@ -1046,6 +1062,9 @@ ERROR DETECTED: Your response could not be parsed successfully.
 
     def _extract_prediction_array_fallback(self, text: str) -> Optional[Dict]:
         """Fallback method to extract prediction arrays when JSON parsing fails completely"""
+        if "anomaly_indices" in text:
+            return None  # Positions must never be read as 0/1 labels
+
         # Look for patterns like [0, 1, 0, 1...] or similar
         array_patterns = [
             r'\[[01,\s]+\]',           # Standard array format
