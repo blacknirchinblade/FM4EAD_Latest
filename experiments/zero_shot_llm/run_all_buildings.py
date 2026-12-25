@@ -64,7 +64,7 @@ from tqdm import tqdm
 from rich import box
 from rich.console import Console
 from rich.table import Table
-from rich.progress import Progress, SpinnerColumn, TextColumn, BarColumn, TimeRemainingColumn, TaskProgressColumn
+from rich.progress import Progress, SpinnerColumn, TextColumn, BarColumn, TaskProgressColumn
 from rich.live import Live
 from rich.logging import RichHandler
 from rich.panel import Panel
@@ -94,6 +94,8 @@ from energy_anomaly_detection.data.feature_registry import (
     FeatureRegistry, PromptRegistry, print_available_options
 )
 # Import advanced metrics
+from energy_anomaly_detection.utils import notify
+from energy_anomaly_detection.utils.time_left import TimeLeft, anomalous_windows, normal_sample_size
 from energy_anomaly_detection.evaluation.advanced_metrics import (
     METRICS_VERSION, compute_auc_pr, compute_auc_roc, compute_vus_pr, compute_vus_roc,
     compute_range_f_score, compute_all_advanced_metrics, compute_avg_windowed_f1
@@ -658,6 +660,9 @@ def get_building_windows(building_data: pd.DataFrame, window_size: int,
                         stride: Optional[int] = None,
                         time_range: str = 'all') -> List[pd.DataFrame]:
     """Create sliding windows from building data with optional time-range filtering.
+
+    When windows do not overlap, hours left over at the end form one shorter last
+    window, so every hour is tested exactly once.
     
     Args:
         building_data: DataFrame with building data (must have 'timestamp' column)
@@ -675,7 +680,9 @@ def get_building_windows(building_data: pd.DataFrame, window_size: int,
         stride = window_size
     
     windows = []
-    for i in range(0, len(building_data) - window_size + 1, stride):
+    # Overlapping or spaced windows keep only full windows
+    last_start = len(building_data) - (1 if stride == window_size else window_size)
+    for i in range(0, last_start + 1, stride):
         window = building_data.iloc[i:i+window_size].copy()
         
         # Apply time-range filter based on window START hour
@@ -737,6 +744,19 @@ def select_normal_windows(windows: List[pd.DataFrame], setting: str, building_id
         count = int(setting)
     random.Random(f"{NORMAL_WINDOW_SEED}:{int(building_id)}").shuffle(normal)
     return set(normal[:count])
+
+
+def plan_calls(df: pd.DataFrame, buildings: List[int], window_size: int, stride: int,
+               max_windows: Optional[int], normal_setting: str) -> Dict[int, np.ndarray]:
+    """Return, for each building, the expected number of model calls after each window."""
+    plan = {}
+    for building_id, labels in df[df['building_id'].isin(buildings)].groupby('building_id')['anomaly']:
+        anomalous = anomalous_windows(labels.to_numpy(), window_size, stride, max_windows)
+        normal = int((~anomalous).sum())
+        # Sampled normal windows can be anywhere, so spread them evenly
+        share = normal_sample_size(normal, normal_setting) / normal if normal else 0
+        plan[int(building_id)] = np.cumsum(np.where(anomalous, 1.0, share))
+    return plan
 
 
 def add_false_alarm_metrics(building_log: BuildingLog, window_logs: List[WindowLog]) -> None:
@@ -2602,6 +2622,14 @@ def main():
             console.print("[red]The dataset has changed since this experiment started; not resuming.[/red]")
             sys.exit(1)
 
+    # Older experiments ignored the hours after the last full window, so their buildings cannot be mixed in
+    leftover = bool((df.groupby('building_id').size() % window_size).any()) and config['stride'] == window_size
+    if resumed_config and leftover and not resumed_config.get('leftover_window'):
+        console.print("[red]This experiment did not test the last hours of the data; not resuming.[/red] "
+                      "Choose another --output-dir to start a new one.")
+        sys.exit(1)
+    config['leftover_window'] = leftover
+
     # Resave config with updated temporal metadata
     with open(config_path, 'w') as f:
         json.dump(config, f, indent=2)
@@ -2658,6 +2686,11 @@ def main():
         console.print(f"[green]✓[/green] Buildings already complete: {len(completed_buildings)}")
         logger.info(f"Resuming with {len(completed_buildings)} completed buildings")
     
+    warned = False  # Email once per run when a model keeps failing
+    remaining = [b for b in all_buildings if int(b) not in completed_buildings]
+    planned = plan_calls(df, remaining, window_size, args.stride or window_size, args.max_windows, args.normal_windows)
+    time_left = TimeLeft(round(sum(calls[-1] for calls in planned.values() if len(calls))))
+
     console.print()
     with Progress(
         SpinnerColumn(),
@@ -2668,8 +2701,7 @@ def main():
         TextColumn("[cyan]{task.completed}/{task.total}[/cyan]"),
         TextColumn("•"),
         TextColumn("[yellow]{task.fields[status]}[/yellow]"),
-        TextColumn("•"),
-        TimeRemainingColumn(),
+        TextColumn("[dim]{task.fields[time_left]}[/dim]"),
         console=console,
         transient=False,
         refresh_per_second=2
@@ -2678,7 +2710,8 @@ def main():
         building_task = progress.add_task(
             f"[bold green]Buildings[/bold green]", 
             total=total_buildings,
-            status="Starting..."
+            status="Starting...",
+            time_left=""
         )
         
         # Window-level task (will be reset for each building)
@@ -2686,6 +2719,7 @@ def main():
             "[dim]Windows[/dim]",
             total=100,
             status="Waiting...",
+            time_left="",
             visible=False
         )
         
@@ -2715,6 +2749,9 @@ def main():
             # Create callback for window progress (only used in sequential mode)
             def window_callback(idx, total, status):
                 progress.update(window_task, completed=idx, total=total, status=status)
+                calls = planned.get(int(building_id), ())
+                done = calls[min(idx, len(calls)) - 1] if idx and len(calls) else 0
+                progress.update(building_task, time_left=time_left.text(done))
             
             building_log = process_building(
                 building_id=building_id,
@@ -2747,9 +2784,18 @@ def main():
                 logger.error(f"Ollama stopped during building {building_id}. Run the same command with --resume to continue.")
                 sys.exit(1)
 
+            time_left.finished += building_log.total_llm_calls
             building_results.append(building_log)
             export_building_metrics_csv(sorted(building_results, key=lambda b: int(b.building_id)), experiment_dir)
             
+            errors, calls = (sum(getattr(b, name) for b in building_results) for name in ('total_errors', 'total_llm_calls'))
+            if not warned and errors >= 5 and errors >= 0.2 * calls:
+                warned = True
+                logger.warning(f"{errors} of {calls} model answers failed so far")
+                notify.send(f"{args.model}: many failed answers at {window_size}h",
+                            f"{errors} of {calls} answers failed or could not be read. The run is still going.\n\n"
+                            f"Folder: {experiment_dir.resolve()}")
+
             # Update building progress with result
             f1_str = f"F1 {building_log.overall_f1:.3f}" if building_log.windows_processed else "no anomalies"
             if building_log.total_errors:
@@ -2757,7 +2803,8 @@ def main():
             progress.update(
                 building_task, 
                 advance=1,
-                status=f"last: {f1_str}"
+                status=f"last: {f1_str}",
+                time_left=time_left.text() if building_id != all_buildings[-1] else ""
             )
             
             # Hide window progress between buildings

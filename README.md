@@ -30,14 +30,27 @@ Set provider credentials in a local `.env` file. Keep that file private.
 
 ## Menu
 
-`./start.sh` opens a menu to run an experiment, continue a stopped run, view
-results, check models and set up the computer. Every choice is explained, typed
-input is checked, and a summary with the number of model calls, the results
-folder and the equivalent command is shown before anything runs.
+`./start.sh` opens a menu to run an experiment, add a model to an earlier
+experiment, continue a stopped run, follow running experiments, view results and
+set up the computer. Every choice is explained, typed input is checked, and a
+summary with the number of model calls, the results folder and the equivalent
+command is shown before anything runs.
 
-`./start.sh run`, `./start.sh resume` and `./start.sh results` open one part
-directly. Ctrl+C goes back, or stops a running experiment; finished buildings
-are saved. Start `tmux` first for long runs on a server.
+- **Models:** tick them, or type any name from [ollama.com/library](https://ollama.com/library).
+- **Window sizes:** tick them, or type any number of hours from 2 to 720. Hours
+  left over at the end of the data are tested together as one shorter window.
+- **Add a model:** reuses the settings and folder of an earlier experiment, so its
+  results can be compared with the models already there.
+- **Email alert:** optional. With an address, you get an email when a model
+  finishes, a window size fails, or many answers cannot be read. Without one,
+  nothing is sent. The first time, the menu asks for the account that sends the
+  email (for Gmail, an app password) and saves it in the private `.env` file.
+  The sender and receiver can be the same address. The email lists the scores,
+  failed windows, the results folder and the computer it is on.
+
+Shortcuts: `./start.sh run`, `add`, `resume`, `progress`, `results` and `alerts`.
+Ctrl+C goes back, or stops a running experiment; finished buildings are saved.
+Start `tmux` first for long runs on a server.
 
 ## Commands
 
@@ -90,6 +103,11 @@ binary predictions. Results saved before metrics version 2 (see
 `metrics_version` in `experiment_config.json`) used precision times recall for
 AUC-PR and precision alone for VUS-PR, so compare those two only after
 recalculating them. F1, precision, recall and accuracy did not change.
+
+## Tests on GitHub
+
+Every push and pull request runs the shell script checks and the test suite
+(`.github/workflows/tests.yml`). They need no GPU, model or dataset.
 
 ## Project layout
 

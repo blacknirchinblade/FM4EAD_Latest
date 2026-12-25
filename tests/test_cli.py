@@ -91,9 +91,9 @@ def test_shortcuts_open_their_menu_section(monkeypatch):
     opened = []
     monkeypatch.setattr(cli, "_open_menu", lambda section: opened.append(section) or 0)
 
-    for name in ("menu", "run", "resume", "results"):
+    for name in ("menu", "run", "add", "resume", "results", "progress", "alerts"):
         assert cli.main([name]) == 0
-    assert opened == ["menu", "run", "resume", "results"]
+    assert opened == ["menu", "run", "add", "resume", "results", "progress", "alerts"]
 
 
 def test_missing_executable_returns_actionable_error(capsys):

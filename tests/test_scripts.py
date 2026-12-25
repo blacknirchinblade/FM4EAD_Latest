@@ -28,7 +28,8 @@ def sandbox(tmp_path):
     def run(script, *arguments):
         calls = tmp_path / "calls"
         calls.unlink(missing_ok=True)
-        environment = {k: v for k, v in os.environ.items() if k not in ("THINKING", "OUTPUT_ROOT", "NORMAL_WINDOWS", "BUILDINGS")}
+        environment = {k: v for k, v in os.environ.items() if k not in ("THINKING", "OUTPUT_ROOT", "NORMAL_WINDOWS", "BUILDINGS",
+                                                                 "ALERT_EMAIL")}
         result = subprocess.run(["bash", str(tmp_path / script), *arguments], cwd=tmp_path,
                                 env=environment, capture_output=True, text=True, timeout=60)
         return result.returncode, calls.read_text().splitlines() if calls.exists() else []
@@ -94,3 +95,20 @@ def test_ctrl_c_stops_the_whole_script(sandbox, tmp_path, script, arguments):
     code, calls = sandbox(script, *arguments)
     assert code == 130
     assert len(calls) == 1
+
+
+def test_alerts_are_sent_only_with_an_address(sandbox, tmp_path, monkeypatch):
+    script = "experiments/zero_shot_llm/run_all_buildings.sh"
+    (tmp_path / ".env").write_text("ALERT_EMAIL='me@example.com'\n")
+    _, calls = sandbox(script, "good", "24 48")
+    assert [call for call in calls if call.startswith("notify")] == [
+        "notify good: finished 24 48 hours --results results/meter_indices_v1_explanations --model good"]
+    _, calls = sandbox("scripts/run_comprehensive_experiments.sh", "--exp6", "--models", "good")
+    text = "\n".join(calls)
+    assert "notify All selected experiments finished Results: " in text and "Log: " in text
+    code, calls = sandbox(script, "broken", "24")
+    assert code == 1
+    assert any(call.startswith("notify broken: 24h did not finish") for call in calls)
+    (tmp_path / ".env").write_text("ALERT_EMAIL=''\nALERT_EMAIL=\n")
+    _, calls = sandbox(script, "good", "24")
+    assert not any(call.startswith("notify") for call in calls)

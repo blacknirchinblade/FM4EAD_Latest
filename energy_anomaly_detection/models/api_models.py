@@ -169,6 +169,10 @@ class APIModel(LLMInterface):
         "nemotron-3-nano:30b": 24.3, "glm-4.7-flash:latest": 19.0, "mistral-small3.2:24b": 15.2,
     }
 
+    # Shown in the menu; before a run, the runner checks what a model really does
+    OLLAMA_NO_THINKING = {"llama3.1:8b", "llama3:8b", "llama3.2:3b", "mistral-small3.2:24b"}
+    OLLAMA_ALWAYS_THINKING = {"gpt-oss:20b", "deepseek-r1:32b"}
+
     # GEMINI PREMIUM MODELS
     GEMINI_MODELS = [
         "gemini-3-flash-preview",  # Primary model for experiments
