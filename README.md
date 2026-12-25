@@ -55,6 +55,22 @@ command is shown before anything runs.
 Shortcuts: `./start.sh run`, `add`, `resume`, `dashboard`, `results` and `alerts`.
 Ctrl+C goes back, or stops a running experiment; finished buildings are saved.
 
+### Stop, start fresh or clean up
+
+**Stop or clean up** in the menu (`./start.sh clean`) has:
+
+- **Stop the running experiment** (`./start.sh stop`, from any terminal): finished
+  buildings are kept, so it can be continued.
+- **Free the GPU:** removes models from GPU memory; they stay installed. This also
+  happens by itself when a model finishes or is stopped.
+- **Delete results:** tick runs you no longer need. The list shows their size, and
+  finished runs need the typed word `delete`. Deleted results cannot be brought back.
+- **Close the terminal session:** ends tmux, after stopping a running experiment.
+
+Each asks Yes or No first, and a plain Enter means No. When results of the same
+settings already exist, starting a run asks whether to continue them, start fresh in
+a new folder, or start fresh and delete them.
+
 ### Dashboard
 
 `./start.sh dashboard` fills the terminal with running experiments and their time

@@ -2539,12 +2539,16 @@ def main():
     experiment_dir.mkdir(parents=True, exist_ok=True)
     
     # Two runs writing to one folder would corrupt the results; the lock ends with the process
-    run_lock = open(experiment_dir / '.run.lock', 'w')
+    run_lock = open(experiment_dir / '.run.lock', 'a')
     try:
         fcntl.flock(run_lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
     except OSError:
         console.print(f"[red]Another run is already using[/red] {experiment_dir}")
         sys.exit(1)
+    # The menu needs the process number to stop this run
+    run_lock.truncate(0)
+    run_lock.write(str(os.getpid()))
+    run_lock.flush()
     # Setup logging
     logger = setup_logging(experiment_name, experiment_dir, console, args.verbose)
     

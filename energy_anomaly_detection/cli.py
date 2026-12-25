@@ -50,6 +50,8 @@ MENU_SECTIONS = {
     "dashboard": "Live full-screen view of runs, scores and the GPU",
     "results": "Compare scores and find the result files",
     "add": "Add a model to an earlier experiment",
+    "stop": "Stop the running experiment, after asking",
+    "clean": "Stop, free the GPU, delete old results or close tmux",
     "alerts": "Set up emails",
 }
 IN_TMUX = ("menu", "run", "resume", "add")  # These can start an experiment

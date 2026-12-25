@@ -11,6 +11,7 @@ import shlex
 import shutil
 import subprocess
 import sys
+import time
 from pathlib import Path
 
 PROJECT_ROOT = Path(__file__).resolve().parents[2]
@@ -30,6 +31,11 @@ def inside() -> bool:
 
 def session_exists() -> bool:
     return subprocess.run([*_tmux(), "has-session", "-t", SESSION], capture_output=True).returncode == 0
+
+
+def close_session() -> None:
+    """End the session and everything in it. Called from inside, this also ends the caller."""
+    subprocess.run([*_tmux(), "kill-server"], capture_output=True, check=False)
 
 
 def _section_command(section: str) -> str:
@@ -53,8 +59,10 @@ def open_session(section: str) -> int | None:
         if section != "menu":
             subprocess.run([*_tmux(), "new-window", "-t", f"{SESSION}:", *window], check=False)
         command = [*_tmux(), "attach-session", "-t", SESSION]
+    started = time.monotonic()
     code = subprocess.run(command, check=False).returncode
     if session_exists():
         print("Still running in the background. Return with: ./start.sh")
         return 0
-    return None if code else 0
+    # tmux also reports an error when the session is closed on purpose, but only a failed start ends at once
+    return None if code and time.monotonic() - started < 2 else 0
