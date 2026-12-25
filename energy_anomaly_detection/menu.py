@@ -69,6 +69,7 @@ class Settings:
     normal_windows: str = "off"
     output_root: str = "results/meter_indices_v1_explanations"
     email: str = ""
+    gpus: list[int] | None = None  # None: not chosen yet. Empty: one model after another, placed by Ollama
     seed: int | None = 42  # None continues experiments that were started without a seed
 
 
@@ -304,6 +305,13 @@ def installed_models() -> dict[str, float] | None:
         return None
 
 
+def model_sizes() -> dict[str, float]:
+    """Return known model sizes in GB, measured where installed."""
+    from energy_anomaly_detection.models.api_models import APIModel
+
+    return {**APIModel.OLLAMA_MODEL_SIZES_GB, **(installed_models() or {})}
+
+
 def selected_buildings(settings: Settings, available: list[int]) -> list[int]:
     if settings.buildings:
         return [building for building in settings.buildings if building in available]
@@ -359,6 +367,7 @@ def read_settings(saved: Any) -> Settings | None:
         settings.email = check_optional_email(settings.email)
         settings.windows = check_window_sizes(" ".join(map(str, settings.windows)))
         valid = bool(settings.models) and (settings.seed is None or isinstance(settings.seed, int))
+        valid = valid and (settings.gpus is None or all(isinstance(gpu, int) for gpu in settings.gpus))
         return settings if valid and settings.thinking in THINKING else None
     except (ValueError, TypeError, AttributeError):
         return None
@@ -529,6 +538,11 @@ def edit_setting(settings: Settings, name: str, known: list[int] | None) -> None
         choose_buildings(settings, known)
     elif name == "normal":
         settings.normal_windows = choose_normal_windows(settings.normal_windows) or settings.normal_windows
+    elif name == "gpus":
+        from energy_anomaly_detection import gpus
+
+        chosen = gpus.choose_gpus(settings.gpus)
+        settings.gpus = settings.gpus if chosen is None else chosen
     elif name == "folder":
         folder = _text("Results folder", "inside the project, or a full path", check_folder, settings.output_root)
         settings.output_root = folder or settings.output_root
@@ -578,11 +592,19 @@ def confirm_run(settings: Settings, counts: dict | None, known: list[int] | None
     summary.add_row("Thinking", settings.thinking)
     summary.add_row("Buildings", describe_buildings(settings, known))
     summary.add_row("Normal windows", settings.normal_windows)
+    from energy_anomaly_detection import gpus
+
+    if chosen := gpus.chosen_gpus(settings) if settings.gpus else []:
+        jobs, large = gpus.plan_jobs(settings, chosen, model_sizes())
+        summary.add_row("GPUs", f"{gpus.describe(settings)}; {len(jobs)} jobs in the queue")
+        if large:
+            summary.add_row("", f"[yellow]Too large for one GPU, run afterwards: {', '.join(job.model for job in large)}[/yellow]")
     if counts:
         calls = count_calls(settings, counts)
         note = " (fewer if a model has one thinking mode)" if settings.thinking == "both" else ""
         summary.add_row("Model calls", f"{calls:,}{note}")
-        summary.add_row("Expected time", estimate_time(settings, counts))
+        shared = " on one GPU" if len(chosen) > 1 else ""
+        summary.add_row("Expected time", (estimate := estimate_time(settings, counts)) + (shared if estimate.startswith("about") else ""))
     installed = installed_models()
     if installed is not None:
         missing = [model for model in settings.models if model not in installed]
@@ -655,9 +677,15 @@ def _start_runs(settings: Settings, remember: bool) -> int:
 
 
 def _run_models(settings: Settings) -> int:
-    from energy_anomaly_detection import cleanup
+    from energy_anomaly_detection import cleanup, gpus
 
-    failed = []
+    failed: list[str] = []
+    if settings.gpus and (chosen := gpus.chosen_gpus(settings)):
+        code, failed, later = gpus.run_on_gpus(settings, chosen)
+        if code == 130:
+            console.print("Choose [bold]Continue a stopped run[/bold] to go on later. Finished buildings are saved.")
+            return 130
+        settings = replace(settings, models=later)
     runs = build_runs(settings)
     for number, (env, command) in enumerate(runs, 1):
         code = _run(command, env={**os.environ, **env, "RUN_POSITION": f"model {number} of {len(runs)}"})
@@ -674,11 +702,14 @@ def _run_models(settings: Settings) -> int:
 
 
 def run_experiment(settings: Settings | None = None) -> int:
+    from energy_anomaly_detection import gpus
+
     own = settings is None  # Not the settings of an earlier experiment
     settings = settings or load_settings()
     with console.status("Reading the dataset"):
         labels = read_labels()
     known = sorted(labels) if labels else None
+    several = len(gpus.list_gpus()) > 1
     if not known:
         console.print(f"[yellow]Dataset not found:[/yellow] {DATA_PATH.relative_to(PROJECT_ROOT)}. Copy it there before you start.")
     focus = "start"
@@ -698,6 +729,8 @@ def run_experiment(settings: Settings | None = None) -> int:
                    description="All buildings, the first few, or IDs that you type."),
             Choice(f"Normal windows   {settings.normal_windows}", "normal",
                    description="Also test windows without anomalies, to measure false alarms."),
+            *([Choice(f"GPUs             {gpus.describe(settings)}", "gpus",
+                      description="Run one model on each GPU at the same time, or one after another.")] if several else []),
             Choice(f"Results folder   {settings.output_root}", "folder",
                    description="Where results are saved, with one subfolder per window size."),
             Choice(f"Email alert      {settings.email or 'off'}", "email",
@@ -706,6 +739,10 @@ def run_experiment(settings: Settings | None = None) -> int:
         ], focus if counts or focus != "start" else "models")
         if focus in (None, "back"):
             return 0
+        if focus == "start" and several and settings.gpus is None:
+            edit_setting(settings, "gpus", known)
+            if settings.gpus is None:
+                continue
         if focus != "start":
             edit_setting(settings, focus, known)
             if own:

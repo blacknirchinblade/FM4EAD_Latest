@@ -51,7 +51,9 @@ def test_other_processes_are_never_stopped(project):  # noqa: F811
     bystander = subprocess.Popen(["sleep", "30"], start_new_session=True)
     try:
         (folder / ".run.lock").write_text(str(bystander.pid))  # Its number was used again by another program
-        assert not cleanup.stop_run(menu.find_runs(root / "results")[0])
+        with open(folder / ".run.lock") as lock:
+            fcntl.flock(lock, fcntl.LOCK_EX)
+            assert not cleanup.stop_run(menu.find_runs(root / "results")[0])
         assert bystander.poll() is None
     finally:
         bystander.kill()

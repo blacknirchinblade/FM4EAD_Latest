@@ -13,13 +13,16 @@ import pytest
 from rich.console import Console
 
 from energy_anomaly_detection import cli, dashboard, menu
-from energy_anomaly_detection.utils import run_screen, tmux
+from energy_anomaly_detection.utils import gpu_usage, run_screen, tmux
 from energy_anomaly_detection.utils.run_screen import RunScreen, read_state, run_panel
 from test_menu import project, save_run  # noqa: F401
 
 STATE = {"model": "gemma4:12b", "window_size": 48, "thinking": "off", "total": 406, "done": 120, "building": 121,
          "window_index": 45, "windows": 183, "latest": {"building": 120, "f1": 0.3412, "precision": 0.41, "recall": 0.29},
          "mean_f1": 0.447, "answers": 3120, "failed": 3, "time_left": "3 h 10 min left, Fri 25 Dec 18:30"}
+
+
+CARD = gpu_usage.Usage(0, "RTX 5090", 97, 21, 32, 66, 410, 575)
 
 
 def render(renderable, width=80, height=24):
@@ -31,7 +34,7 @@ def render(renderable, width=80, height=24):
 @pytest.fixture
 def results(project, monkeypatch):  # noqa: F811
     root, _ = project
-    monkeypatch.setattr(dashboard, "read_gpus", lambda: [("GPU", "RTX 5090: 97% busy, 21/32 GB, 66°C")])
+    monkeypatch.setattr(gpu_usage, "read_usage", lambda: [CARD])
     monkeypatch.setattr(menu, "DATA_PATH", root / "missing.csv")
     save_run(root, "a_partial", model="half:1")
     save_run(root, "b_finished", done=2, summary=True, model="done:1")
@@ -116,6 +119,20 @@ def test_dashboard_fits_every_terminal(results, width, height):
     if height >= 40:
         shown = "\n".join(lines)
         assert "done:1" in shown and "half:1" in shown and "RTX 5090" in shown and "missing" in shown
+
+
+@pytest.mark.parametrize("detailed", [False, True])
+@pytest.mark.parametrize("width", [48, 100])
+def test_gpu_panel_shows_usage_heat_and_power(monkeypatch, width, detailed):
+    hot = gpu_usage.Usage(1, "RTX 5090", None, None, None, 91, None, None)  # Reports little
+    monkeypatch.setattr(gpu_usage, "read_usage", lambda: [CARD, hot])
+    monitor = gpu_usage.GpuMonitor()
+    assert monitor.panel() is None
+    monitor.read()
+    shown = render(monitor.panel(detailed), width)
+    for text in ("97%", "21/32 GB", "66°C", "410/575 W", "91°C", "GPU 1"):
+        assert text in shown
+    assert max(map(len, shown.splitlines())) <= width
 
 
 def test_dashboard_ranks_finished_runs_first(results):

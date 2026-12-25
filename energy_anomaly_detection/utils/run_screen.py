@@ -26,6 +26,7 @@ from rich.table import Table
 from rich.text import Text
 
 from energy_anomaly_detection.utils import tmux
+from energy_anomaly_detection.utils.gpu_usage import GpuMonitor
 from energy_anomaly_detection.utils.time_left import format_duration
 
 STATE_FILE = ".live.json"
@@ -108,10 +109,52 @@ def run_panel(state: dict[str, Any], title: str | None = None) -> Panel:
     facts.add_row("Time left", Text(state.get("time_left") or "estimating", "yellow"))
 
     heading = title or f"{state.get('model', '?')}, {state.get('window_size', '?')}h, thinking {state.get('thinking', '?')}"
+    if state.get("gpu") is not None:
+        heading = f"GPU {state['gpu']}: {heading}"
     heading = f"{SPINNER[int(now * 10) % len(SPINNER)]} {heading}"
     return Panel(Group(bars, facts), title=Text(heading, "bold"), title_align="left", border_style="cyan",
                  subtitle=Text(state["position"], "dim") if state.get("position") else None, subtitle_align="right",
                  box=box.ROUNDED, padding=(0, 1))
+
+
+class WindowKeys:
+    """Open the menu or dashboard beside a run with one key. Needs tmux; without it, keys do nothing here."""
+
+    def __init__(self) -> None:
+        self._terminal: list | None = None
+        self._closed = threading.Event()
+
+    def line(self) -> Text:
+        """Explain the keys that work now."""
+        keys = Text(" ")
+        for key, name in KEYS.items() if self._terminal else ():
+            keys.append(key, "bold cyan").append(f" {name}   ", "dim")
+        keys.append("Ctrl+C", "bold cyan").append(" stop; finished buildings are saved", "dim")
+        if not self._terminal:
+            keys.append("\n Menu or dashboard: run ./start.sh in a second terminal", "dim")
+        return keys
+
+    def _read(self) -> None:
+        while not self._closed.is_set():
+            if select.select([sys.stdin], [], [], 0.3)[0]:
+                key = os.read(sys.stdin.fileno(), 32).decode(errors="ignore").lower()
+                if key in KEYS:
+                    tmux.open_window(KEYS[key])
+                elif not key:
+                    return
+
+    def __enter__(self) -> "WindowKeys":
+        if os.environ.get("TMUX") and sys.stdin.isatty():
+            self._terminal = termios.tcgetattr(sys.stdin)
+            tty.setcbreak(sys.stdin)  # Ctrl+C still stops the run
+            threading.Thread(target=self._read, daemon=True).start()
+        return self
+
+    def __exit__(self, *details: Any) -> None:
+        self._closed.set()
+        if self._terminal:
+            termios.tcsetattr(sys.stdin, termios.TCSADRAIN, self._terminal)
+            self._terminal = None
 
 
 class RunScreen:
@@ -124,28 +167,26 @@ class RunScreen:
     def __init__(self, console: Console, folder: Path, **state: Any):
         self.console = console
         self.folder = folder
-        self.state = {"position": os.environ.get("RUN_POSITION", ""), "started": time.time(), "last_answer": time.time(), **state}
+        self.state = {"position": os.environ.get("RUN_POSITION", ""), "gpu": os.environ.get("RUN_GPU"),
+                      "started": time.time(), "last_answer": time.time(), **state}
         self._answered = deque([time.time()], maxlen=21)  # The speed of the latest 20 answers
         self._saved = 0.0
         self._unsaved = False
         self._lock = threading.Lock()  # The drawing thread also saves
         self._closed = threading.Event()
-        self._terminal: list | None = None
+        self._keys = WindowKeys()
+        self._gpus = GpuMonitor()
         self._live = Live(get_renderable=self._draw, console=console, screen=True, refresh_per_second=5) \
             if console.is_terminal else None
 
     def _draw(self) -> Group:
         if self._unsaved:
             self._save()  # A slow answer must not hide the updates just before it
-        keys = Text(" ")
-        for key, name in KEYS.items() if self._terminal else ():
-            keys.append(key, "bold cyan").append(f" {name}   ", "dim")
-        keys.append("Ctrl+C", "bold cyan").append(" stop; finished buildings are saved", "dim")
-        if not self._terminal:
-            keys.append("\n Menu or dashboard: run ./start.sh in a second terminal", "dim")
+        gpus = self._gpus.panel()
         return Group(
             run_panel(self.state),
-            keys,
+            *([gpus] if gpus else []),
+            self._keys.line(),
             Text(f" {self.folder}", "dim", overflow="fold"),
         )
 
@@ -176,37 +217,30 @@ class RunScreen:
             except OSError:
                 pass  # Only the display depends on this file
 
-    def _read_keys(self) -> None:
-        while not self._closed.is_set():
-            if select.select([sys.stdin], [], [], 0.3)[0]:
-                key = os.read(sys.stdin.fileno(), 32).decode(errors="ignore").lower()
-                if key in KEYS:
-                    tmux.open_window(KEYS[key])
-                elif not key:
-                    return
-
-    def _start_keys(self) -> None:
-        """Other windows need tmux; without it, keys do nothing here."""
-        if os.environ.get("TMUX") and sys.stdin.isatty():
-            self._terminal = termios.tcgetattr(sys.stdin)
-            tty.setcbreak(sys.stdin)  # Ctrl+C still stops the run
-            threading.Thread(target=self._read_keys, daemon=True).start()
+    def _keep_saving(self) -> None:
+        """Without a screen, nothing else saves an update that came too soon after the last."""
+        while not self._closed.wait(1):
+            if self._unsaved:
+                self._save()
 
     def stop(self) -> None:
         self._closed.set()
         if self._live:
             self._live.stop()
-        if self._terminal:
-            termios.tcsetattr(sys.stdin, termios.TCSADRAIN, self._terminal)
-            self._terminal = None
+            self._keys.__exit__()
+            self._gpus.stop()
 
     def __enter__(self) -> "RunScreen":
         self.update()
         if self._live:
-            self._start_keys()
+            self._keys.__enter__()
+            self._gpus.start()
             self._live.start()
+        else:
+            threading.Thread(target=self._keep_saving, daemon=True).start()
         return self
 
     def __exit__(self, *details: Any) -> None:
         self.stop()
-        (self.folder / STATE_FILE).unlink(missing_ok=True)
+        with self._lock:
+            (self.folder / STATE_FILE).unlink(missing_ok=True)

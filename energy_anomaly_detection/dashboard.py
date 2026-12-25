@@ -7,9 +7,7 @@ __affiliation__ = "Edge Intelligence Lab, IISc"
 
 import os
 import select
-import shutil
 import socket
-import subprocess
 import sys
 import termios
 import threading
@@ -28,6 +26,7 @@ from rich.text import Text
 
 from energy_anomaly_detection import menu
 from energy_anomaly_detection.utils import tmux
+from energy_anomaly_detection.utils.gpu_usage import GpuMonitor
 from energy_anomaly_detection.utils.run_screen import read_state, run_panel
 
 WIDE = 110  # Columns needed to show two columns of panels
@@ -43,22 +42,8 @@ class Snapshot:
     scores: list[tuple[menu.SavedRun, float | None, int]] = field(default_factory=list)
     stopped: list[menu.SavedRun] = field(default_factory=list)
     computer: list[tuple[str, str]] = field(default_factory=list)
+    gpus: GpuMonitor = field(default_factory=GpuMonitor)
     can_watch: bool = False  # The run has a window in this tmux session
-
-
-def read_gpus() -> list[tuple[str, str]]:
-    if not shutil.which("nvidia-smi"):
-        return [("GPU", "not found")]
-    try:
-        output = subprocess.run(
-            ["nvidia-smi", "--query-gpu=name,utilization.gpu,memory.used,memory.total,temperature.gpu",
-             "--format=csv,noheader,nounits"], capture_output=True, text=True, timeout=5, check=True).stdout
-        rows = [[part.strip() for part in line.split(",")] for line in output.splitlines() if line.strip()]
-        return [("GPU", f"{name.removeprefix('NVIDIA GeForce ')}: {used}% busy, "
-                        f"{float(memory) / 1024:.0f}/{float(total) / 1024:.0f} GB, {heat}°C")
-                for name, used, memory, total, heat in rows]
-    except (OSError, ValueError, subprocess.SubprocessError):
-        return [("GPU", "could not be read")]
 
 
 class Reader:
@@ -66,6 +51,7 @@ class Reader:
 
     def __init__(self) -> None:
         self._scores: dict[tuple, tuple[float | None, int]] = {}
+        self._gpus = GpuMonitor()
 
     def _score(self, run: menu.SavedRun) -> tuple[float | None, int]:
         key = (run.folder, run.done, run.config.get("resumed_at") and len(run.config["resumed_at"]))
@@ -75,7 +61,8 @@ class Reader:
 
     def read(self) -> Snapshot:
         runs = [run for root in menu.saved_roots() for run in menu.find_runs(root)]
-        snapshot = Snapshot(can_watch=tmux.find_window("running") is not None)
+        self._gpus.read()
+        snapshot = Snapshot(gpus=self._gpus, can_watch=tmux.find_window("running") is not None)
         for run in runs:
             if run.running:
                 config = run.config
@@ -90,7 +77,7 @@ class Reader:
         snapshot.scores.sort(key=lambda item: (item[0].config["window_size"], not item[0].finished, -(item[1] or 0)))
         installed = menu.installed_models()
         snapshot.computer = [
-            *read_gpus(),
+            *([] if self._gpus.gpus else [("GPU", "not found")]),
             ("Ollama", "not running" if installed is None else f"running, {len(installed)} models installed"),
             ("Free disk", menu.describe_disk()),
             ("Dataset", "found" if menu.DATA_PATH.is_file() else "missing"),
@@ -184,9 +171,12 @@ def draw(snapshot: Snapshot | None, console: Console) -> Layout:
             main = width - side
             scores = _scores_panel(snapshot, main, max(3, room - lines(*running, columns=main) - 3))
             computer = _computer_panel(snapshot)
-            stopped = _stopped_panel(snapshot, max(2, room - lines(computer, columns=side) - 2))
+            gpus = [panel for panel in [snapshot.gpus.panel(detailed=True)] if panel]
+            if gpus and lines(*gpus, computer, columns=side) + 4 > room:
+                gpus = [snapshot.gpus.panel()]
+            stopped = _stopped_panel(snapshot, max(2, room - lines(*gpus, computer, columns=side) - 2))
             columns = Layout()
-            columns.split_row(Layout(Group(*running, scores)), Layout(Group(computer, stopped), size=side))
+            columns.split_row(Layout(Group(*running, scores)), Layout(Group(*gpus, computer, stopped), size=side))
             body = columns
         else:
             stopped = _stopped_panel(snapshot, 3)
@@ -195,7 +185,8 @@ def draw(snapshot: Snapshot | None, console: Console) -> Layout:
             panels = list(running)
             # Drop the least important panels first when the terminal is low
             extra = []
-            for panel in (stopped, computer):
+            gpus = snapshot.gpus.panel()
+            for panel in (gpus, stopped, computer) if gpus else (stopped, computer):
                 if left - lines(panel) >= 4:  # The smallest scores panel
                     left -= lines(panel)
                     extra.append(panel)

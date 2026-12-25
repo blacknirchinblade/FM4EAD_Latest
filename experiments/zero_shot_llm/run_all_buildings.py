@@ -2510,6 +2510,8 @@ def main():
         'normal_window_seed': NORMAL_WINDOW_SEED,
         'metrics_version': METRICS_VERSION,
         'seed': args.seed,
+        'gpu': os.environ.get('RUN_GPU'),
+        'context_length': os.environ.get('OLLAMA_CONTEXT_LENGTH'),
         'f1_calculation': 'building_wise',
         'max_windows': args.max_windows,
         'max_buildings': args.max_buildings,
