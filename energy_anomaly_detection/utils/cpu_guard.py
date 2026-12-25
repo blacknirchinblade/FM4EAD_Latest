@@ -157,7 +157,8 @@ def _try_cpu(cpu: int) -> str | None:
 
 def _read_log(since: float) -> str:
     try:
-        return subprocess.run(["journalctl", "-k", "--no-pager", "--since", f"@{int(since)}"],
+        # Not -k, which leaves out everything before the last restart of the computer
+        return subprocess.run(["journalctl", "_TRANSPORT=kernel", "--no-pager", "--since", f"@{int(since)}"],
                               capture_output=True, text=True, timeout=20).stdout
     except (OSError, subprocess.SubprocessError):
         return ""
@@ -186,10 +187,11 @@ def judge(faulty: set[frozenset[int]], logged: Counter) -> set[int]:
 def check(show: Callable[[str], None] = lambda text: None) -> tuple[set[int], bool]:
     """Test every core and save the outcome. Returns the CPUs to avoid and whether enough good ones remain.
 
-    Known faulty cores stay on the list: a rare fault can pass a test, so only ``forget`` removes them.
+    Known faulty cores are tested too but stay on the list: a rare fault can pass a test, so only ``forget``
+    removes them.
     """
     known = bad_cpus()
-    cores = sorted({same_core(cpu) for cpu in all_cpus() - known}, key=min)
+    cores = sorted({same_core(cpu) for cpu in all_cpus()}, key=min)
     top = max((_speed(min(core)) for core in cores), default=0)
     fast = [core for core in cores if _speed(min(core)) == top]
     if len(fast) * 2 > len(cores):
@@ -213,7 +215,7 @@ def check(show: Callable[[str], None] = lambda text: None) -> tuple[set[int], bo
     if failed and len(failed) * 2 > len(cores):  # Memory, settings or a broken installation, not single cores
         save_state(time=0)  # Test again before the next run
         return known, False
-    save_state(time=time.time())
+    save_state(time=time.time(), passed=sorted(known - {cpu for core in failed for cpu in core}))
     return _learn(known, failed)
 
 
@@ -241,7 +243,7 @@ def before_run() -> None:
             if not enough:
                 print("Errors on many CPU cores: results can be wrong. Check the memory, the BIOS and the installation.", flush=True)
             elif bad:
-                print(f"CPU tested. Faulty, so not used: CPUs {format_cpus(bad)}.", flush=True)
+                print(f"CPU tested. {describe_bad(bad)}", flush=True)
             else:
                 print("CPU tested: no faulty core found.", flush=True)
     apply_limit()
@@ -252,6 +254,15 @@ def describe_cpus() -> str:
     cpus = all_cpus()
     cores = len({same_core(cpu) for cpu in cpus})
     return f"{len(cpus)} CPUs" + (f" on {cores} cores, because some cores count as two CPUs" if cores < len(cpus) else "")
+
+
+def describe_bad(bad: set[int]) -> str:
+    """Name the cores that are not used, and those of them that passed the latest test."""
+    off = {same_core(cpu) for cpu in bad}
+    total = {same_core(cpu) for cpu in all_cpus()}
+    passed = bad & set(read_state().get("passed", []))
+    return (f"{len(off)} of {len(total)} cores are weak and not used: CPUs {format_cpus(bad)}."
+            + (f" CPUs {format_cpus(passed)} passed this time, but crashed before." if passed else ""))
 
 
 def after_crash() -> None:

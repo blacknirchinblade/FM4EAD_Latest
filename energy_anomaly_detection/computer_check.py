@@ -37,9 +37,7 @@ def run_check() -> bool:
 
 
 def show_limit(bad: set[int]) -> None:
-    good = cpu_guard.all_cpus() - bad
-    console.print(f"[yellow]! Faulty CPU cores: not using CPUs {cpu_guard.format_cpus(bad)}[/yellow] "
-                  f"({len(good)} of {len(good | bad)} are used).", highlight=False)
+    console.print(f"[yellow]! {cpu_guard.describe_bad(bad)}[/yellow]", highlight=False)
 
 
 def _ollama_cpus() -> set[int] | None:
@@ -100,7 +98,7 @@ def before_start() -> bool:
 def main() -> int:
     if bad := cpu_guard.bad_cpus():
         answer = menu._select(f"CPUs {cpu_guard.format_cpus(bad)} are not used", [
-            Choice("Test the other cores", "test", description="The faulty cores stay switched off for this project."),
+            Choice("Test all cores", "test", description="Weak cores found before stay switched off for this project."),
             Choice("Use all cores again", "all", description="Only after a repair, such as a new CPU or BIOS. Tests every core again."),
             Choice("Back", "back"),
         ])
