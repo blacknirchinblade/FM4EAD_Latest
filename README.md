@@ -121,7 +121,10 @@ a new folder, or start fresh and delete them.
 
 `./start.sh dashboard` fills the terminal with running experiments and their time
 left, the best scores, stopped runs, free disk space, and the usage, memory,
-temperature and power of every GPU. The CPU is shown too, with one mark for each
+temperature and power of every GPU. **Whole plan** shows
+every model with every window size, how many runs are finished and a rough time for all of
+them. **Problems** appears for restarts, failed answers, a model that seems stuck, heat or
+a nearly full disk. The CPU is shown too, with one mark for each
 fast and small core if there is room; a red `×` is a faulty core that is not used. The graphs show the last few minutes. It
 updates by itself and adapts to the size of the terminal. While an experiment runs, press `m`
 for the menu or `d` for the dashboard; the run goes on in its own window, and `w` in

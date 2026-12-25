@@ -54,11 +54,16 @@ def _short(seconds: float) -> str:
     return f"{seconds} s" if seconds < 60 else f"{seconds // 60} min {seconds % 60} s" if seconds < 3600 else format_duration(seconds)
 
 
+def is_stuck(state: dict[str, Any], now: float) -> bool:
+    last = state.get("last_answer")
+    return bool(last) and now - last > max(300, 10 * (state.get("seconds_per_answer") or 0))
+
+
 def _activity(state: dict[str, Any], now: float) -> Text:
     """Say how long the model has worked on this answer, because a spinner also turns when a model is stuck."""
     waited = now - state["last_answer"]
     speed = state.get("seconds_per_answer")
-    if waited > max(300, 10 * (speed or 0)):
+    if is_stuck(state, now):
         return Text(f"no answer for {_short(waited)}; the model may be stuck", "bold yellow")
     if not speed:
         return Text(f"waiting {_short(waited)} for the first answers", "cyan")
