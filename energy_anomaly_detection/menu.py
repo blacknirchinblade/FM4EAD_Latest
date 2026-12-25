@@ -637,6 +637,8 @@ def start_runs(settings: Settings, remember: bool = True) -> int:
 
 
 def _start_runs(settings: Settings, remember: bool) -> int:
+    from energy_anomaly_detection import result_check
+
     if not remember:
         return _run_models(settings)
     save_last_run(settings, finished=False)
@@ -646,6 +648,8 @@ def _start_runs(settings: Settings, remember: bool) -> int:
         except OSError:
             pass  # Another menu is running an experiment; its own folder locks prevent mix-ups
         code = _run_models(settings)
+        while code != 130 and result_check.ask_to_repeat(result_check.check_results(runs_of(settings))):
+            code = _run_models(settings)
         save_last_run(settings, finished=code == 0)
     return code
 
@@ -707,9 +711,9 @@ def run_experiment(settings: Settings | None = None) -> int:
             if own:
                 save_settings(settings)
         elif answer := confirm_run(settings, counts, known):
-            from energy_anomaly_detection import cleanup
+            from energy_anomaly_detection import cleanup, computer_check
 
-            if not cleanup.prepare_start(settings):
+            if not cleanup.prepare_start(settings) or not computer_check.before_start(settings):
                 continue
             save_settings(settings)
             return try_one_building(settings) if answer == "trial" else start_runs(settings)
@@ -1089,7 +1093,16 @@ def view_results() -> int:
     choices = [Choice(run.label, run, description=short_path(run.folder)) for run, _, _ in scored]
     above: Callable[[], Any] | None = lambda: results_table(scored)
     while True:
-        run = _select("Show the files of a run", [Choice("Back", "back"), *choices], above=above)
+        run = _select("Show the files of a run", [
+            Choice("Back", "back"),
+            Choice("Check all saved results", "check", description="Recalculates every score from the saved model answers."),
+            *choices], above=above)
+        if run == "check":
+            from energy_anomaly_detection import result_check
+
+            if result_check.ask_to_repeat(result_check.check_results(runs)):
+                console.print("Choose [bold]Continue a stopped run[/bold] to run them again.")
+            return 0
         if not isinstance(run, SavedRun):
             return 0
         show_run(run)
@@ -1108,6 +1121,7 @@ def check_models() -> int:
 
 def setup_computer() -> int:
     action = _select("Set up this computer", [
+        Choice("Check the CPU for errors", "cpu", description="Tests every core. A faulty one can crash runs or save wrong numbers."),
         Choice("Check only", "--check", description="Lists what is installed or missing. Changes nothing."),
         Choice("Install what is missing", "", description="Skips what is installed and asks before each install."),
         Choice("Update everything", "--update", description="Updates uv, Ollama and installed models. May take long."),
@@ -1115,6 +1129,10 @@ def setup_computer() -> int:
     ])
     if action in (None, "back"):
         return 0
+    if action == "cpu":
+        from energy_anomaly_detection import computer_check
+
+        return computer_check.main()
     return _run(["./start.sh", "setup", *([action] if action else [])])
 
 

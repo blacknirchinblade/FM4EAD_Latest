@@ -62,6 +62,20 @@ and continues after its finished buildings. Restarts are listed in `restarts.log
 in the results folder. If the errors differ each time, check the computer's CPU
 and memory: restarting cannot detect wrong numbers from faulty hardware.
 
+### Checks for wrong numbers
+
+A faulty CPU or memory can crash a run or, worse, save a wrong number without an error.
+
+- **Before a run**, the menu offers to test every CPU core, usually in about a minute.
+  If a core fails, you choose: do not start, start without that core, or start anyway.
+  It asks again after a week or after a crash. Also under **Set up this computer**.
+- **After a run**, every score is recalculated from the saved model answers. If a
+  building is wrong, you choose whether to run it again; the wrong files are kept in
+  `interrupted/`. **View results** can check all earlier runs too.
+
+A rare fault can pass the CPU test, and the second check cannot see a wrong answer
+from the GPU itself.
+
 ### Stop, start fresh or clean up
 
 **Stop or clean up** in the menu (`./start.sh clean`) has:

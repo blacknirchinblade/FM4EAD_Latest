@@ -11,7 +11,7 @@ from prompt_toolkit.application import create_app_session
 from prompt_toolkit.input import create_pipe_input
 from prompt_toolkit.output import DummyOutput
 
-from energy_anomaly_detection import cleanup, cli, menu
+from energy_anomaly_detection import cleanup, cli, computer_check, menu, result_check
 from energy_anomaly_detection.evaluation.advanced_metrics import METRICS_VERSION
 from energy_anomaly_detection.models.api_models import APIModel
 
@@ -42,6 +42,8 @@ def project(tmp_path, monkeypatch):
     monkeypatch.setattr(menu, "read_labels", lambda: {1: LABELS_1, 18: LABELS_18})
     monkeypatch.setattr(menu.notify, "ENV_FILE", tmp_path / ".env")
     monkeypatch.delenv("ALERT_EMAIL", raising=False)
+    monkeypatch.setattr(computer_check, "before_start", lambda settings: True)
+    monkeypatch.setattr(result_check, "check_results", lambda runs: [])
     monkeypatch.delenv("TMUX", raising=False)  # Never touch the windows of a real session
     monkeypatch.setattr(menu, "_run", lambda command, env=None: calls.append((command, env)) or 0)
     return tmp_path, calls
@@ -204,7 +206,7 @@ def test_results_show_scores_and_folder(project, keys, capsys, monkeypatch):
     root, _ = project
     monkeypatch.setattr(menu.console, "width", 200)
     save_run(root)
-    keys(DOWN + ENTER + ENTER)  # Open the run, then Back
+    keys(DOWN * 2 + ENTER + ENTER)  # Open the run, then Back
     menu.view_results()
     shown = capsys.readouterr().out
     assert "0.5000" in shown and "1/2 partial" in shown
