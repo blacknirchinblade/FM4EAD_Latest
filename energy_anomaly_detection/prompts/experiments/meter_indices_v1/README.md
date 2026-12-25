@@ -39,23 +39,33 @@ explanation setting.
 
 ## All-building runs
 
-Run every building at each window size with explanations enabled:
+Run every building at 24, 48, and 72 hours with explanations on, and with thinking
+off and on:
 
 ```bash
-for window in 24 48 72; do
-  ./start.sh experiment run -- \
-    --model qwen3.8:latest \
-    --provider ollama \
-    --window-size "$window" \
-    --features none \
-    --prompt-technique base \
-    --prompt-profile meter_indices_v1 \
-    --explanation-needed \
-    --thinking both \
-    --api-sleep 0 \
-    --resume \
-    --output-dir "results/meter_indices_v1_explanations/ws${window}"
-done
+./scripts/test_all_models.sh qwen3.8:latest                             # quick check first
+./experiments/zero_shot_llm/run_all_buildings.sh qwen3.8:latest "24 48 72" 2   # 2 buildings
+./experiments/zero_shot_llm/run_all_buildings.sh qwen3.8:latest         # all buildings
+./scripts/run_comprehensive_experiments.sh --exp6                       # every model
+```
+
+Models are listed in `scripts/models.sh`. Results go to
+`results/meter_indices_v1_explanations/ws<window>/`. `run_all_buildings.sh` runs this
+command for each window size:
+
+```bash
+./start.sh experiment run -- \
+  --model qwen3.8:latest \
+  --provider ollama \
+  --window-size 24 \
+  --features none \
+  --prompt-technique base \
+  --prompt-profile meter_indices_v1 \
+  --explanation-needed \
+  --thinking both \
+  --api-sleep 0 \
+  --resume \
+  --output-dir results/meter_indices_v1_explanations/ws24
 ```
 
 Unlike the single-building runner, `experiment run` leaves explanations off unless
@@ -78,9 +88,9 @@ matches, a new experiment starts. A run started with `--max-buildings 2` can be
 extended by repeating the command without that option. If Ollama stops during a
 run, the affected building is not saved as complete and the run exits with an error.
 
-Without `--resume`, each run creates a new timestamped folder. Windows without labeled anomalies are
-skipped and scored as all normal, so compare models on the `llm_processed_*`
-columns as well as the overall scores. Use the imputed
+Without `--resume`, each run creates a new timestamped folder. Windows without
+labeled anomalies are skipped and scored as all normal, so false alarms in those
+windows are not measured. Use the imputed
 `data/final/train_features_cleaned.csv`; missing readings in raw LEAD data would
 appear as `nan` in the prompt.
 

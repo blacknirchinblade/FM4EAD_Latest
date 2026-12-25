@@ -50,6 +50,19 @@ The project uses zero-shot LLM inference and has no training workflow. `evaluate
 Experiment runners display building/window progress where work has a known count. `--debug` prints dispatcher diagnostics and the exact subprocess command; runner output and logs remain visible in the terminal.
 The single-building runner keeps per-window parsing details and full model responses in its log files by default. Add `--verbose` after `--` to print those details in the terminal as well.
 
+### Experiment scripts
+
+```bash
+./scripts/test_all_models.sh                              # Check every model on a few windows
+./scripts/quick_test_model.sh gemma4:e2b                  # Check one model
+./experiments/zero_shot_llm/run_all_buildings.sh          # Meter-only prompt, 24/48/72 h, one model
+./scripts/run_comprehensive_experiments.sh --exp6         # Meter-only prompt, every model
+./scripts/run_comprehensive_experiments.sh --help         # All experiments and options
+```
+
+Edit `scripts/models.sh` to change the models. Repeat a command to continue an
+interrupted experiment.
+
 ## Project layout
 
 ```text
