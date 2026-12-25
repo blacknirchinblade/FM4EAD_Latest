@@ -45,6 +45,8 @@ command is shown before anything runs.
   left over at the end of the data are tested together as one shorter window.
 - **Random seed:** always 42, so a repeated run gives nearly the same answers. Runs
   started before this was added are continued without a seed, so results are never mixed.
+- **Model names** are looked up at Ollama. For a typing mistake, the menu suggests names that
+  exist and asks again for only that model.
 - **Add a model:** reuses the settings and folder of an earlier experiment, so its
   results can be compared with the models already there.
 - **Email alert:** optional. With an address, you get an email when a model

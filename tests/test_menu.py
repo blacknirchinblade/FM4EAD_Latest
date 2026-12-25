@@ -13,6 +13,7 @@ from prompt_toolkit.output import DummyOutput
 
 from energy_anomaly_detection import cleanup, cli, computer_check, gpus, menu, result_check
 from energy_anomaly_detection.evaluation.advanced_metrics import METRICS_VERSION
+from energy_anomaly_detection.models import model_names
 from energy_anomaly_detection.models.api_models import APIModel
 
 
@@ -43,6 +44,7 @@ def project(tmp_path, monkeypatch):
     monkeypatch.setattr(menu.notify, "ENV_FILE", tmp_path / ".env")
     monkeypatch.delenv("ALERT_EMAIL", raising=False)
     monkeypatch.setattr(gpus, "list_gpus", lambda: [])
+    monkeypatch.setattr(model_names, "exists", lambda name: True)  # Never ask the real website
     monkeypatch.setattr(computer_check, "before_start", lambda: True)
     monkeypatch.setattr(result_check, "check_results", lambda runs: [])
     monkeypatch.delenv("TMUX", raising=False)  # Never touch the windows of a real session

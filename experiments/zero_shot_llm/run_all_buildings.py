@@ -84,6 +84,7 @@ load_dotenv()
 from energy_anomaly_detection.data.data_loader import DataLoader
 from energy_anomaly_detection.data.temporal_filter import TemporalFilter
 from energy_anomaly_detection.models.ollama_models import OllamaModel, get_thinking_modes, model_is_available
+from energy_anomaly_detection.models import model_names
 from energy_anomaly_detection.models.api_models import APIModel
 from energy_anomaly_detection.prompts.prompt_builder import PromptBuilder
 from energy_anomaly_detection.utils.enhanced_experiment_logger import (
@@ -329,6 +330,9 @@ def ensure_ollama_ready(model_name: str) -> bool:
         console.print(f"Downloading [bold]{model_name}[/bold]")
     if not pull_model(model_name, OLLAMA_PORT):
         console.print(f"[red]Could not download {model_name}.[/red] Check the model name and connection.")
+        if model_names.exists(model_name) is False:
+            similar = model_names.suggest(model_name, get_available_models(OLLAMA_PORT))
+            console.print("Ollama has no model with this name." + (f" Did you mean: {', '.join(similar)}" if similar else ""))
         return False
 
     with console.status(f"Loading {model_name}"):
