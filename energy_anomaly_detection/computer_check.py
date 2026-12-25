@@ -22,7 +22,7 @@ def run_check() -> bool:
     """Test the CPU, show the outcome and return whether enough good cores remain."""
     if any(run.running for run in menu.all_runs()):
         console.print("[yellow]An experiment is running, so the test may slow it down.[/yellow]")
-    console.print(f"[dim]This computer has {cpu_guard.describe_cpus()}.[/dim]", highlight=False)
+    console.print(f"[dim]This computer has {cpu_guard.describe_cpus()}.{cpu_guard.describe_off()}[/dim]", highlight=False)
     with console.status("Testing the CPU") as status:
         bad, enough = cpu_guard.check(status.update)
     if not enough:

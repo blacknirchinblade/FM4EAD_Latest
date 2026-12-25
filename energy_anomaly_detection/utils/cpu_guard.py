@@ -157,7 +157,8 @@ def _try_cpu(cpu: int) -> str | None:
 
 def _read_log(since: float) -> str:
     try:
-        return subprocess.run(["journalctl", "-k", "--no-pager", "--since", f"@{int(since)}"],
+        # Not -k, which leaves out everything before the last restart of the computer
+        return subprocess.run(["journalctl", "_TRANSPORT=kernel", "--no-pager", "--since", f"@{int(since)}"],
                               capture_output=True, text=True, timeout=20).stdout
     except (OSError, subprocess.SubprocessError):
         return ""
@@ -236,7 +237,7 @@ def before_run() -> None:
         fcntl.flock(lock, fcntl.LOCK_EX)
         if not os.environ.get(TESTED):
             print("Testing the CPU cores before the run, about 2 minutes.", flush=True)
-            print(f"This computer has {describe_cpus()}.", flush=True)
+            print(f"This computer has {describe_cpus()}.{describe_off()}", flush=True)
             bad, enough = check()
             if not enough:
                 print("Errors on many CPU cores: results can be wrong. Check the memory, the BIOS and the installation.", flush=True)
@@ -252,6 +253,16 @@ def describe_cpus() -> str:
     cpus = all_cpus()
     cores = len({same_core(cpu) for cpu in cpus})
     return f"{len(cpus)} CPUs" + (f" on {cores} cores, because some cores count as two CPUs" if cores < len(cpus) else "")
+
+
+def describe_off() -> str:
+    """Explain why fewer cores are tested than the computer has."""
+    bad = bad_cpus()
+    if not bad:
+        return ""
+    off, cores = ({same_core(cpu) for cpu in cpus} for cpus in (bad, all_cpus()))
+    return (f" {len(off)} faulty core{'s are' if len(off) > 1 else ' is'} already switched off (CPUs {format_cpus(bad)}), "
+            f"so {len(cores - off)} are tested.")
 
 
 def after_crash() -> None:

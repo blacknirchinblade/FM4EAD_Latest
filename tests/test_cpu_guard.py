@@ -90,6 +90,19 @@ def test_the_difference_between_cpus_and_cores_is_explained(computer, monkeypatc
     assert cpu_guard.describe_cpus() == "16 CPUs"
 
 
+def test_switched_off_cores_are_explained(computer):
+    assert cpu_guard.describe_off() == ""
+    cpu_guard.save_state(bad=[0, 1, 8, 9])
+    assert cpu_guard.describe_off() == " 2 faulty cores are already switched off (CPUs 0-1,8-9), so 6 are tested."
+
+
+def test_the_log_is_read_across_restarts(monkeypatch):
+    asked = []
+    monkeypatch.setattr(cpu_guard.subprocess, "run", lambda command, **options: asked.append(command) or subprocess.CompletedProcess([], 0, "x"))
+    assert cpu_guard._read_log(5) == "x"
+    assert "_TRANSPORT=kernel" in asked[0] and not {"-k", "-b", "--dmesg"} & set(asked[0])
+
+
 def test_errors_everywhere_do_not_switch_off_cores(computer):
     computer.answers = {cpu: f"CPU {cpu} crashed" for cpu in range(16)}
     assert cpu_guard.check() == (set(), False) and computer.allowed == set(range(16))
