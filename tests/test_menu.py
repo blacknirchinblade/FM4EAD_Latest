@@ -478,7 +478,7 @@ def test_the_first_page_names_the_project_and_fits(project, monkeypatch, width, 
         assert len(lines) + len(asked["choices"]) + 3 <= height
     if height >= 45:
         assert "███" in shown
-        for text in (about.FULL_NAME, about.LAB, *about.AUTHORS):
+        for text in (about.FULL_NAME, about.LAB, *about.AUTHORS, about.GITHUB, about.version(), "Training-Free"):
             assert text in shown
 
 
