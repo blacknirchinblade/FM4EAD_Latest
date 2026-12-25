@@ -86,6 +86,7 @@ A faulty CPU or memory can crash a run or, worse, save a wrong number without an
 
 - **Every time you start or continue a run**, all CPU cores are tested, which takes about
   2 minutes. The fastest cores are tested most, because weak cores mostly fail at top speed.
+  Weak cores found before are tested too, but stay off even if they pass this time.
   It also reads the last 30 days of the system log for Python crashes on one core.
 - **Faulty cores are not used any more.** This covers the menu, its experiments and the
   private Ollama servers. For the Ollama system service, the menu asks for `sudo`.

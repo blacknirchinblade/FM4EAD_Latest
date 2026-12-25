@@ -70,7 +70,7 @@ def test_a_known_faulty_core_stays_avoided_until_a_repair(computer):
     cpu_guard.save_state(bad=[8, 9])
     computer.allowed = set(range(4, 12))  # A limit set by the user is kept
     assert cpu_guard.apply_limit() == {8, 9} and computer.allowed == {4, 5, 6, 7, 10, 11}
-    assert cpu_guard.check() == ({8, 9}, True) and not computer.tries[8]
+    assert cpu_guard.check() == ({8, 9}, True) and computer.tries[8]
     cpu_guard.forget()
     assert cpu_guard.bad_cpus() == set() and computer.allowed == set(range(16))
 
@@ -90,10 +90,14 @@ def test_the_difference_between_cpus_and_cores_is_explained(computer, monkeypatc
     assert cpu_guard.describe_cpus() == "16 CPUs"
 
 
-def test_switched_off_cores_are_explained(computer):
-    assert cpu_guard.describe_off() == ""
+def test_every_core_is_tested_and_weak_ones_stay_off(computer):
     cpu_guard.save_state(bad=[0, 1, 8, 9])
-    assert cpu_guard.describe_off() == " 2 faulty cores are already switched off (CPUs 0-1,8-9), so 6 are tested."
+    computer.answers[8] = "CPU 8 crashed"
+    shown = []
+    assert cpu_guard.check(shown.append) == ({0, 1, 8, 9}, True)
+    assert sum("Testing core" in text for text in shown) == 8 and computer.tries[0] and computer.tries[8]
+    assert cpu_guard.describe_bad({0, 1, 8, 9}) == (
+        "2 of 8 cores are weak and not used: CPUs 0-1,8-9. CPUs 0-1 passed this time, but crashed before.")
 
 
 def test_the_log_is_read_across_restarts(monkeypatch):
@@ -194,7 +198,7 @@ def test_every_start_gets_the_full_test(computer, monkeypatch, capfd):
     monkeypatch.delenv(cpu_guard.TESTED)
     computer.answers[8] = lambda number: "CPU 8 crashed" if number == 14 else "same"
     BEFORE_RUN()
-    assert computer.allowed == set(range(16)) - {8, 9} and "not used: CPUs 8-9" in capfd.readouterr().out
+    assert computer.allowed == set(range(16)) - {8, 9} and "not used: CPUs 8-9." in capfd.readouterr().out
 
 
 def test_the_test_comes_before_the_experiment(monkeypatch):
