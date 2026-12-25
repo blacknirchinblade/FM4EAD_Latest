@@ -18,6 +18,8 @@
 
 set -e
 PROJECT_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
+source "$PROJECT_ROOT/scripts/ui.sh"
+source "$PROJECT_ROOT/scripts/models.sh"
 
 # Default configuration
 NUM_BUILDINGS=96
@@ -65,14 +67,7 @@ while [[ $# -gt 0 ]]; do
             echo "  --output DIR       Output directory (default: results/ablation_study)"
             echo "  -h, --help         Show this help"
             echo ""
-            echo "Available models (sorted by size):"
-            echo "  Lightweight: gemma4:e4b, qwen3:8b, llama3.2:3b"
-            echo "  Text: qwen3.8:latest, gemma4:12b, llama3.1:8b"
-            echo "  Reasoning: qwen3.8:latest, gpt-oss:20b"
-            echo "  Multimodal: qwen3.8:latest, gemma4:12b, qwen3-vl:8b"
-            echo "  Larger: qwen4:35b-a3b, gemma4:26b"
-            echo ""
-            echo " = Reasoning model (uses <think> tags)"
+            echo "Models: ${ALL_MODELS[*]}"
             exit 0
             ;;
         *)
@@ -85,65 +80,23 @@ done
 # Change to script directory
 cd "$(dirname "$0")"
 
-# Header
-echo ""
-echo "════════════════════════════════════════════════════════════════════════════════"
-echo "           COMPREHENSIVE ABLATION STUDY - LLM ANOMALY DETECTION"
-echo "════════════════════════════════════════════════════════════════════════════════"
-echo ""
+ui_title "Feature ablation study"
+ui_field "Buildings" "$NUM_BUILDINGS, chosen at random with seed $SEED"
+ui_field "Window" "$WINDOW_SIZE hours"
+ui_field "Features" "none and all"
+ui_field "Models" "${MODELS:-configured set}"
+ui_field "Results" "$OUTPUT_DIR"
+echo
 
-if [ "$QUICK_MODE" = true ]; then
-    echo " QUICK MODE ENABLED"
-    echo ""
-fi
-
-echo " Configuration:"
-echo "   • Buildings: $NUM_BUILDINGS (random selection, seed=$SEED)"
-echo "   • Window size: ${WINDOW_SIZE}h"
-echo "   • Feature modes: no_features, all_features"
-if [ -n "$MODELS" ]; then
-    echo "   • Models: $MODELS"
-else
-    echo "   • Models: configured model set"
-fi
-echo "   • Output: $OUTPUT_DIR"
-echo ""
-
-# Check Ollama
-echo " Checking Ollama..."
 if ! curl -s "http://localhost:11434/api/tags" > /dev/null 2>&1; then
-    echo "    Ollama is not running on port 11434"
-    echo "   Start with: ollama serve"
+    ui_fail "Ollama is not running on port 11434. Start it with: ollama serve"
     exit 1
 fi
-echo "    Ollama is running"
-
-# Count available models
-echo ""
-echo " Available models:"
-if [ -n "$MODELS" ]; then
-    for model in $MODELS; do
-        if ollama list 2>/dev/null | grep -q "^${model}"; then
-            size=$(ollama list 2>/dev/null | grep "^${model}" | awk '{print $3, $4}')
-            echo "    $model ($size)"
-        else
-            echo "    $model (NOT FOUND - will be pulled)"
-        fi
-    done
-else
-    echo "   (Will use all 15 configured models)"
-fi
-
-echo ""
-
-# Estimate time
-if [ "$QUICK_MODE" = true ]; then
-    ESTIMATE="10-20 minutes"
-else
-    ESTIMATE="2-4 hours"
-fi
-echo "⏱ Estimated time: $ESTIMATE"
-echo ""
+ui_ok "Ollama is running"
+for model in $MODELS; do
+    ollama show "$model" > /dev/null 2>&1 || ui_note "$model is not installed and will be downloaded"
+done
+echo
 
 # Confirm
 read -p "Start ablation study? (y/n): " confirm
@@ -151,10 +104,6 @@ if [[ "$confirm" != "y" ]]; then
     echo "Aborted."
     exit 0
 fi
-
-echo ""
-echo "Starting ablation study..."
-echo ""
 
 # Build command
 CMD="$PROJECT_ROOT/start.sh experiment ablation --"
@@ -171,12 +120,6 @@ if [ "$QUICK_MODE" = true ]; then
     CMD="$CMD --quick"
 fi
 
-# Run
-echo "Executing: $CMD"
-echo ""
 $CMD
 
-echo ""
-echo "════════════════════════════════════════════════════════════════════════════════"
-echo "                          ABLATION STUDY COMPLETE"
-echo "════════════════════════════════════════════════════════════════════════════════"
+ui_ok "Ablation study finished. Results are in $OUTPUT_DIR"

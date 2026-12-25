@@ -2,7 +2,7 @@
 # Author: Ganesh | Edge Intelligence Lab, IISc
 # Single Building LLM Anomaly Detection Test Runner
 # Runs LLM anomaly detection on a SINGLE building with comprehensive logging
-# 
+#
 # Features:
 #   - Automatic Ollama management (no manual setup needed)
 #   - Smart window selection (always ON - skip non-anomalous windows)
@@ -21,6 +21,7 @@ set -euo pipefail
 
 SCRIPT_DIR="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
 PROJECT_ROOT="$(cd -- "${SCRIPT_DIR}/../.." && pwd)"
+source "${PROJECT_ROOT}/scripts/ui.sh"
 
 if [[ "${1:-}" == -* ]]; then
     debug_args=()
@@ -50,56 +51,17 @@ PROMPT_TECHNIQUE="${4:-base}"
 MAX_WINDOWS="${5:-}"
 EXPLANATION_FLAG="${6:-}"
 
-# Display header
-RULE='────────────────────────────────────────────────────────'
-printf '\n%s\n%s\n%s\n\n' "$RULE" 'Single Building Experiment' "$RULE"
-echo ""
-echo "Configuration:"
-echo "  Building:         ${BUILDING}"
-echo "  Model:            ${MODEL}"
-echo "  Window Size:      ${WINDOW_SIZE} hours"
-echo "  Prompt Technique: ${PROMPT_TECHNIQUE}"
-echo "  Max Windows:      ${MAX_WINDOWS:-ALL (no limit)}"
-echo "  Explanation Mode: ${EXPLANATION_FLAG:-OFF}"
-echo "  Smart Select:     ALWAYS ON"
-echo ""
-printf '%s\n' "$RULE"
+ui_title "Single-building experiment"
+ui_field "Building" "$BUILDING"
+ui_field "Model" "$MODEL"
+ui_field "Window" "$WINDOW_SIZE hours"
+ui_field "Prompt" "$PROMPT_TECHNIQUE"
+ui_field "Max windows" "${MAX_WINDOWS:-all}"
+echo
 
-# Build command
-CMD=("${PROJECT_ROOT}/start.sh" experiment single -- --building "$BUILDING" --model "$MODEL" --window-size "$WINDOW_SIZE" --prompt-technique "$PROMPT_TECHNIQUE")
+command=("${PROJECT_ROOT}/start.sh" experiment single -- --building "$BUILDING" --model "$MODEL"
+    --window-size "$WINDOW_SIZE" --prompt-technique "$PROMPT_TECHNIQUE")
+[[ -z "$MAX_WINDOWS" ]] || command+=(--max-windows "$MAX_WINDOWS")
+[[ "$EXPLANATION_FLAG" != "explain" ]] || command+=(--explanation-needed)
 
-if [ -n "${MAX_WINDOWS}" ]; then
-    CMD+=(--max-windows "$MAX_WINDOWS")
-    echo "  Limited to ${MAX_WINDOWS} windows for testing"
-fi
-
-if [ "${EXPLANATION_FLAG}" = "explain" ]; then
-    CMD+=(--explanation-needed)
-    echo " Explanation mode enabled (uses 'explanation' prompt technique)"
-fi
-
-echo ""
-echo "Running command:"
-printf '  %q' "${CMD[@]}"
-printf '\n'
-echo ""
-printf '%s\n' "$RULE"
-echo ""
-
-# Run
-cd "${PROJECT_ROOT}"
-"${CMD[@]}"
-
-echo ""
-printf '%s\n' "$RULE"
-echo " Test completed!"
-echo ""
-echo "Output structure:"
-echo "  logs/single_building_tests/<experiment_name>/"
-echo "    ├── experiment_config.json"
-echo "    ├── experiment_summary.json"
-echo "    ├── window_predictions.jsonl"
-echo "    ├── llm_interactions.jsonl"
-echo "    ├── predictions_detailed.csv"
-echo "    └── <experiment_name>_main.log"
-printf '%s\n' "$RULE"
+exec "${command[@]}"

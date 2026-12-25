@@ -1,0 +1,74 @@
+"""Checks for the experiment shell scripts."""
+
+__author__ = "Ganesh"
+__affiliation__ = "Edge Intelligence Lab, IISc"
+
+import os
+import shutil
+import subprocess
+from pathlib import Path
+
+import pytest
+
+from energy_anomaly_detection.models.api_models import APIModel
+
+
+PROJECT_ROOT = Path(__file__).resolve().parents[1]
+
+
+@pytest.fixture
+def sandbox(tmp_path):
+    """Copy the scripts beside a fake start.sh that records its arguments."""
+    shutil.copytree(PROJECT_ROOT / "scripts", tmp_path / "scripts")
+    shutil.copytree(PROJECT_ROOT / "experiments", tmp_path / "experiments")
+    start = tmp_path / "start.sh"
+    start.write_text('#!/bin/bash\necho "$*" >> "$(dirname "$0")/calls"\n[[ "$*" != *broken* ]]\n')
+    start.chmod(0o755)
+
+    def run(script, *arguments):
+        calls = tmp_path / "calls"
+        calls.unlink(missing_ok=True)
+        environment = {k: v for k, v in os.environ.items() if k not in ("THINKING", "OUTPUT_ROOT")}
+        result = subprocess.run(["bash", str(tmp_path / script), *arguments], cwd=tmp_path,
+                                env=environment, capture_output=True, text=True, timeout=60)
+        return result.returncode, calls.read_text().splitlines() if calls.exists() else []
+
+    return run
+
+
+def test_model_lists_match_the_python_catalog():
+    names = ("TEXT", "REASONING", "MULTIMODAL", "LIGHTWEIGHT", "LARGE")
+    command = "source scripts/models.sh; " + "; ".join(f'echo "${{{name}_MODELS[*]}}"' for name in names)
+    output = subprocess.run(["bash", "-c", command], cwd=PROJECT_ROOT, capture_output=True, text=True, check=True)
+    for name, line in zip(names, output.stdout.splitlines()):
+        assert line.split() == getattr(APIModel, f"OLLAMA_{name}_MODELS")
+
+
+def test_all_buildings_script_runs_three_windows_in_both_modes(sandbox):
+    code, calls = sandbox("experiments/zero_shot_llm/run_all_buildings.sh")
+    assert code == 0
+    assert [call.split("--window-size ")[1].split()[0] for call in calls] == ["24", "48", "72"]
+    for call in calls:
+        assert "--prompt-profile meter_indices_v1" in call
+        assert "--thinking both" in call
+        assert "--resume" in call
+        assert "--max-buildings" not in call
+
+
+def test_suite_continues_after_a_failure_and_reports_it(sandbox):
+    code, calls = sandbox("scripts/run_comprehensive_experiments.sh", "--exp6", "--models", "broken good")
+    assert code == 1
+    assert len(calls) == 6
+
+
+def test_all_building_comparison_does_not_pass_a_building_list(sandbox):
+    code, calls = sandbox("scripts/run_comprehensive_experiments.sh", "--exp5")
+    assert code == 0
+    assert calls and not any("--buildings" in call for call in calls)
+
+
+def test_model_check_fails_without_readable_answers(sandbox):
+    # The fake runner exits normally but writes no results.
+    code, calls = sandbox("scripts/test_all_models.sh", "good")
+    assert len(calls) == 1
+    assert code == 1
