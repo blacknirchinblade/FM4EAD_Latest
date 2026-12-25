@@ -35,6 +35,7 @@ __affiliation__ = "Edge Intelligence Lab, IISc"
 
 import sys
 import gc
+import fcntl
 import argparse
 import time
 import logging
@@ -579,8 +580,11 @@ NO LIMITS APPLIED:
     
     def log_building_summary(self, building_log: BuildingLog):
         """Save building summary as JSON - FULL PRECISION"""
-        with open(self.building_log_path, 'w') as f:
+        # Resume treats this file as proof of completion, so it must never be partial.
+        temporary_path = self.building_log_path.with_suffix('.json.tmp')
+        with open(temporary_path, 'w') as f:
             json.dump(building_log.to_dict(), f, indent=2, default=str)
+        os.replace(temporary_path, self.building_log_path)
     
     def export_predictions_csv(self) -> Path:
         """
@@ -1662,9 +1666,9 @@ def process_building(building_id: int, building_data: pd.DataFrame,
     )
     building_log.completed_at = datetime.now().isoformat()
     
-    # Save building summary and export CSV
-    building_logger.log_building_summary(building_log)
+    # The summary marks the building as complete, so write it last
     building_logger.export_predictions_csv()
+    building_logger.log_building_summary(building_log)
     
     return building_log
 
@@ -2115,6 +2119,54 @@ def generate_robustness_recommendations_json(building_results: List[BuildingLog]
 
 # MAIN FUNCTION
 
+# RESUME SUPPORT
+
+# Settings that change results; an experiment is resumed only when all of them match.
+RESUME_KEYS = (
+    'provider', 'model', 'window_size', 'stride', 'features', 'prompt_technique',
+    'prompt_profile', 'thinking_mode', 'explanation_needed', 'num_few_shot',
+    'reasoning_variant', 'include_explanation', 'max_windows', 'data_path', 'time_range',
+)
+
+
+def find_resumable_experiment(output_dir: Path, config: Dict[str, Any]) -> Optional[Path]:
+    """Return the newest experiment folder whose settings match ``config``."""
+    matches = []
+    for config_path in output_dir.glob('*/experiment_config.json'):
+        try:
+            saved = json.loads(config_path.read_text())
+        except (OSError, json.JSONDecodeError):
+            continue
+        saved_filter = saved.get('temporal_filter', {})
+        same_filter = all(
+            saved_filter.get(key) == config['temporal_filter'][key]
+            for key in ('last_months', 'last_percent')
+        )
+        if same_filter and all(key in saved and saved[key] == config[key] for key in RESUME_KEYS):
+            matches.append((saved.get('timestamp', ''), config_path.parent))
+    return max(matches)[1] if matches else None
+
+
+def load_completed_buildings(experiment_dir: Path) -> Dict[int, BuildingLog]:
+    """Load every building in the folder that finished and saved its summary."""
+    completed = {}
+    for summary_path in experiment_dir.glob('building_*/building_summary.json'):
+        saved = json.loads(summary_path.read_text())
+        saved['building_id'] = int(saved['building_id'])
+        completed[saved['building_id']] = BuildingLog(**saved)
+    return completed
+
+
+def set_aside_unfinished_building(experiment_dir: Path, building_id: int) -> None:
+    """Keep partial output from an interrupted building outside the result folders."""
+    building_dir = experiment_dir / f"building_{building_id}"
+    if building_dir.exists():
+        interrupted_dir = experiment_dir / 'interrupted'
+        interrupted_dir.mkdir(exist_ok=True)
+        stamp = datetime.now().strftime('%Y%m%d_%H%M%S_%f')
+        building_dir.rename(interrupted_dir / f"building_{building_id}_{stamp}")
+
+
 def run_thinking_modes(model_name: str, cli_args: List[str]) -> int:
     """Run each supported thinking mode as its own experiment and return an exit code."""
     console = Console()
@@ -2234,6 +2286,9 @@ def main():
                        help='Output directory')
     parser.add_argument('--clean', action='store_true',
                        help='Clean previous results before running')
+    parser.add_argument('--resume', action='store_true',
+                       help='Continue the newest matching experiment in --output-dir, skipping finished '
+                            'buildings. Starts a new experiment when none matches.')
     parser.add_argument('--list-options', action='store_true',
                        help='List available options')
     
@@ -2284,6 +2339,8 @@ def main():
         if args.num_few_shot:
             parser.error('--prompt-profile meter_indices_v1 is zero-shot; set --num-few-shot 0')
 
+    if args.resume and args.clean:
+        parser.error('--resume cannot be combined with --clean')
     if args.thinking != 'default' and args.provider != 'ollama':
         parser.error('--thinking is supported only with --provider ollama')
     if args.thinking == 'both':
@@ -2305,8 +2362,54 @@ def main():
     thinking_suffix = "" if args.thinking == "default" else f"_thinking_{args.thinking}"
     experiment_name = f"all_buildings_{model_name_safe}_{window_size}h_{feature_str}{profile_suffix}{thinking_suffix}_{timestamp}"
     
+    # Master config
+    config = {
+        'experiment_name': experiment_name,
+        'provider': args.provider,
+        'model': args.model,
+        'window_size': window_size,
+        'stride': args.stride if args.stride else window_size,
+        'features': selected_features,
+        'prompt_technique': args.prompt_technique,
+        'prompt_profile': args.prompt_profile,
+        'thinking_mode': args.thinking,
+        'explanation_needed': args.explanation_needed,  # Track explanation mode
+        # NEW v3.0: Enhanced prompt engineering config
+        'num_few_shot': args.num_few_shot,
+        'reasoning_variant': args.reasoning_variant,
+        'include_explanation': args.include_explanation,
+        'smart_selection': True,  # Always ON
+        'f1_calculation': 'building_wise',
+        'max_windows': args.max_windows,
+        'max_buildings': args.max_buildings,
+        'data_path': args.data_path,
+        'timestamp': timestamp,
+        'no_limits': True,
+        'full_precision': True,
+        'no_truncation': True,
+        # NEW v3.1: Time-range filtering
+        'time_range': args.time_range,
+        # NEW v3.2: Parallel processing
+        'parallel_windows': args.parallel_windows,
+        # NEW v2.1: Temporal filtering
+        'temporal_filter': {
+            'last_months': args.last_months,
+            'last_percent': args.last_percent,
+            'filter_type': 'full_data_100_percent'  # Will be updated after filtering
+        }
+    }
+
     # Setup directories
     output_dir = project_root / args.output_dir
+    resumed_config = None
+    if args.resume:
+        resumable_dir = find_resumable_experiment(output_dir, config)
+        if resumable_dir:
+            resumed_config = json.loads((resumable_dir / "experiment_config.json").read_text())
+            experiment_name = resumable_dir.name
+            config['experiment_name'] = experiment_name
+            config['timestamp'] = resumed_config['timestamp']
+            config['resumed_at'] = resumed_config.get('resumed_at', []) + [timestamp]
     experiment_dir = output_dir / experiment_name
     
     console = Console()
@@ -2317,6 +2420,16 @@ def main():
     
     experiment_dir.mkdir(parents=True, exist_ok=True)
     
+    # Two runs writing to one folder would corrupt the results; the lock ends with the process
+    run_lock = open(experiment_dir / '.run.lock', 'w')
+    try:
+        fcntl.flock(run_lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except OSError:
+        console.print(f"[red] Another run is already using {experiment_dir}[/red]")
+        sys.exit(1)
+    if args.resume:
+        console.print(f"[cyan]{'Resuming' if resumed_config else 'No matching experiment to resume; starting'} {experiment_name}[/cyan]")
+
     # Setup logging
     logger = setup_logging(experiment_name, experiment_dir)
     
@@ -2393,46 +2506,10 @@ def main():
         console.print(f"[cyan]Using {args.provider} API provider...[/cyan]")
         console.print(f"[green] {args.provider.upper()} API ready[/green]")
     
-    # Save master config
-    config = {
-        'experiment_name': experiment_name,
-        'provider': args.provider,
-        'model': args.model,
-        'window_size': window_size,
-        'stride': args.stride if args.stride else window_size,
-        'features': selected_features,
-        'prompt_technique': args.prompt_technique,
-        'prompt_profile': args.prompt_profile,
-        'thinking_mode': args.thinking,
-        'explanation_needed': args.explanation_needed,  # Track explanation mode
-        # NEW v3.0: Enhanced prompt engineering config
-        'num_few_shot': args.num_few_shot,
-        'reasoning_variant': args.reasoning_variant,
-        'include_explanation': args.include_explanation,
-        'smart_selection': True,  # Always ON
-        'f1_calculation': 'building_wise',
-        'max_windows': args.max_windows,
-        'max_buildings': args.max_buildings,
-        'data_path': args.data_path,
-        'timestamp': timestamp,
-        'no_limits': True,
-        'full_precision': True,
-        'no_truncation': True,
-        # NEW v3.1: Time-range filtering
-        'time_range': args.time_range,
-        # NEW v3.2: Parallel processing
-        'parallel_windows': args.parallel_windows,
-        # NEW v2.1: Temporal filtering
-        'temporal_filter': {
-            'last_months': args.last_months,
-            'last_percent': args.last_percent,
-            'filter_type': 'full_data_100_percent'  # Will be updated after filtering
-        }
-    }
-    
     config_path = experiment_dir / "experiment_config.json"
-    with open(config_path, 'w') as f:
-        json.dump(config, f, indent=2)
+    if not resumed_config:
+        with open(config_path, 'w') as f:
+            json.dump(config, f, indent=2)
     
     # Load data
     console.print("[cyan]Loading data...[/cyan]")
@@ -2455,6 +2532,12 @@ def main():
     config['temporal_filter'] = temporal_metadata
     config['temporal_filter']['temporal_context'] = TemporalFilter.get_temporal_context_string(temporal_metadata)
     
+    if resumed_config:
+        saved_count = resumed_config['temporal_filter'].get('original_count')
+        if saved_count not in (None, temporal_metadata['original_count']):
+            console.print("[red] The dataset has changed since this experiment started; not resuming.[/red]")
+            sys.exit(1)
+
     # Resave config with updated temporal metadata
     with open(config_path, 'w') as f:
         json.dump(config, f, indent=2)
@@ -2498,7 +2581,12 @@ def main():
     prompt_builder = PromptBuilder(logger=logger)
     
     # Process all buildings
-    building_results: List[BuildingLog] = []
+    # Results already in the folder stay in the summaries, whatever is selected now
+    completed_buildings = load_completed_buildings(experiment_dir)
+    building_results: List[BuildingLog] = list(completed_buildings.values())
+    if completed_buildings:
+        console.print(f"[green] {len(completed_buildings)} buildings already complete[/green]")
+        logger.info(f"Resuming with {len(completed_buildings)} completed buildings")
     
     with Progress(
         SpinnerColumn(),
@@ -2531,6 +2619,11 @@ def main():
         )
         
         for building_idx, building_id in enumerate(all_buildings):
+            if int(building_id) in completed_buildings:
+                progress.update(building_task, advance=1, status="Already complete")
+                continue
+            set_aside_unfinished_building(experiment_dir, building_id)
+
             building_data = df[df['building_id'] == building_id].copy()
             
             # Estimate windows for this building
@@ -2575,7 +2668,14 @@ def main():
                 console=console
             )
             
+            # Requests to a stopped server fail as all-normal predictions, so do not keep them
+            if args.provider == 'ollama' and building_log.total_errors and not check_ollama_running():
+                set_aside_unfinished_building(experiment_dir, building_id)
+                logger.error(f"Ollama stopped during building {building_id}. Run the same command with --resume to continue.")
+                sys.exit(1)
+
             building_results.append(building_log)
+            export_building_metrics_csv(sorted(building_results, key=lambda b: int(b.building_id)), experiment_dir)
             
             # Update building progress with result
             f1_str = f"F1={building_log.overall_f1:.3f}" if building_log.overall_f1 else "No data"
@@ -2591,6 +2691,8 @@ def main():
             # Periodic GC
             gc.collect()
     
+    building_results.sort(key=lambda b: int(b.building_id))
+
     # Export CSVs and summary
     console.print("\n[cyan]Exporting results...[/cyan]")
     

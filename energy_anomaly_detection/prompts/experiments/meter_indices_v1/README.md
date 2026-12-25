@@ -53,6 +53,7 @@ for window in 24 48 72; do
     --explanation-needed \
     --thinking both \
     --api-sleep 0 \
+    --resume \
     --output-dir "results/meter_indices_v1_explanations/ws${window}"
 done
 ```
@@ -70,7 +71,14 @@ saved as `thinking_mode`, and reasoning text is saved in `llm_interactions.jsonl
 Thinking is much slower, so use `--thinking off` or `on` to schedule them apart.
 This needs an Ollama version with the `think` option.
 
-Each run creates a new timestamped folder. Windows without labeled anomalies are
+With `--resume`, running the same command again continues the newest experiment in
+the output folder that has the same settings. Finished buildings are kept, and a
+building that was cut off is moved to `interrupted/` and run again. If nothing
+matches, a new experiment starts. A run started with `--max-buildings 2` can be
+extended by repeating the command without that option. If Ollama stops during a
+run, the affected building is not saved as complete and the run exits with an error.
+
+Without `--resume`, each run creates a new timestamped folder. Windows without labeled anomalies are
 skipped and scored as all normal, so compare models on the `llm_processed_*`
 columns as well as the overall scores. Use the imputed
 `data/final/train_features_cleaned.csv`; missing readings in raw LEAD data would

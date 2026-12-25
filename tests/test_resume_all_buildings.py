@@ -1,0 +1,156 @@
+"""Checks for resuming interrupted all-buildings experiments."""
+
+__author__ = "Ganesh"
+__affiliation__ = "Edge Intelligence Lab, IISc"
+
+import csv
+import importlib.util
+import json
+import sys
+from pathlib import Path
+
+import pandas as pd
+import pytest
+
+from energy_anomaly_detection.models.llm_interface import LLMInterface
+
+
+RUNNER_PATH = Path(__file__).resolve().parents[1] / "experiments" / "zero_shot_llm" / "run_all_buildings.py"
+
+
+class FakeModel(LLMInterface):
+    """Answer every window, optionally failing once a request limit is reached."""
+
+    def __init__(self, stop_after=None, error=None):
+        super().__init__("fake")
+        self.stop_after = stop_after
+        self.error = error
+        self.calls = 0
+
+    def generate_response(self, prompt, max_tokens=-1, temperature=0.0, **kwargs):
+        if self.stop_after is not None and self.calls >= self.stop_after:
+            if self.error:
+                raise self.error
+            return {"success": False, "content": "ERROR: connection refused"}
+        self.calls += 1
+        return {"success": True, "content": '{"anomaly_indices": [3]}', "prompt_tokens": 5,
+                "completion_tokens": 2, "total_tokens": 7}
+
+
+@pytest.fixture
+def workspace(monkeypatch, tmp_path):
+    sys.path.insert(0, str(RUNNER_PATH.parent))
+    spec = importlib.util.spec_from_file_location("run_all_buildings_resume", RUNNER_PATH)
+    runner = importlib.util.module_from_spec(spec)
+    sys.modules[spec.name] = runner
+    spec.loader.exec_module(runner)
+    monkeypatch.setattr(runner, "ensure_ollama_ready", lambda model: True)
+    monkeypatch.setattr(runner, "check_ollama_running", lambda *args: True)
+    monkeypatch.setattr("time.sleep", lambda seconds: None)
+
+    frames = []
+    for building_id in (1, 2, 3):
+        labels = [int(hour % 24 == 3) for hour in range(48)]
+        frames.append(pd.DataFrame({
+            "building_id": building_id,
+            "timestamp": pd.date_range("2016-01-01", periods=48, freq="h"),
+            "meter_reading": [90.0 if label else 10.0 for label in labels],
+            "anomaly": labels,
+        }))
+    data_path = tmp_path / "data.csv"
+    pd.concat(frames).to_csv(data_path, index=False)
+
+    def run(model, *extra, output="out"):
+        monkeypatch.setattr(runner, "create_model", lambda **kwargs: model)
+        monkeypatch.setattr(sys, "argv", [
+            "run", "--model", "fake", "--prompt-profile", "meter_indices_v1", "--api-sleep", "0",
+            "--data-path", str(data_path), "--output-dir", str(tmp_path / output), *extra,
+        ])
+        stopped = None
+        try:
+            runner.main()
+        except (KeyboardInterrupt, SystemExit) as error:
+            stopped = type(error)(*error.args)
+        # Raise a fresh exception so the old frames, and the run lock they hold, are released
+        # as they would be when a real process exits.
+        if stopped is not None:
+            raise stopped
+
+    return runner, run, tmp_path
+
+
+def metrics(folder):
+    volatile = {"completed_at", "total_processing_time", "avg_time_per_window"}
+    with open(folder / "all_buildings_metrics.csv", newline="") as handle:
+        return [{k: v for k, v in row.items() if k not in volatile} for row in csv.DictReader(handle)]
+
+
+def only_folder(path):
+    folders = list(path.iterdir())
+    assert len(folders) == 1
+    return folders[0]
+
+
+def test_resume_matches_an_uninterrupted_run(workspace):
+    _, run, tmp_path = workspace
+    run(FakeModel(), output="reference")
+
+    with pytest.raises(KeyboardInterrupt):
+        run(FakeModel(stop_after=3, error=KeyboardInterrupt))
+    folder = only_folder(tmp_path / "out")
+    assert not (folder / "building_2" / "building_summary.json").exists()
+
+    model = FakeModel()
+    run(model, "--resume")
+
+    assert only_folder(tmp_path / "out") == folder
+    assert model.calls == 4  # Buildings 2 and 3 only
+    assert metrics(folder) == metrics(only_folder(tmp_path / "reference"))
+    assert len(list((folder / "interrupted").iterdir())) == 1
+    summary = json.loads((folder / "experiment_summary.json").read_text())
+    assert len(summary["per_building_results"]) == 3
+    assert len(json.loads((folder / "experiment_config.json").read_text())["resumed_at"]) == 1
+
+
+def test_finished_trial_can_be_extended_and_is_never_shrunk(workspace):
+    _, run, tmp_path = workspace
+    run(FakeModel(), "--max-buildings", "1")
+    model = FakeModel()
+    run(model, "--resume")
+    assert model.calls == 4
+
+    model = FakeModel()
+    run(model, "--resume", "--max-buildings", "1")
+    assert model.calls == 0
+    assert len(metrics(only_folder(tmp_path / "out"))) == 3
+
+
+def test_different_settings_start_a_new_experiment(workspace):
+    _, run, tmp_path = workspace
+    run(FakeModel(), "--max-buildings", "1")
+    run(FakeModel(), "--resume", "--max-buildings", "1", "--window-size", "48")
+    assert len(list((tmp_path / "out").iterdir())) == 2
+
+
+def test_server_outage_is_not_saved_as_a_completed_building(workspace, monkeypatch):
+    runner, run, tmp_path = workspace
+    monkeypatch.setattr(runner, "check_ollama_running", lambda *args: False)
+    with pytest.raises(SystemExit) as stopped:
+        run(FakeModel(stop_after=3))
+    assert stopped.value.code == 1
+    folder = only_folder(tmp_path / "out")
+    assert set(runner.load_completed_buildings(folder)) == {1}
+
+    monkeypatch.setattr(runner, "check_ollama_running", lambda *args: True)
+    run(FakeModel(), "--resume")
+    assert set(runner.load_completed_buildings(folder)) == {1, 2, 3}
+
+
+def test_changed_dataset_is_not_resumed(workspace):
+    _, run, tmp_path = workspace
+    run(FakeModel(), "--max-buildings", "1")
+    data = pd.read_csv(tmp_path / "data.csv")
+    data.iloc[:-24].to_csv(tmp_path / "data.csv", index=False)
+    with pytest.raises(SystemExit) as stopped:
+        run(FakeModel(), "--resume")
+    assert stopped.value.code == 1
