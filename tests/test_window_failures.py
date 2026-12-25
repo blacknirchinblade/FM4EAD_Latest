@@ -72,3 +72,25 @@ def test_parallel_worker_crash_is_scored_as_a_miss(runner, tmp_path, monkeypatch
     assert log.total_errors == 1
     assert log.false_negatives == 1
     assert log.overall_recall == 0.0
+
+
+def test_leftover_hours_form_one_shorter_window(runner, tmp_path):
+    building = pd.DataFrame({
+        "building_id": 1, "timestamp": pd.date_range("2016-01-01", periods=240, freq="h"),
+        "meter_reading": [10.0] * 240, "anomaly": [int(hour in (5, 200, 239)) for hour in range(240)],
+    })
+    windows = runner.get_building_windows(building, 96)
+    assert [len(window) for window in windows] == [96, 96, 48]
+    assert [len(window) for window in runner.get_building_windows(building, 96, stride=48)] == [96] * 4
+    assert [len(window) for window in runner.get_building_windows(building, 24)] == [24] * 10
+    calls = runner.plan_calls(building, [1], 96, 96, None, "off")[1]
+    assert calls.tolist() == [1, 1, 2]
+
+    model = Scripted('{"anomaly_indices": [5]}', '{"anomaly_indices": [8, 47]}')
+    log = runner.process_building(
+        building_id=1, building_data=building, model=model, prompt_builder=PromptBuilder(), window_size=96,
+        feature_categories=[], prompt_technique="base", base_experiment_dir=tmp_path,
+        logger=logging.getLogger("test"), prompt_profile="meter_indices_v1",
+    )
+    assert (log.true_positives, log.false_positives, log.false_negatives) == (3, 0, 0)
+    assert log.true_negatives == 237

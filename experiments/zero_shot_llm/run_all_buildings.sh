@@ -18,11 +18,13 @@ Usage
 Examples
   run_all_buildings.sh                              qwen3.8:latest, 24 48 72 hours, all buildings
   run_all_buildings.sh gemma4:12b                   Another model
-  run_all_buildings.sh gemma4:12b "24 48" 2         Chosen windows, first 2 buildings
+  run_all_buildings.sh gemma4:12b "6 24 96" 2       Any window sizes in hours, first 2 buildings
   THINKING=off run_all_buildings.sh gemma4:12b      One thinking mode: off, on, or both (default)
   NORMAL_WINDOWS=10 run_all_buildings.sh            Also test 10 normal windows per building
                                                     (or 10%, or all; default: off)
   BUILDINGS="1,18" run_all_buildings.sh             Chosen building IDs
+  ALERT_EMAIL=me@example.com run_all_buildings.sh   Email when a window size fails or the model finishes
+                                                    (needs a sending account: ./start.sh alerts)
   OUTPUT_ROOT=results/trial run_all_buildings.sh    Another results folder
 
 Run the same command again to continue after an interruption.
@@ -72,7 +74,10 @@ for i in "${!WINDOWS[@]}"; do
         ui_note "Stopped. Finished buildings are saved; run the same command again to continue."
         exit 130
     fi
-    (( code == 0 )) || failed+=("${window}h")
+    if (( code != 0 )); then
+        failed+=("${window}h")
+        send_alert "${MODEL}: ${window}h did not finish" "Run the same command again to continue."
+    fi
 done
 
 echo
@@ -80,4 +85,5 @@ if (( ${#failed[@]} )); then
     ui_fail "${MODEL}: ${failed[*]} did not finish. Run the same command again to continue."
     exit 1
 fi
+send_alert "${MODEL}: finished ${WINDOWS[*]} hours" --results "$OUTPUT_ROOT" --model "$MODEL"
 ui_ok "${MODEL}: finished ${WINDOWS[*]} hours. Results are in ${OUTPUT_ROOT}/"
