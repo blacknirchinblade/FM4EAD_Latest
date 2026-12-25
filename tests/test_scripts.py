@@ -28,7 +28,7 @@ def sandbox(tmp_path):
     def run(script, *arguments):
         calls = tmp_path / "calls"
         calls.unlink(missing_ok=True)
-        environment = {k: v for k, v in os.environ.items() if k not in ("THINKING", "OUTPUT_ROOT", "NORMAL_WINDOWS")}
+        environment = {k: v for k, v in os.environ.items() if k not in ("THINKING", "OUTPUT_ROOT", "NORMAL_WINDOWS", "BUILDINGS")}
         result = subprocess.run(["bash", str(tmp_path / script), *arguments], cwd=tmp_path,
                                 env=environment, capture_output=True, text=True, timeout=60)
         return result.returncode, calls.read_text().splitlines() if calls.exists() else []
@@ -81,3 +81,16 @@ def test_suite_passes_the_normal_window_amount(sandbox):
     assert code == 0
     assert len(calls) == 3
     assert all("--normal-windows 10%" in call for call in calls)
+
+
+@pytest.mark.parametrize("script, arguments", [
+    ("experiments/zero_shot_llm/run_all_buildings.sh", ["good"]),
+    ("scripts/run_comprehensive_experiments.sh", ["--exp6", "--models", "good better"]),
+    ("scripts/test_all_models.sh", ["good", "better"]),
+])
+def test_ctrl_c_stops_the_whole_script(sandbox, tmp_path, script, arguments):
+    start = tmp_path / "start.sh"
+    start.write_text('#!/bin/bash\necho "$*" >> "$(dirname "$0")/calls"\nexit 130\n')
+    code, calls = sandbox(script, *arguments)
+    assert code == 130
+    assert len(calls) == 1
