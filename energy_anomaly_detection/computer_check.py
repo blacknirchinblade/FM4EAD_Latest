@@ -6,29 +6,23 @@ __author__ = "Ganesh"
 __affiliation__ = "Edge Intelligence Lab, IISc"
 
 import subprocess
-import time
 
 from questionary import Choice
 
 from energy_anomaly_detection import menu
-from energy_anomaly_detection.menu import Settings, console
+from energy_anomaly_detection.menu import console
 from energy_anomaly_detection.utils import cpu_guard
 
-VALID_DAYS = 7
 REPAIR = ("  In the BIOS, turn off overclocking and XMP or EXPO, choose the Intel default settings on an Intel CPU,\n"
           "  and install the latest BIOS. If errors remain, the CPU or memory needs to be replaced.")
 
 
-def recently_checked() -> bool:
-    return time.time() - cpu_guard.read_state().get("time", 0) < VALID_DAYS * 86400
-
-
-def run_check() -> bool:
+def run_check(quick: bool = False) -> bool:
     """Test the CPU, show the outcome and return whether enough good cores remain."""
     if any(run.running for run in menu.all_runs()):
         console.print("[yellow]An experiment is running, so the test may slow it down.[/yellow]")
     with console.status("Testing the CPU") as status:
-        bad, enough = cpu_guard.check(status.update)
+        bad, enough = cpu_guard.check(status.update, quick)
     if not enough:
         console.print("[red]✗ Many CPU cores gave errors[/red], so this is probably not a single core.\n"
                       f"{REPAIR}\n  A damaged installation is also possible: ./start.sh setup")
@@ -80,21 +74,22 @@ def _set_ollama(cpus: str) -> None:
     console.print("[green]✓[/green] Ollama changed." if done else "[red]Ollama was not changed.[/red]")
 
 
-def before_start(settings: Settings) -> bool:
+def before_start() -> bool:
     """Test the CPU when needed and avoid faulty cores. Returns whether to start."""
     from energy_anomaly_detection import cleanup
 
-    if recently_checked():
+    due = cpu_guard.test_due()
+    if not due:
         if bad := cpu_guard.apply_limit():
             show_limit(bad)
     else:
-        console.print("Testing the CPU first, once a week. It takes a minute or two; Ctrl+C skips it.")
+        console.print("Finding weak CPU cores before the experiment starts, "
+                      f"about {'40 seconds' if due == 'quick' else '2 minutes'}. Ctrl+C goes back.")
         try:
-            enough = run_check()
+            enough = run_check(due == "quick")
         except KeyboardInterrupt:
-            console.print("[yellow]CPU test skipped.[/yellow]")
-            cpu_guard.apply_limit()
-            enough = True
+            console.print("[yellow]Not started, because the CPU test did not finish.[/yellow]")
+            return False
         if not enough and not cleanup.ask_yes_no("Start anyway?", "Crashed runs start again, but results can be wrong.",
                                                  "Recommended. Repair the computer first."):
             return False

@@ -19,9 +19,10 @@ from pathlib import Path
 from typing import Callable, Iterable, Sequence
 
 SYSTEM_CPUS = Path("/sys/devices/system/cpu")
-TRIES = 4
-# Weak cores mostly fail alone at the highest speed, so the fastest cores are tried more often
-FAST_TRIES = 16
+# Tries for each core. Weak cores mostly fail alone at the highest speed, so the fastest are tried more often
+TRIES, FAST_TRIES = 6, 30
+QUICK_TRIES, QUICK_FAST_TRIES = 1, 12
+FULL_SECONDS, QUICK_SECONDS = 86400, 3600  # How long a full test and any test count
 TRY_SECONDS = 20  # A try normally takes under a second; a faulty core can also hang
 LOG_DAYS = 30
 LOG_CRASHES = 3
@@ -137,7 +138,7 @@ def apply_limit() -> set[int]:
 
 def forget() -> None:
     """Use every core again after a repair, and ignore crashes from before it."""
-    save_state(bad=[], time=0, repaired=time.time())
+    save_state(bad=[], time=0, full=0, repaired=time.time())
     if hasattr(os, "sched_setaffinity"):
         os.sched_setaffinity(0, all_cpus())
 
@@ -183,7 +184,7 @@ def judge(faulty: set[frozenset[int]], logged: Counter) -> set[int]:
     return {cpu for core in bad for cpu in core}
 
 
-def check(show: Callable[[str], None] = lambda text: None) -> tuple[set[int], bool]:
+def check(show: Callable[[str], None] = lambda text: None, quick: bool = False) -> tuple[set[int], bool]:
     """Test every core and save the outcome. Returns the CPUs to avoid and whether enough good ones remain.
 
     Known faulty cores stay on the list: a rare fault can pass a test, so only ``forget`` removes them.
@@ -194,10 +195,11 @@ def check(show: Callable[[str], None] = lambda text: None) -> tuple[set[int], bo
     fast = [core for core in cores if _speed(min(core)) == top]
     if len(fast) * 2 > len(cores):
         fast = []  # All cores are alike
+    tries, fast_tries = (QUICK_TRIES, QUICK_FAST_TRIES) if quick else (TRIES, FAST_TRIES)
     outputs: list[tuple[frozenset[int], str | None]] = []
     for number, core in enumerate(cores, 1):
         show(f"Testing CPU core {number} of {len(cores)}")
-        for _ in range(FAST_TRIES if core in fast else TRIES):
+        for _ in range(fast_tries if core in fast else tries):
             outputs.append((core, _try_cpu(min(core))))
             if outputs[-1][1] is None or outputs[-1][1].startswith("CPU "):
                 break
@@ -211,19 +213,49 @@ def check(show: Callable[[str], None] = lambda text: None) -> tuple[set[int], bo
     common = Counter(output for _, output in outputs).most_common(1)
     failed = {core for core, output in outputs if output != common[0][0] or output.startswith("CPU ")}
     if failed and len(failed) * 2 > len(cores):  # Memory, settings or a broken installation, not single cores
-        save_state(time=time.time())
+        save_state(time=0)  # Test again before the next run
         return known, False
+    now = time.time()
+    save_state(time=now, **({} if quick else {"full": now}))
     return _learn(known, failed)
 
 
 def _learn(known: set[int], failed: set[frozenset[int]]) -> tuple[set[int], bool]:
     bad = known | (judge(failed | set(map(same_core, known)), logged_crashes()) & all_cpus())
     if len(bad) * 2 > len(all_cpus()):
-        save_state(time=time.time())
+        save_state(time=0)
         return known, False
-    save_state(bad=sorted(bad), time=time.time())
+    save_state(bad=sorted(bad))
     apply_limit()
     return bad, True
+
+
+def test_due() -> str | None:
+    """Return which test is needed before a run: full, quick or none."""
+    state, now = read_state(), time.time()
+    if now - state.get("full", 0) > FULL_SECONDS:
+        return "full"
+    return "quick" if now - state.get("time", 0) > QUICK_SECONDS else None
+
+
+def before_run() -> None:
+    """Find weak cores before an experiment starts, however it is started."""
+    if not hasattr(os, "sched_setaffinity") or os.environ.get("ENERGY_ALL_CPUS"):
+        return
+    state_folder().mkdir(parents=True, exist_ok=True)
+    with open(state_folder() / ".lock", "w") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)  # Runs on several GPUs share one test
+        due = test_due()
+        if due:
+            print(f"Testing the CPU cores before the run, about {'40 seconds' if due == 'quick' else '2 minutes'}.", flush=True)
+            bad, enough = check(quick=due == "quick")
+            if not enough:
+                print("Errors on many CPU cores: results can be wrong. Check the memory, the BIOS and the installation.", flush=True)
+            elif bad:
+                print(f"CPU tested. Faulty, so not used: CPUs {format_cpus(bad)}.", flush=True)
+            else:
+                print("CPU tested: no faulty core found.", flush=True)
+    apply_limit()
 
 
 def after_crash() -> None:
@@ -237,7 +269,7 @@ def after_crash() -> None:
         except OSError:
             return  # A run on another GPU is testing now
         known = bad_cpus()
-        if time.time() - read_state().get("time", 0) < 3600:
+        if time.time() - read_state().get("full", 0) < 3600:
             bad, enough = _learn(known, set())  # Tested just now, so only read the log
         else:
             print("This crash can come from a faulty CPU core. Testing the cores, which takes a minute or two.", flush=True)

@@ -12,11 +12,12 @@ from pathlib import Path
 
 import pytest
 
-from energy_anomaly_detection import computer_check, menu
+from energy_anomaly_detection import cli, computer_check
 from energy_anomaly_detection.utils import cpu_guard
 from test_menu import DOWN, ENTER, keys, project  # noqa: F401
 
-BEFORE_START = computer_check.before_start  # The project fixture replaces it
+BEFORE_START = computer_check.before_start  # The fixtures replace both
+BEFORE_RUN = cpu_guard.before_run
 SEGFAULT = "Dec 25 19:19:23 host kernel: {}[50]: segfault at 8 ip 00 sp 00 error 4 in x[3,5+a] likely on CPU {} (core 1, socket 0)\n"
 
 
@@ -144,25 +145,58 @@ def test_after_a_crash_the_next_attempt_avoids_the_core(computer, capfd):
     assert not computer.tries and cpu_guard.bad_cpus() == {2, 3, 8, 9}
 
 
-def test_the_menu_tests_once_a_week_and_can_limit_ollama(computer, project, keys, monkeypatch):  # noqa: F811
+def test_the_menu_tests_first_and_can_limit_ollama(computer, project, keys, monkeypatch):  # noqa: F811
     commands = []
     monkeypatch.setattr(computer_check, "_set_ollama", commands.append)
     monkeypatch.setattr(computer_check, "_ollama_cpus", lambda: set())
     computer.answers[8] = "CPU 8 crashed"
     keys(ENTER)
-    assert BEFORE_START(menu.Settings()) and not commands and computer.tries[0]
+    assert BEFORE_START() and not commands and computer.tries[0]
     computer.tries.clear()
-    assert BEFORE_START(menu.Settings()) and not computer.tries  # Neither tested nor asked again
-    cpu_guard.save_state(time=time.time() - 8 * 86400, ollama_declined=None)
+    assert BEFORE_START() and not computer.tries  # Neither tested nor asked again
+    cpu_guard.save_state(time=time.time() - 7200, ollama_declined=None)
     keys(DOWN + ENTER)
-    assert BEFORE_START(menu.Settings()) and commands == ["0-7,10-15"] and computer.tries[0]
+    assert BEFORE_START() and commands == ["0-7,10-15"] and computer.tries[0]
+
+
+def test_every_run_is_preceded_by_a_test(computer, capfd):
+    now = time.time()
+    for state, fast, other in (({}, 30, 6), ({"full": now - 7200, "time": now - 7200}, 12, 1),
+                               ({"full": now - 7200, "time": now - 60}, 0, 0), ({"full": now - 90000, "time": now - 60}, 30, 6)):
+        computer.tries.clear()
+        cpu_guard.save_state(**{"full": 0, "time": 0, **state})
+        BEFORE_RUN()
+        together = 2 if fast else 0
+        assert (computer.tries[8], computer.tries[0]) == (fast + together, other + together)
+        assert cpu_guard.test_due() is None
+    computer.answers[8] = lambda number: "CPU 8 crashed" if number == 10 else "same"
+    computer.tries.clear()
+    cpu_guard.save_state(time=0)
+    BEFORE_RUN()
+    assert computer.allowed == set(range(16)) - {8, 9} and "not used: CPUs 8-9" in capfd.readouterr().out
+
+
+def test_errors_everywhere_are_tested_again_before_the_next_run(computer):
+    computer.answers = {cpu: f"CPU {cpu} crashed" for cpu in range(16)}
+    BEFORE_RUN()
+    assert cpu_guard.test_due()
+
+
+def test_the_test_comes_before_the_experiment(monkeypatch):
+    order = []
+    monkeypatch.setattr(cpu_guard, "before_run", lambda: order.append("test"))
+    monkeypatch.setattr(cli, "_run", lambda command, **options: order.append("run") or 0)
+    cli.main(["experiment", "run", "--", "--model", "a:1"])
+    assert order == ["test", "run"]
+    cli.main(["experiment", "run", "--", "--help"])
+    assert order == ["test", "run", "run"]
 
 
 def test_many_faulty_cores_are_reported_before_a_run(computer, project, keys, monkeypatch):  # noqa: F811
     monkeypatch.setattr(computer_check, "_ollama_cpus", lambda: None)
     computer.answers = {cpu: f"CPU {cpu} crashed" for cpu in range(16)}
     keys(ENTER)
-    assert not BEFORE_START(menu.Settings())
+    assert not BEFORE_START()
 
 
 def test_start_script_uses_only_the_good_cores(tmp_path):
