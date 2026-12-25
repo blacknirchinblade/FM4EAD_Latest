@@ -138,8 +138,14 @@ class APIModel(LLMInterface):
     ]
 
     OLLAMA_LARGE_MODELS = [
-        "qwen4:35b-a3b",
+        "qwen3.6:35b-a3b",
         "gemma4:26b",
+        "gemma4:31b",
+        "muse-glimmer-1.5:30b",
+        "inkling-2-mini:26b-a5b",
+        "nemotron-3-nano:30b",
+        "glm-4.7-flash:latest",
+        "mistral-small3.2:24b",
     ]
 
     # Backward-compatible name used by older experiment scripts.

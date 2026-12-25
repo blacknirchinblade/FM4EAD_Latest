@@ -2241,6 +2241,18 @@ def set_aside_unfinished_building(experiment_dir: Path, building_id: int) -> Non
         building_dir.rename(interrupted_dir / f"building_{building_id}_{stamp}")
 
 
+def resolve_thinking_mode(model_name: str, requested: str) -> str:
+    """Return the requested mode, or the only mode the model has when it lacks that one."""
+    if requested == "default":
+        return requested
+    supported = get_thinking_modes(model_name)
+    if requested in supported:
+        return requested
+    Console().print(f"[yellow]{model_name} has no thinking {requested} mode; "
+                    f"running with thinking {supported[0]}.[/yellow]")
+    return supported[0]
+
+
 def run_thinking_modes(model_name: str, cli_args: List[str]) -> int:
     """Run each supported thinking mode as its own experiment and return an exit code."""
     console = Console()
@@ -2424,6 +2436,11 @@ def main():
         if args.clean:
             parser.error('--thinking both cannot be combined with --clean; the second run would delete the first')
         sys.exit(run_thinking_modes(args.model, sys.argv[1:]))
+    if args.provider == 'ollama':
+        if not ensure_ollama_ready(args.model):
+            sys.exit(1)
+        # Resolve the mode before naming the experiment, so results carry the mode that really ran
+        args.thinking = resolve_thinking_mode(args.model, args.thinking)
 
     if args.window_size in WINDOW_SIZES:
         window_size = WINDOW_SIZES[args.window_size]
@@ -2546,16 +2563,7 @@ def main():
     logger.info(f"Experiment: {experiment_name} ({run_status})")
     logger.info(f"Settings: {json.dumps(config)}")
     
-    # Setup provider (Ollama requires special handling)
-    if args.provider == 'ollama':
-        if not ensure_ollama_ready(args.model):
-            sys.exit(1)
-        if args.thinking != 'default':
-            supported = get_thinking_modes(args.model)
-            if args.thinking not in supported:
-                console.print(f"[red]{args.model} does not support thinking {args.thinking}; supported: {', '.join(supported)}[/red]")
-                sys.exit(1)
-    else:
+    if args.provider != 'ollama':
         console.print(f"[green]✓[/green] Using the {args.provider} API")
     
     config_path = experiment_dir / "experiment_config.json"

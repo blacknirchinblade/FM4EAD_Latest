@@ -7,7 +7,9 @@ TEXT_MODELS=("qwen3.8:latest" "gemma4:12b" "llama3.1:8b" "llama3:8b")
 REASONING_MODELS=("qwen3.8:latest" "gpt-oss:20b" "deepseek-r1:32b")
 MULTIMODAL_MODELS=("qwen3.8:latest" "gemma4:12b" "qwen3-vl:8b")
 LIGHTWEIGHT_MODELS=("gemma4:e2b" "gemma4:e4b" "llama3.2:3b")
-LARGE_MODELS=("qwen4:35b-a3b" "gemma4:26b")
+# 15-25 GB downloads, for a GPU with 32 GB. qwen4:35b-a3b (37 GB) does not fit.
+LARGE_MODELS=("qwen3.6:35b-a3b" "gemma4:26b" "gemma4:31b" "muse-glimmer-1.5:30b"
+              "inkling-2-mini:26b-a5b" "nemotron-3-nano:30b" "glm-4.7-flash:latest" "mistral-small3.2:24b")
 
 # Every model once, in the order above
 ALL_MODELS=()

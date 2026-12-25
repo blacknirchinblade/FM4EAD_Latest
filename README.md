@@ -60,8 +60,10 @@ The single-building runner keeps per-window parsing details and full model respo
 ./scripts/run_comprehensive_experiments.sh --help         # All experiments and options
 ```
 
-Edit `scripts/models.sh` to change the models. Repeat a command to continue an
-interrupted experiment.
+Edit `scripts/models.sh` to change the models. The list fits a GPU with 32 GB and
+needs about 250 GB of disk. Each model is checked for thinking support: a model
+with both modes runs twice, and a model with one mode runs once in that mode.
+Repeat a command to continue an interrupted experiment.
 
 ## Project layout
 
