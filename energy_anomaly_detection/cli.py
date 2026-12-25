@@ -19,6 +19,7 @@ from typing import Sequence
 from rich.console import Console
 from rich.table import Table
 
+from energy_anomaly_detection import about
 from energy_anomaly_detection.utils import cpu_guard
 
 PROJECT_ROOT = Path(__file__).resolve().parents[1]
@@ -100,7 +101,8 @@ def _show_help() -> None:
         console.print(f"\n[bold]{title}[/bold]")
         console.print(table)
 
-    console.print("[bold cyan]Energy Anomaly Detection[/bold cyan]\nUsage: ./start.sh \\[command]")
+    console.print(f"[bold cyan]{about.NAME}[/bold cyan]  [bold]{about.FULL_NAME}[/bold]\n"
+                  f"[dim]{about.LAB}; {', '.join(about.AUTHORS)}[/dim]\n\nUsage: ./start.sh \\[command]")
     show("Start here", {"(no command)": "Open the menu, or return to it. Runs continue when the terminal closes",
                         "setup": "Install or check everything this computer needs", **MENU_SECTIONS})
     show("Without the menu, options go after --", {**DESCRIPTIONS, "commands": "Examples of these commands"})

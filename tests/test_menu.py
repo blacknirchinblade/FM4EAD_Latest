@@ -4,14 +4,16 @@ __author__ = "Ganesh"
 __affiliation__ = "Edge Intelligence Lab, IISc"
 
 import fcntl
+import io
 import json
 
 import pytest
 from prompt_toolkit.application import create_app_session
 from prompt_toolkit.input import create_pipe_input
 from prompt_toolkit.output import DummyOutput
+from rich.console import Console
 
-from energy_anomaly_detection import cleanup, cli, computer_check, gpus, menu, result_check
+from energy_anomaly_detection import about, cleanup, cli, computer_check, gpus, menu, result_check
 from energy_anomaly_detection.evaluation.advanced_metrics import METRICS_VERSION
 from energy_anomaly_detection.models import model_names
 from energy_anomaly_detection.models.api_models import APIModel
@@ -459,3 +461,31 @@ def test_a_run_that_ends_with_failed_windows_offers_a_redo(project, keys, answer
     keys(answer)
     menu.start_runs(menu.Settings(models=["gemma4:e2b"], windows=[24], thinking="off", output_root="results/study"))
     assert sum("--redo-failed" in command for command, _ in calls) == redone
+
+
+@pytest.mark.parametrize("width, height", [(40, 16), (60, 24), (80, 24), (80, 32), (120, 45)])
+def test_the_first_page_names_the_project_and_fits(project, monkeypatch, width, height):
+    console = Console(file=io.StringIO(), width=width, height=height)
+    monkeypatch.setattr(menu, "console", console)
+    asked = {}
+    monkeypatch.setattr(menu, "_select", lambda message, choices, above=None, **rest: asked.update(choices=choices, above=above))
+    assert menu.main("menu") == 0
+    lines = [line.rstrip("\n") for line in _drawn(console, asked["above"]())]
+    shown = "\n".join(lines)
+    assert "FM4EAD" in shown or "███" in shown
+    assert max(map(len, lines)) <= width
+    if height >= 24:
+        assert len(lines) + len(asked["choices"]) + 3 <= height
+    if height >= 45:
+        assert "███" in shown
+        for text in (about.FULL_NAME, about.LAB, *about.AUTHORS, about.GITHUB, about.version(), "Training-Free"):
+            assert text in shown
+
+
+def _drawn(console, renderable):
+    console.print(renderable)
+    return console.file.getvalue().splitlines()
+
+
+def test_every_line_of_the_logo_has_the_same_width():
+    assert len({len(line.plain) for line in about._logo()}) == 1  # Otherwise centring moves the lines apart

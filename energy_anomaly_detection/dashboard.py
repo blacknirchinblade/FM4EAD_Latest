@@ -25,7 +25,7 @@ from rich.progress_bar import ProgressBar
 from rich.table import Table
 from rich.text import Text
 
-from energy_anomaly_detection import menu
+from energy_anomaly_detection import about, menu
 from energy_anomaly_detection.plan import Plan, Score, find_problems, read_plan, read_score
 from energy_anomaly_detection.utils import tmux
 from energy_anomaly_detection.utils.computer_usage import ComputerMonitor, count_lines
@@ -218,7 +218,7 @@ def draw(snapshot: Snapshot | None, console: Console) -> Layout:
     header = Table.grid(expand=True)
     header.add_column(no_wrap=True)
     header.add_column(justify="right", no_wrap=True)
-    header.add_row(Text(" Energy Anomaly Detection", "bold cyan"), Text(f"{datetime.now():%a %d %b %H:%M:%S} ", "dim"))
+    header.add_row(Text(f" {about.NAME}", "bold cyan"), Text(f"{datetime.now():%a %d %b %H:%M:%S} ", "dim"))
     footer = Text(" ", no_wrap=True, overflow="ellipsis")
     for key, (_, name) in KEYS.items():
         if key == "w" and not (snapshot and snapshot.can_watch):
