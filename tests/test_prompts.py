@@ -33,6 +33,22 @@ def test_bundled_prompt_resources_and_variants_load():
     assert len(loader.get_few_shot_examples(window_size=24, num_examples=2)) == 2
 
 
+def test_yaml_loader_passes_text_to_pyyaml(monkeypatch):
+    import yaml
+
+    original_load = yaml.load
+    received_types = []
+
+    def capture_input(stream, Loader):
+        received_types.append(type(stream))
+        return original_load(stream, Loader=Loader)
+
+    monkeypatch.setattr(yaml, "load", capture_input)
+    loader = PromptConfigLoader()
+    assert loader._load_yaml("category_templates.yaml")
+    assert received_types == [str]
+
+
 def test_prompt_builder_builds_from_bundled_zero_shot_template():
     prompt = PromptBuilder().build_prompt(
         building_id=7,
