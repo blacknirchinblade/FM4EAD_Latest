@@ -35,6 +35,9 @@ import logging
 
 logger = logging.getLogger(__name__)
 
+# Raise this when a metric definition changes, so one experiment never mixes definitions
+METRICS_VERSION = 2
+
 
 def compute_auc_pr(y_true: Sequence[int], y_pred: Sequence[int]) -> float:
     """

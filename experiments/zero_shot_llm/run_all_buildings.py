@@ -95,7 +95,7 @@ from energy_anomaly_detection.data.feature_registry import (
 )
 # Import advanced metrics
 from energy_anomaly_detection.evaluation.advanced_metrics import (
-    compute_auc_pr, compute_auc_roc, compute_vus_pr, compute_vus_roc,
+    METRICS_VERSION, compute_auc_pr, compute_auc_roc, compute_vus_pr, compute_vus_roc,
     compute_range_f_score, compute_all_advanced_metrics, compute_avg_windowed_f1
 )
 # Import temperature configuration
@@ -2193,9 +2193,6 @@ def generate_robustness_recommendations_json(building_results: List[BuildingLog]
 
 # RESUME SUPPORT
 
-# Raise this when a metric definition changes, so one experiment never mixes definitions
-METRICS_VERSION = 2
-
 # Settings that change results; an experiment is resumed only when all of them match.
 RESUME_KEYS = (
     'provider', 'model', 'window_size', 'stride', 'features', 'prompt_technique',
@@ -2635,6 +2632,11 @@ def main():
         all_buildings = all_buildings[:args.max_buildings]
     
     total_buildings = len(all_buildings)
+    # Saved so that an unfinished run can show its progress and be continued
+    config['buildings'] = args.buildings
+    config['buildings_selected'] = total_buildings
+    with open(config_path, 'w') as f:
+        json.dump(config, f, indent=2)
     console.print(f"[green]✓[/green] Loaded {len(df):,} readings; buildings selected: {total_buildings}")
     logger.info(f"Processing {total_buildings} buildings")
     
@@ -2782,7 +2784,7 @@ def main():
         for label, metric in (("F1", 'f1'), ("Precision", 'precision'), ("Recall", 'recall'), ("Range F1", 'range_f_score')):
             results.add_row(
                 label,
-                f"{np.mean([getattr(b, f'llm_processed_{metric}') for b in successful]):.4f}",
+                f"{np.mean([getattr(b, f'overall_{metric}') for b in successful]):.4f}",
             )
         console.print(results)
         tested_buildings = [b for b in successful if b.normal_windows_tested]
@@ -2825,4 +2827,7 @@ def main():
 
 
 if __name__ == "__main__":
-    main()
+    try:
+        main()
+    except KeyboardInterrupt:
+        sys.exit(130)

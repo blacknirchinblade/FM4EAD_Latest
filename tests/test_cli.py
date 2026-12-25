@@ -87,15 +87,13 @@ def test_debug_flag_is_removed_from_forwarded_runner_args(monkeypatch):
     assert debug_values == [True]
 
 
-def test_interactive_menu_dispatches_selected_workflow(monkeypatch):
-    answers = iter(["5", "--quick"])
-    monkeypatch.setattr(cli.Prompt, "ask", lambda *args, **kwargs: next(answers))
-    observed = []
-    monkeypatch.setattr(cli, "_run", lambda command, **kwargs: observed.extend(command) or 0)
+def test_shortcuts_open_their_menu_section(monkeypatch):
+    opened = []
+    monkeypatch.setattr(cli, "_open_menu", lambda section: opened.append(section) or 0)
 
-    assert cli.main(["menu"]) == 0
-    assert observed[1].endswith("validate_setup.py")
-    assert observed[-1] == "--quick"
+    for name in ("menu", "run", "resume", "results"):
+        assert cli.main([name]) == 0
+    assert opened == ["menu", "run", "resume", "results"]
 
 
 def test_missing_executable_returns_actionable_error(capsys):

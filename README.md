@@ -8,18 +8,36 @@ Research code for evaluating LLM based anomaly detection on building energy time
 
 ## Setup
 
-Install [uv](https://docs.astral.sh/uv/getting-started/installation/) and run commands through the startup script. It creates or updates the project environment from the committed lockfile before dispatching a command.
-The project selects Python 3.11 (`.python-version`) and supports Python 3.10 and 3.11. Python 3.12+ and PyYAML 6.0.5+ are excluded because they triggered intermittent fatal interpreter errors while loading prompt YAML in this environment.
-
 ```bash
-./start.sh setup
-./start.sh --help
-./start.sh test
+./start.sh setup                          # Install what is missing, skip the rest
+./start.sh setup --check                  # Only report; change nothing
+./start.sh setup --update                 # Also update uv, Ollama and installed models
+./start.sh setup --models "gemma4:12b"    # Also download models ("all" for every model)
+./start.sh                                # Open the menu
 ```
+
+Setup covers uv, the Python packages, Ollama and its service, and checks the GPU
+and dataset. It asks before each install. When administrator rights are needed,
+`sudo` asks for the password itself; the script never reads or saves it. Each
+setup writes a log to `results/logs/`. The dataset is not on GitHub: copy it to
+`data/final/train_features_cleaned.csv`.
+
+The project selects Python 3.11 (`.python-version`) and supports Python 3.10 and 3.11. Python 3.12+ and PyYAML 6.0.5+ are excluded because they triggered intermittent fatal interpreter errors while loading prompt YAML in this environment.
 
 Notebook dependencies are optional: `UV_EXTRAS=notebooks ./start.sh setup`.
 
-Set provider credentials in a local `.env` file. Keep that file private. Local Ollama workflows also require a running Ollama service and an available model.
+Set provider credentials in a local `.env` file. Keep that file private.
+
+## Menu
+
+`./start.sh` opens a menu to run an experiment, continue a stopped run, view
+results, check models and set up the computer. Every choice is explained, typed
+input is checked, and a summary with the number of model calls, the results
+folder and the equivalent command is shown before anything runs.
+
+`./start.sh run`, `./start.sh resume` and `./start.sh results` open one part
+directly. Ctrl+C goes back, or stops a running experiment; finished buildings
+are saved. Start `tmux` first for long runs on a server.
 
 ## Commands
 
@@ -33,7 +51,7 @@ Set provider credentials in a local `.env` file. Keep that file private. Local O
 ./start.sh experiment run -- --model qwen3.8:latest --window-size 24 --prompt-profile meter_indices_v1 --explanation-needed --thinking both --api-sleep 0 --resume
 ./start.sh experiment validate -- --help
 ./start.sh commands                         # Browse workflow descriptions
-./start.sh menu                             # Guided interactive workflow picker
+./start.sh menu                             # The menu described above
 ./start.sh --debug experiment validate -- --quick
 
 # Data checks/preparation and evaluation

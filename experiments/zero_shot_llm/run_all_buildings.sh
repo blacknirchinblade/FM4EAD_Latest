@@ -22,6 +22,8 @@ Examples
   THINKING=off run_all_buildings.sh gemma4:12b      One thinking mode: off, on, or both (default)
   NORMAL_WINDOWS=10 run_all_buildings.sh            Also test 10 normal windows per building
                                                     (or 10%, or all; default: off)
+  BUILDINGS="1,18" run_all_buildings.sh             Chosen building IDs
+  OUTPUT_ROOT=results/trial run_all_buildings.sh    Another results folder
 
 Run the same command again to continue after an interruption.
 For every runner option: ./start.sh experiment run -- --help
@@ -42,12 +44,13 @@ read -r -a WINDOWS <<< "${2:-24 48 72}"
 MAX_BUILDINGS="${3:-}"
 THINKING="${THINKING:-both}"
 NORMAL_WINDOWS="${NORMAL_WINDOWS:-off}"
+BUILDINGS="${BUILDINGS:-}"
 OUTPUT_ROOT="${OUTPUT_ROOT:-results/meter_indices_v1_explanations}"
 
 ui_title "Meter-only prompt on all buildings"
 ui_field "Model" "$MODEL"
 ui_field "Windows" "${WINDOWS[*]} hours"
-ui_field "Buildings" "${MAX_BUILDINGS:-all}"
+ui_field "Buildings" "${BUILDINGS:-${MAX_BUILDINGS:-all}}"
 ui_field "Thinking" "$THINKING"
 ui_field "Normal windows" "$NORMAL_WINDOWS"
 ui_field "Results" "${OUTPUT_ROOT}/"
@@ -62,7 +65,14 @@ for i in "${!WINDOWS[@]}"; do
         --explanation-needed --thinking "$THINKING" --normal-windows "$NORMAL_WINDOWS" --api-sleep 0 --resume
         --output-dir "${OUTPUT_ROOT}/ws${window}")
     [[ -z "$MAX_BUILDINGS" ]] || command+=(--max-buildings "$MAX_BUILDINGS")
-    "${command[@]}" || failed+=("${window}h")
+    [[ -z "$BUILDINGS" ]] || command+=(--buildings "$BUILDINGS")
+    code=0
+    "${command[@]}" || code=$?
+    if (( code == 130 )); then
+        ui_note "Stopped. Finished buildings are saved; run the same command again to continue."
+        exit 130
+    fi
+    (( code == 0 )) || failed+=("${window}h")
 done
 
 echo

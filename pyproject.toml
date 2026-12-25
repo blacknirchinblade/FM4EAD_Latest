@@ -20,6 +20,7 @@ dependencies = [
   "rich>=13.0",
   "tqdm>=4.65",
   "psutil>=5.9",
+  "questionary>=2.1",
 ]
 
 [project.optional-dependencies]
