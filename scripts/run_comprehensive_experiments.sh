@@ -427,13 +427,17 @@ main() {
     done
 
     echo
+    local locations="Results: $PROJECT_ROOT/$OUTPUT_BASE
+Experiment 6: $PROJECT_ROOT/results/meter_indices_v1_explanations
+Log: $PROJECT_ROOT/$MAIN_LOG"
     if (( ${#FAILED_RUNS[@]} )); then
-        send_alert "Experiments ended: ${#FAILED_RUNS[@]} runs did not finish" "Run the same command again to continue."
+        send_alert "Experiments ended: ${#FAILED_RUNS[@]} runs did not finish" \
+            "Run the same command again to continue."$'\n\n'"$(printf '%s\n' "Did not finish:" "${FAILED_RUNS[@]}")"$'\n\n'"$locations"
         ui_fail "${#FAILED_RUNS[@]} runs did not finish. Run the same command again to continue them:"
         printf '    %s\n' "${FAILED_RUNS[@]}" >&2
         exit 1
     fi
-    send_alert "All selected experiments finished"
+    send_alert "All selected experiments finished" "$locations"
     ui_ok "All selected experiments finished."
 }
 

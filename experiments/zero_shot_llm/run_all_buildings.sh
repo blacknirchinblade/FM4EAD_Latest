@@ -76,7 +76,8 @@ for i in "${!WINDOWS[@]}"; do
     fi
     if (( code != 0 )); then
         failed+=("${window}h")
-        send_alert "${MODEL}: ${window}h did not finish" "Run the same command again to continue."
+        send_alert "${MODEL}: ${window}h did not finish" "Run the same command again to continue." \
+            --results "$OUTPUT_ROOT" --model "$MODEL"
     fi
 done
 

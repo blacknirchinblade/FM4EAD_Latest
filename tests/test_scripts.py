@@ -103,6 +103,9 @@ def test_alerts_are_sent_only_with_an_address(sandbox, tmp_path, monkeypatch):
     _, calls = sandbox(script, "good", "24 48")
     assert [call for call in calls if call.startswith("notify")] == [
         "notify good: finished 24 48 hours --results results/meter_indices_v1_explanations --model good"]
+    _, calls = sandbox("scripts/run_comprehensive_experiments.sh", "--exp6", "--models", "good")
+    text = "\n".join(calls)
+    assert "notify All selected experiments finished Results: " in text and "Log: " in text
     code, calls = sandbox(script, "broken", "24")
     assert code == 1
     assert any(call.startswith("notify broken: 24h did not finish") for call in calls)

@@ -15,8 +15,10 @@ import argparse
 import json
 import os
 import smtplib
+import socket
 import ssl
 import sys
+from datetime import timedelta
 from email.message import EmailMessage
 from pathlib import Path
 from statistics import fmean
@@ -26,6 +28,8 @@ from dotenv import dotenv_values
 PROJECT_ROOT = Path(__file__).resolve().parents[2]
 ENV_FILE = PROJECT_ROOT / ".env"
 TIMEOUT = 15
+HOW_TO_OPEN = ("In each folder, open all_buildings_metrics.csv first: one row per building with every score.\n"
+               "To compare runs on that computer: ./start.sh results")
 
 
 def read_settings() -> dict[str, str]:
@@ -38,7 +42,7 @@ def _send_email(settings: dict[str, str], title: str, message: str) -> None:
     mail["Subject"] = title
     mail["From"] = settings.get("SMTP_USER", settings["ALERT_EMAIL"])
     mail["To"] = settings["ALERT_EMAIL"]
-    mail.set_content(message)
+    mail.set_content(f"{message}\n\nComputer: {socket.gethostname()}")
     port = int(settings.get("SMTP_PORT", 587))
     context = ssl.create_default_context()
     if port == 465:
@@ -76,9 +80,46 @@ def send(title: str, message: str, address: str | None = None) -> str | None:
     return "sent"
 
 
+def scored_buildings(folder: Path) -> list[dict]:
+    """Read the finished buildings whose scores count: those where the model was called."""
+    buildings = []
+    for path in folder.glob("building_*/building_summary.json"):
+        try:
+            building = json.loads(path.read_text())
+        except (OSError, ValueError):
+            continue
+        if building.get("windows_processed", 1):
+            buildings.append(building)
+    return buildings
+
+
+def describe_run(folder: Path, config: dict) -> str:
+    """Summarize one experiment: scores, counts and where it is saved."""
+    lines = [f"{config['window_size']}h, thinking {config.get('thinking_mode', 'default')}"]
+    buildings = scored_buildings(folder)
+    if buildings:
+        lines.append("  " + "   ".join(
+            f"{name} {fmean(building.get(key) or 0 for building in buildings):.3f}"
+            for name, key in (("F1", "overall_f1"), ("Precision", "overall_precision"),
+                              ("Recall", "overall_recall"), ("Range F1", "overall_range_f_score"))))
+
+    def total(key: str) -> float:
+        return sum(building.get(key) or 0 for building in buildings)
+
+    done = sum(1 for _ in folder.glob("building_*/building_summary.json"))
+    selected = config.get("buildings_selected")
+    lines.append(f"  Buildings: {done}{f' of {selected}' if selected else ''}, "
+                 f"windows: {total('windows_processed'):,}, failed windows: {total('total_errors'):,}, "
+                 f"model time: {timedelta(seconds=round(total('total_processing_time')))}")
+    if tested := total("normal_windows_tested"):
+        lines.append(f"  False alarms: {total('normal_windows_flagged') / tested:.1%} of {tested:,} normal windows")
+    lines.append(f"  Folder: {folder.resolve()}")
+    return "\n".join(lines)
+
+
 def describe_results(root: Path, model: str) -> str:
-    """Summarize the newest experiments of ``model`` below ``root``, one line each."""
-    newest: dict[tuple, tuple[str, Path]] = {}
+    """Summarize the newest experiments of ``model`` below ``root``, by window size and thinking mode."""
+    newest: dict[tuple, tuple[str, Path, dict]] = {}
     for path in root.glob("ws*/*/experiment_config.json"):
         try:
             config = json.loads(path.read_text())
@@ -88,15 +129,12 @@ def describe_results(root: Path, model: str) -> str:
             stamp = max([config["timestamp"], *config.get("resumed_at", [])])
         except (OSError, ValueError, KeyError, TypeError):
             continue
-        newest[key] = max(newest.get(key, ("", path.parent)), (stamp, path.parent))
-    lines = []
-    for (window, thinking), (_, folder) in sorted(newest.items()):
-        buildings = [json.loads(path.read_text()) for path in folder.glob("building_*/building_summary.json")]
-        if buildings:
-            line = f"{window}h, thinking {thinking}: F1 {fmean(b['overall_f1'] for b in buildings):.3f}, {len(buildings)} buildings"
-            errors = sum(b.get("total_errors", 0) for b in buildings)
-            lines.append(line + (f", {errors} failed windows" if errors else ""))
-    return "\n".join(lines)
+        if key not in newest or stamp > newest[key][0]:
+            newest[key] = (stamp, path.parent, config)
+    if not newest:
+        return f"Results folder: {root.resolve()}"
+    runs = [describe_run(folder, config) for _, (_, folder, config) in sorted(newest.items())]
+    return "\n\n".join(["Latest results of this model (mean over buildings)", *runs, HOW_TO_OPEN])
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -110,8 +148,8 @@ def main(argv: list[str] | None = None) -> int:
     message = args.message
     if args.results and args.model:
         try:
-            message = f"{message}\n{describe_results(PROJECT_ROOT / args.results, args.model)}".strip()
-        except (OSError, ValueError, KeyError):
+            message = f"{message}\n\n{describe_results(PROJECT_ROOT / args.results, args.model)}".strip()
+        except (OSError, ValueError, KeyError, TypeError):
             pass  # The alert matters more than its summary
     outcome = send(args.title, message or args.title)
     if outcome is None:

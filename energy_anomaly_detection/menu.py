@@ -659,7 +659,7 @@ def resume_run() -> int:
     if email and code != 130:
         ending = "finished" if code == 0 else "did not finish"
         notify.send(f"{run.config['model']}: {run.config['window_size']}h {ending}",
-                    f"Results: {short_path(run.folder)}", email)
+                    f"{notify.describe_run(run.folder, run.config)}\n\n{notify.HOW_TO_OPEN}", email)
     return code
 
 
@@ -721,8 +721,8 @@ def add_model() -> int:
 
 
 def read_scores(run: SavedRun) -> dict[str, float | None]:
-    """Average the saved scores over finished buildings."""
-    summaries = read_summaries(run)
+    """Average the saved scores over finished buildings where the model was called."""
+    summaries = notify.scored_buildings(run.folder)
 
     def mean(key: str) -> float | None:
         values = [summary[key] for summary in summaries if summary.get(key) is not None]
@@ -926,7 +926,7 @@ def set_up_sender(address: str) -> bool:
 
 def send_test(address: str) -> bool:
     with console.status("Sending a test email"):
-        outcome = notify.send("Test alert", "Alerts from your experiments will look like this.", address)
+        outcome = notify.send("Test alert", "Email alerts work. When a model finishes, the email lists its scores and the results folder.", address)
     console.print(f"[green]✓[/green] Test email sent to {address}" if outcome == "sent"
                   else f"[red]✗ Test email not sent:[/red] {outcome}")
     return outcome == "sent"

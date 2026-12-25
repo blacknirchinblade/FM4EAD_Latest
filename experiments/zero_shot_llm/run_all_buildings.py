@@ -2793,7 +2793,8 @@ def main():
                 warned = True
                 logger.warning(f"{errors} of {calls} model answers failed so far")
                 notify.send(f"{args.model}: many failed answers at {window_size}h",
-                            f"{errors} of {calls} answers failed or could not be read. The run is still going.")
+                            f"{errors} of {calls} answers failed or could not be read. The run is still going.\n\n"
+                            f"Folder: {experiment_dir.resolve()}")
 
             # Update building progress with result
             f1_str = f"F1 {building_log.overall_f1:.3f}" if building_log.windows_processed else "no anomalies"
