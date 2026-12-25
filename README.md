@@ -9,6 +9,7 @@ Research code for evaluating LLM based anomaly detection on building energy time
 ## Setup
 
 Install [uv](https://docs.astral.sh/uv/getting-started/installation/) and run commands through the startup script. It creates or updates the project environment from the committed lockfile before dispatching a command.
+The project selects Python 3.13 (`.python-version`) and supports Python 3.10 through 3.13. Python 3.14 is currently excluded because its runtime aborts while loading the bundled YAML prompts.
 
 ```bash
 ./start.sh setup
