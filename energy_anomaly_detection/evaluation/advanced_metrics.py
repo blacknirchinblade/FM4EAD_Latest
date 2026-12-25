@@ -23,8 +23,7 @@ __affiliation__ = "Edge Intelligence Lab, IISc"
 import numpy as np
 from typing import List, Sequence, Dict, Any, Optional, Tuple
 from sklearn.metrics import (
-    precision_recall_curve, 
-    auc, 
+    average_precision_score,
     roc_auc_score,
     f1_score,
     precision_score,
@@ -41,8 +40,8 @@ def compute_auc_pr(y_true: Sequence[int], y_pred: Sequence[int]) -> float:
     """
     Compute Area Under Precision-Recall Curve.
     
-    For binary predictions (not probabilities), this approximates AUC-PR
-    using the single operating point.
+    Uses average precision. Binary predictions give two thresholds: the
+    predicted points, then every point.
     
     Args:
         y_true: Ground truth labels (0 or 1)
@@ -61,13 +60,7 @@ def compute_auc_pr(y_true: Sequence[int], y_pred: Sequence[int]) -> float:
         if len(np.unique(y_true)) < 2:
             return 1.0 if np.sum(y_true) == 0 and np.sum(y_pred) == 0 else 0.0
         
-        # For binary predictions, compute precision and recall
-        precision = precision_score(y_true, y_pred, zero_division=0)
-        recall = recall_score(y_true, y_pred, zero_division=0)
-        
-        # Approximate AUC-PR as the area of the rectangle formed by P and R
-        # This is a simplified version for binary predictions
-        return precision * recall if (precision + recall) > 0 else 0.0
+        return float(average_precision_score(y_true, y_pred))
         
     except Exception as e:
         logger.warning(f"Error computing AUC-PR: {e}")
@@ -162,63 +155,63 @@ def _extend_positive_range(label: np.ndarray, window: int) -> np.ndarray:
     return label
 
 
-def _compute_existence_reward(ranges: List[Tuple[int, int]], preds: np.ndarray) -> float:
-    """
-    Compute existence reward: fraction of anomaly segments with at least one detection.
-    """
-    if len(ranges) == 0:
-        return 0.0
-    
-    score = 0
-    for start, end in ranges:
-        if np.any(preds[start:end + 1]):
-            score += 1
-    return score / len(ranges)
+def _merge_tolerance_segments(ranges: List[Tuple[int, int]], window: int) -> List[Tuple[int, int]]:
+    """Widen each anomaly segment by half the window and join segments that then touch."""
+    half = window // 2
+    merged = [[ranges[0][0] - half, ranges[0][1] + half]]
+    for start, end in ranges[1:]:
+        if merged[-1][1] < start - half:
+            merged.append([start - half, end + half])
+        else:
+            merged[-1][1] = end + half
+    return [(max(start, 0), end) for start, end in merged]
 
 
-def _compute_range_tpr_fpr_precision(
-    labels_extended: np.ndarray, 
-    preds: np.ndarray, 
-    P: int, 
-    ranges: List[Tuple[int, int]]
+def _compute_range_point(
+    y_true: np.ndarray, labels_extended: np.ndarray, preds: np.ndarray, segments: List[Tuple[int, int]]
 ) -> Tuple[float, float, float]:
     """
-    Compute Range-based TPR, FPR, and Precision.
-    
-    Based on TSB-UAD benchmark TPR_FPR_RangeAUC function.
-    
-    Args:
-        labels_extended: Extended labels (with window expansion)
-        preds: Binary predictions
-        P: Original number of anomaly points
-        ranges: List of anomaly segment ranges
-        
-    Returns:
-        Tuple of (TPR_Range, FPR_Range, Precision_Range)
+    Compute range-based TPR, FPR and precision at one threshold.
+
+    Follows RangeAUC_volume in the TSB-AD benchmark: tolerance hours count as
+    positives only where they were predicted, and recall is scaled by the share
+    of segments with at least one detection.
     """
-    product = labels_extended * preds
-    TP = np.sum(product)
-    
-    # Adjusted P for TPR calculation (matches official TSB-AD implementation)
-    # P_new = average of original positives and extended positives
-    P_new = (P + np.sum(labels_extended >= 0.5)) / 2
-    recall = min(TP / P_new, 1) if P_new > 0 else 0.0
-    
-    # Existence reward: fraction of segments detected
-    existence_ratio = _compute_existence_reward(ranges, preds)
-    
-    # Range-based TPR combines recall with existence
-    TPR_Range = recall * existence_ratio
-    
-    # FPR calculation
-    FP = np.sum(preds) - TP
-    N_new = len(labels_extended) - P_new
-    FPR_Range = FP / N_new if N_new > 0 else 0.0
-    
-    # Precision
-    Precision_Range = TP / np.sum(preds) if np.sum(preds) > 0 else 0.0
-    
-    return TPR_Range, FPR_Range, Precision_Range
+    predicted = preds.sum()
+    if predicted == 0:
+        return 0.0, 0.0, 0.0
+    TP = float(np.dot(labels_extended, preds))
+    tolerance_credit = TP - float(np.dot(y_true, preds))
+    P_new = y_true.sum() + tolerance_credit / 2
+    detected = sum(preds[start:end + 1].any() for start, end in segments)
+    tpr = min(TP / P_new, 1.0) * detected / len(segments)
+    negatives = len(preds) - P_new
+    fpr = (predicted - TP) / negatives if negatives > 0 else 0.0
+    return tpr, fpr, TP / predicted
+
+
+def _compute_vus(y_true: np.ndarray, y_pred: np.ndarray, window_size: Optional[int]) -> Tuple[float, float]:
+    """
+    Return (VUS-ROC, VUS-PR) for binary predictions.
+
+    Binary predictions have two thresholds: the predicted hours, then every hour.
+    Each window's curve passes through both points, and the areas are averaged
+    over windows 0 to window_size.
+    """
+    ranges = _range_convers(y_true)
+    if window_size is None:
+        window_size = max(2, len(y_true) // 10)
+
+    everything = np.ones(len(y_true), dtype=int)
+    roc_areas, pr_areas = [], []
+    for window in range(window_size + 1):
+        labels_extended = _extend_positive_range(y_true, window)
+        segments = _merge_tolerance_segments(ranges, window)
+        tpr, fpr, precision = _compute_range_point(y_true, labels_extended, y_pred, segments)
+        tpr_all, fpr_all, precision_all = _compute_range_point(y_true, labels_extended, everything, segments)
+        roc_areas.append(np.trapezoid([0, tpr, tpr_all, 1], [0, fpr, fpr_all, 1]))
+        pr_areas.append(tpr * precision + (tpr_all - tpr) * precision_all)
+    return float(np.mean(roc_areas)), float(np.mean(pr_areas))
 
 
 def compute_vus_pr(y_true: Sequence[int], y_pred: Sequence[int], window_size: Optional[int] = None) -> float:
@@ -254,33 +247,7 @@ def compute_vus_pr(y_true: Sequence[int], y_pred: Sequence[int], window_size: Op
         if P == 0:
             return np.nan
         
-        # Get anomaly segment ranges
-        ranges = _range_convers(y_true)
-        if len(ranges) == 0:
-            return 0.0
-        
-        # Set window size (typically 10% of sequence length)
-        if window_size is None:
-            window_size = max(2, len(y_true) // 10)
-        
-        # Compute Range-AP at each window level
-        ap_values = []
-        
-        for window in range(window_size + 1):
-            # Extend labels by current window
-            labels_extended = _extend_positive_range(y_true, window)
-            
-            # Compute Range-based precision for binary prediction
-            _, _, precision = _compute_range_tpr_fpr_precision(
-                labels_extended, y_pred, P, ranges
-            )
-            
-            # For binary predictions, Range-AP ≈ precision (single threshold)
-            ap_values.append(precision)
-        
-        # VUS-PR is average Range-AP across all window levels
-        vus_pr = np.mean(ap_values)
-        return float(vus_pr)
+        return _compute_vus(y_true, y_pred, window_size)[1]
         
     except Exception as e:
         logger.warning(f"Error computing VUS-PR: {e}")
@@ -320,36 +287,7 @@ def compute_vus_roc(y_true: Sequence[int], y_pred: Sequence[int], window_size: O
         if P == 0:
             return np.nan
         
-        # Get anomaly segment ranges
-        ranges = _range_convers(y_true)
-        if len(ranges) == 0:
-            return 0.5
-        
-        # Set window size (typically 10% of sequence length)
-        if window_size is None:
-            window_size = max(2, len(y_true) // 10)
-        
-        # Compute Range-AUC at each window level
-        auc_values = []
-        
-        for window in range(window_size + 1):
-            # Extend labels by current window
-            labels_extended = _extend_positive_range(y_true, window)
-            
-            # Compute Range-based TPR and FPR for binary prediction
-            tpr, fpr, _ = _compute_range_tpr_fpr_precision(
-                labels_extended, y_pred, P, ranges
-            )
-            
-            # For binary predictions with single threshold, Range-AUC ≈ 
-            # area of trapezoid from (0,0) to (fpr,tpr) to (1,1)
-            # Simplified: we use (TPR + (1-FPR)) / 2 as the operating point quality
-            range_auc = (tpr + (1 - fpr)) / 2
-            auc_values.append(range_auc)
-        
-        # VUS-ROC is average Range-AUC across all window levels
-        vus_roc = np.mean(auc_values)
-        return float(vus_roc)
+        return _compute_vus(y_true, y_pred, window_size)[0]
         
     except Exception as e:
         logger.warning(f"Error computing VUS-ROC: {e}")

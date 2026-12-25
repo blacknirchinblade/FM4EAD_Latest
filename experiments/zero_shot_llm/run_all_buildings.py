@@ -2193,12 +2193,15 @@ def generate_robustness_recommendations_json(building_results: List[BuildingLog]
 
 # RESUME SUPPORT
 
+# Raise this when a metric definition changes, so one experiment never mixes definitions
+METRICS_VERSION = 2
+
 # Settings that change results; an experiment is resumed only when all of them match.
 RESUME_KEYS = (
     'provider', 'model', 'window_size', 'stride', 'features', 'prompt_technique',
     'prompt_profile', 'thinking_mode', 'explanation_needed', 'num_few_shot',
     'reasoning_variant', 'include_explanation', 'max_windows', 'data_path', 'time_range',
-    'normal_windows',
+    'normal_windows', 'metrics_version',
 )
 
 
@@ -2476,6 +2479,7 @@ def main():
         'smart_selection': True,  # Always ON
         'normal_windows': args.normal_windows,
         'normal_window_seed': NORMAL_WINDOW_SEED,
+        'metrics_version': METRICS_VERSION,
         'f1_calculation': 'building_wise',
         'max_windows': args.max_windows,
         'max_buildings': args.max_buildings,
