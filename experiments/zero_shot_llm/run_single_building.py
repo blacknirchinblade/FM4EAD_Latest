@@ -65,6 +65,7 @@ from energy_anomaly_detection.utils.enhanced_experiment_logger import (
 from energy_anomaly_detection.data.feature_registry import (
     FeatureRegistry, PromptRegistry, print_available_options
 )
+from energy_anomaly_detection.evaluation.advanced_metrics import compute_range_f_score
 
 
 # SUPPORTED PROVIDERS
@@ -412,6 +413,9 @@ def process_window(window: pd.DataFrame, window_index: int, building_id: int,
         window_log.predictions = true_labels  # Pass through (use true labels as predictions)
         window_log.predicted_anomaly_count = 0
         window_log.predicted_anomaly_ratio = 0.0
+        window_log.range_precision = 1.0
+        window_log.range_recall = 1.0
+        window_log.range_f_score = 1.0
         window_log.processing_time_seconds = time.time() - start_time
         
         # Note: Metrics left as 0.0, will be calculated at building level
@@ -633,6 +637,10 @@ def process_window(window: pd.DataFrame, window_index: int, building_id: int,
         )
     
     window_log.processing_time_seconds = time.time() - start_time
+    range_metrics = compute_range_f_score(window_log.true_labels, window_log.predictions or [])
+    window_log.range_precision = range_metrics["range_precision"]
+    window_log.range_recall = range_metrics["range_recall"]
+    window_log.range_f_score = range_metrics["range_f_score"]
     return window_log
 
 
@@ -840,6 +848,10 @@ def process_building(building_id: int, building_data: pd.DataFrame,
     building_log.overall_precision = precision_score(all_true_labels, all_predictions, zero_division=0)
     building_log.overall_recall = recall_score(all_true_labels, all_predictions, zero_division=0)
     building_log.overall_accuracy = accuracy_score(all_true_labels, all_predictions)
+    overall_range_metrics = compute_range_f_score(all_true_labels, all_predictions)
+    building_log.overall_range_precision = overall_range_metrics["range_precision"]
+    building_log.overall_range_recall = overall_range_metrics["range_recall"]
+    building_log.overall_range_f_score = overall_range_metrics["range_f_score"]
     
     # NEW v2.1: Calculate LLM-only metrics from processed windows only
     llm_true_labels = []
@@ -848,12 +860,18 @@ def process_building(building_id: int, building_data: pd.DataFrame,
     processed_window_precisions = []
     processed_window_recalls = []
     processed_window_accuracies = []
+    processed_window_range_precisions = []
+    processed_window_range_recalls = []
+    processed_window_range_f_scores = []
     
     for wl in window_logs:
         if not wl.was_skipped and wl.predictions:
             # Accumulate labels only from LLM-processed windows
             llm_true_labels.extend(wl.true_labels)
             llm_predictions.extend(wl.predictions)
+            processed_window_range_precisions.append(wl.range_precision)
+            processed_window_range_recalls.append(wl.range_recall)
+            processed_window_range_f_scores.append(wl.range_f_score)
             # Collect per-window metrics for averaging
             if wl.f1_score > 0 or wl.true_anomaly_count > 0:
                 processed_window_f1s.append(wl.f1_score)
@@ -874,6 +892,10 @@ def process_building(building_id: int, building_data: pd.DataFrame,
         building_log.avg_window_precision = np.mean(processed_window_precisions)
         building_log.avg_window_recall = np.mean(processed_window_recalls)
         building_log.avg_window_accuracy = np.mean(processed_window_accuracies)
+    if processed_window_range_f_scores:
+        building_log.llm_processed_range_precision = np.mean(processed_window_range_precisions)
+        building_log.llm_processed_range_recall = np.mean(processed_window_range_recalls)
+        building_log.llm_processed_range_f_score = np.mean(processed_window_range_f_scores)
     
     # Calculate weighted average F1 across ALL windows (including skipped)
     all_window_f1s = [wl.f1_score if not wl.was_skipped else 1.0 for wl in window_logs]
@@ -927,6 +949,9 @@ def process_building(building_id: int, building_data: pd.DataFrame,
     metrics_table.add_row("Precision (Overall)", f"{building_log.overall_precision:.4f}")
     metrics_table.add_row("Recall (Overall)", f"{building_log.overall_recall:.4f}")
     metrics_table.add_row("Accuracy (Overall)", f"{building_log.overall_accuracy:.4f}")
+    metrics_table.add_row("Range Precision (Overall)", f"{building_log.overall_range_precision:.4f}")
+    metrics_table.add_row("Range Recall (Overall)", f"{building_log.overall_range_recall:.4f}")
+    metrics_table.add_row("Range F1 (Overall)", f"{building_log.overall_range_f_score:.4f}")
     console.print(metrics_table)
     
     # NEW v2.1: LLM-only metrics table
@@ -937,6 +962,9 @@ def process_building(building_id: int, building_data: pd.DataFrame,
     llm_metrics_table.add_row("Precision (LLM Only)", f"{building_log.llm_processed_precision:.4f}")
     llm_metrics_table.add_row("Recall (LLM Only)", f"{building_log.llm_processed_recall:.4f}")
     llm_metrics_table.add_row("Accuracy (LLM Only)", f"{building_log.llm_processed_accuracy:.4f}")
+    llm_metrics_table.add_row("Range Precision (LLM Only)", f"{building_log.llm_processed_range_precision:.4f}")
+    llm_metrics_table.add_row("Range Recall (LLM Only)", f"{building_log.llm_processed_range_recall:.4f}")
+    llm_metrics_table.add_row("Range F1 (LLM Only)", f"{building_log.llm_processed_range_f_score:.4f}")
     llm_metrics_table.add_row("─" * 30, "─" * 10)
     llm_metrics_table.add_row("Avg Window F1 (Processed)", f"{building_log.avg_window_f1_processed:.4f}")
     llm_metrics_table.add_row("Avg Window F1 (All)", f"{building_log.avg_window_f1_all:.4f}")

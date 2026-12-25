@@ -365,13 +365,16 @@ def compute_range_f_score(
     Compute Range-based Precision, Recall, and F-score.
     
     Range-based metrics consider contiguous anomaly segments rather than
-    individual points. A predicted segment that overlaps with a true
-    segment is considered a (partial) match.
+    individual points. Each predicted range contributes the mean of an
+    existence reward and its fraction of points overlapping true ranges;
+    each true range is scored analogously against predicted ranges. Positions
+    are weighted uniformly and no cardinality penalty is applied.
     
     Args:
         y_true: Ground truth labels
         y_pred: Predicted labels
-        alpha: Weight for combining overlap and cardinality (0 to 1)
+        alpha: Weight of the existence reward (0 to 1). The remaining weight
+            is assigned to the overlap fraction.
         
     Returns:
         Dict with 'range_precision', 'range_recall', 'range_f_score'
@@ -438,7 +441,7 @@ def _compute_range_precision(
     pred_ranges: List[Tuple[int, int]],
     alpha: float
 ) -> float:
-    """Compute range-based precision."""
+    """Compute range precision with existence reward and flat overlap reward."""
     if len(pred_ranges) == 0:
         return 1.0
     
@@ -454,8 +457,9 @@ def _compute_range_precision(
             if overlap_start <= overlap_end:
                 overlap += overlap_end - overlap_start + 1
         
-        # Score based on overlap ratio
-        total_score += overlap / pred_len if pred_len > 0 else 0
+        existence_reward = 1.0 if overlap > 0 else 0.0
+        overlap_reward = overlap / pred_len if pred_len > 0 else 0.0
+        total_score += alpha * existence_reward + (1 - alpha) * overlap_reward
     
     return total_score / len(pred_ranges)
 
@@ -465,7 +469,7 @@ def _compute_range_recall(
     pred_ranges: List[Tuple[int, int]],
     alpha: float
 ) -> float:
-    """Compute range-based recall."""
+    """Compute range recall with existence reward and flat overlap reward."""
     if len(true_ranges) == 0:
         return 1.0
     
@@ -481,8 +485,9 @@ def _compute_range_recall(
             if overlap_start <= overlap_end:
                 overlap += overlap_end - overlap_start + 1
         
-        # Score based on overlap ratio
-        total_score += overlap / true_len if true_len > 0 else 0
+        existence_reward = 1.0 if overlap > 0 else 0.0
+        overlap_reward = overlap / true_len if true_len > 0 else 0.0
+        total_score += alpha * existence_reward + (1 - alpha) * overlap_reward
     
     return total_score / len(true_ranges)
 
