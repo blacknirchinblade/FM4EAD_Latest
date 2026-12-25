@@ -226,7 +226,13 @@ def main(argv: Sequence[str] | None = None) -> int:
     if not script.is_file():
         error_console.print(f"[bold red]Workflow script is missing:[/bold red] {script.relative_to(PROJECT_ROOT)}")
         return 2
-    return _run([sys.executable, str(script), *args], debug=debug, watch=key == "experiment run")
+    watch = key == "experiment run" and not {"-h", "--help"} & set(args)
+    if watch:
+        try:
+            cpu_guard.before_run()
+        except KeyboardInterrupt:
+            return 130
+    return _run([sys.executable, str(script), *args], debug=debug, watch=watch)
 
 
 if __name__ == "__main__":

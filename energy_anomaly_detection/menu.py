@@ -750,7 +750,7 @@ def run_experiment(settings: Settings | None = None) -> int:
         elif answer := confirm_run(settings, counts, known):
             from energy_anomaly_detection import cleanup, computer_check
 
-            if not cleanup.prepare_start(settings) or not computer_check.before_start(settings):
+            if not cleanup.prepare_start(settings) or not computer_check.before_start():
                 continue
             save_settings(settings)
             return try_one_building(settings) if answer == "trial" else start_runs(settings)
@@ -971,10 +971,14 @@ def resume_run() -> int:
         console.print("None of these can be continued now.")
         return 0
     run = _select("Continue which run?", [*choices, Choice("Back", "back")])
+    if run != "last" and not isinstance(run, SavedRun):
+        return 0
+    from energy_anomaly_detection import computer_check
+
+    if not computer_check.before_start():
+        return 0
     if run == "last":
         return start_runs(stopped[0])
-    if not isinstance(run, SavedRun):
-        return 0
     command = resume_command(run)
     console.print(shlex.join(command), style="dim", highlight=False, markup=False, soft_wrap=True)
     email = load_settings().email

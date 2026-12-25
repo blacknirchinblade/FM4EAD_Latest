@@ -43,7 +43,7 @@ def project(tmp_path, monkeypatch):
     monkeypatch.setattr(menu.notify, "ENV_FILE", tmp_path / ".env")
     monkeypatch.delenv("ALERT_EMAIL", raising=False)
     monkeypatch.setattr(gpus, "list_gpus", lambda: [])
-    monkeypatch.setattr(computer_check, "before_start", lambda settings: True)
+    monkeypatch.setattr(computer_check, "before_start", lambda: True)
     monkeypatch.setattr(result_check, "check_results", lambda runs: [])
     monkeypatch.delenv("TMUX", raising=False)  # Never touch the windows of a real session
     monkeypatch.setattr(menu, "_run", lambda command, env=None: calls.append((command, env)) or 0)
