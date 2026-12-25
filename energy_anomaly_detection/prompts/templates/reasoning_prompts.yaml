@@ -111,7 +111,6 @@ reasoning_universal:
     Statistics:
     - Range: [{min_reading:.1f}, {max_reading:.1f}] kWh
     - Median: {median_reading:.1f} kWh | Std Dev: {std_reading:.1f} kWh
-    - Building historical anomaly rate: {building_anomaly_rate:.2%}
     
     Indexed Readings (index: kWh):
     {indexed_readings}
@@ -156,7 +155,6 @@ reasoning_universal:
     - max_reading
     - median_reading
     - std_reading
-    - building_anomaly_rate
     
   optional_fields:
     - feature_context

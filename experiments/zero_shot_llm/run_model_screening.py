@@ -368,7 +368,6 @@ def run_model_screening(
                         selected_categories=selected_categories,
                         window_size=window_size,
                         feature_data=feature_data,
-                        building_anomaly_ratio=window['anomaly_ratio'],
                         prompt_technique=prompt_technique.value,
                         num_few_shot=num_few_shot,  # Few-shot examples from YAML
                         reasoning_variant=reasoning_variant  # Reasoning prompt variant

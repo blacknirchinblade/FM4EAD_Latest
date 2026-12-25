@@ -900,15 +900,12 @@ def process_window(window: pd.DataFrame, window_index: int, building_id: int,
             else:
                 flat_features[k] = v
         
-        building_anomaly_ratio = window['anomaly'].mean()
-        
         prompt = prompt_builder.build_prompt(
             building_id=building_id,
             meter_readings=meter_readings,
             selected_categories=feature_categories,
             window_size=len(window),
             feature_data=flat_features,
-            building_anomaly_ratio=building_anomaly_ratio,
             prompt_technique=prompt_technique,
             num_few_shot=num_few_shot,
             include_explanation=explanation_needed,
