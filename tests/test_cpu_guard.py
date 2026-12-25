@@ -6,7 +6,6 @@ __affiliation__ = "Edge Intelligence Lab, IISc"
 import os
 import subprocess
 import sys
-import time
 from collections import Counter
 from pathlib import Path
 
@@ -161,34 +160,28 @@ def test_the_menu_tests_first_and_can_limit_ollama(computer, project, keys, monk
     computer.answers[8] = "CPU 8 crashed"
     keys(ENTER)
     assert BEFORE_START() and not commands and computer.tries[0]
+    assert os.environ[cpu_guard.TESTED]
     computer.tries.clear()
-    assert BEFORE_START() and not computer.tries  # Neither tested nor asked again
-    cpu_guard.save_state(time=time.time() - 7200, ollama_declined=None)
+    assert BEFORE_START() and computer.tries[0]  # Tested again, but not asked again
+    computer.tries.clear()
+    cpu_guard.save_state(ollama_declined=None)
     keys(DOWN + ENTER)
     assert BEFORE_START() and commands == ["0-7,10-15"] and computer.tries[0]
 
 
-def test_every_run_is_preceded_by_a_test(computer, capfd):
-    now = time.time()
-    for state, fast, other in (({}, 30, 6), ({"full": now - 7200, "time": now - 7200}, 12, 1),
-                               ({"full": now - 7200, "time": now - 60}, 0, 0), ({"full": now - 90000, "time": now - 60}, 30, 6)):
+def test_every_start_gets_the_full_test(computer, monkeypatch, capfd):
+    for _ in range(2):  # Also directly after another start
         computer.tries.clear()
-        cpu_guard.save_state(**{"full": 0, "time": 0, **state})
         BEFORE_RUN()
-        together = 4 if fast else 0  # Twice for each of the two numbers
-        assert (computer.tries[8] + computer.tries[9], computer.tries[0] + computer.tries[1]) == (fast + together, other + together)
-        assert cpu_guard.test_due() is None
-    computer.answers[8] = lambda number: "CPU 8 crashed" if number == 5 else "same"
+        assert (computer.tries[8] + computer.tries[9], computer.tries[0] + computer.tries[1]) == (34, 10)
     computer.tries.clear()
-    cpu_guard.save_state(time=0)
+    monkeypatch.setenv(cpu_guard.TESTED, "1")  # Another run of the same start
+    BEFORE_RUN()
+    assert not computer.tries
+    monkeypatch.delenv(cpu_guard.TESTED)
+    computer.answers[8] = lambda number: "CPU 8 crashed" if number == 14 else "same"
     BEFORE_RUN()
     assert computer.allowed == set(range(16)) - {8, 9} and "not used: CPUs 8-9" in capfd.readouterr().out
-
-
-def test_errors_everywhere_are_tested_again_before_the_next_run(computer):
-    computer.answers = {cpu: f"CPU {cpu} crashed" for cpu in range(16)}
-    BEFORE_RUN()
-    assert cpu_guard.test_due()
 
 
 def test_the_test_comes_before_the_experiment(monkeypatch):

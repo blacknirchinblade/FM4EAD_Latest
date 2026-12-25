@@ -5,6 +5,7 @@ from __future__ import annotations
 __author__ = "Ganesh"
 __affiliation__ = "Edge Intelligence Lab, IISc"
 
+import os
 import subprocess
 
 from questionary import Choice
@@ -17,13 +18,13 @@ REPAIR = ("  In the BIOS, turn off overclocking and XMP or EXPO, choose the Inte
           "  and install the latest BIOS. If errors remain, the CPU or memory needs to be replaced.")
 
 
-def run_check(quick: bool = False) -> bool:
+def run_check() -> bool:
     """Test the CPU, show the outcome and return whether enough good cores remain."""
     if any(run.running for run in menu.all_runs()):
         console.print("[yellow]An experiment is running, so the test may slow it down.[/yellow]")
     console.print(f"[dim]This computer has {cpu_guard.describe_cpus()}.[/dim]", highlight=False)
     with console.status("Testing the CPU") as status:
-        bad, enough = cpu_guard.check(status.update, quick)
+        bad, enough = cpu_guard.check(status.update)
     if not enough:
         console.print("[red]✗ Many CPU cores gave errors[/red], so this is probably not a single core.\n"
                       f"{REPAIR}\n  A damaged installation is also possible: ./start.sh setup")
@@ -76,24 +77,21 @@ def _set_ollama(cpus: str) -> None:
 
 
 def before_start() -> bool:
-    """Test the CPU when needed and avoid faulty cores. Returns whether to start."""
+    """Test the CPU before every start and avoid faulty cores. Returns whether to start."""
     from energy_anomaly_detection import cleanup
 
-    due = cpu_guard.test_due()
-    if not due:
-        if bad := cpu_guard.apply_limit():
-            show_limit(bad)
-    else:
-        console.print("Finding weak CPU cores before the experiment starts, "
-                      f"about {'40 seconds' if due == 'quick' else '2 minutes'}. Ctrl+C goes back.")
-        try:
-            enough = run_check(due == "quick")
-        except KeyboardInterrupt:
-            console.print("[yellow]Not started, because the CPU test did not finish.[/yellow]")
-            return False
-        if not enough and not cleanup.ask_yes_no("Start anyway?", "Crashed runs start again, but results can be wrong.",
-                                                 "Recommended. Repair the computer first."):
-            return False
+    if os.environ.get("ENERGY_ALL_CPUS"):
+        return True
+    console.print("Finding weak CPU cores before the experiment starts, about 2 minutes. Ctrl+C goes back.")
+    try:
+        enough = run_check()
+    except KeyboardInterrupt:
+        console.print("[yellow]Not started, because the CPU test did not finish.[/yellow]")
+        return False
+    if not enough and not cleanup.ask_yes_no("Start anyway?", "Crashed runs start again, but results can be wrong.",
+                                             "Recommended. Repair the computer first."):
+        return False
+    os.environ[cpu_guard.TESTED] = "1"  # The runs of this start are not tested again
     if cpu_guard.bad_cpus():
         limit_ollama()
     return True

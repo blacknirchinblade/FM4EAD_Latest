@@ -82,10 +82,8 @@ GPUs. Models on single GPUs use a context length of 32,768 tokens unless
 
 A faulty CPU or memory can crash a run or, worse, save a wrong number without an error.
 
-- **Before every run**, the CPU cores are tested, however the run is started. The full
-  test takes about 2 minutes and is done once a day; in between, a short test of about
-  40 seconds is done unless the last one is less than an hour old. The fastest cores are
-  tested most, because weak cores mostly fail at top speed.
+- **Every time you start or continue a run**, all CPU cores are tested, which takes about
+  2 minutes. The fastest cores are tested most, because weak cores mostly fail at top speed.
   It also reads the last 30 days of the system log for Python crashes on one core.
 - **Faulty cores are not used any more.** This covers the menu, its experiments and the
   private Ollama servers. For the Ollama system service, the menu asks for `sudo`.
