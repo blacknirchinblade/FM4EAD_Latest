@@ -62,6 +62,7 @@ METER_MODELS=("${ALL_MODELS[@]}")
 METER_WINDOWS="24 48 72"
 METER_MAX_BUILDINGS=""
 METER_THINKING="both"
+METER_NORMAL_WINDOWS="off"
 
 FAILED_RUNS=()
 
@@ -338,7 +339,7 @@ run_exp6_meter_index() {
     log_section "Experiment 6: meter-only prompt, all buildings"
 
     for model in "${METER_MODELS[@]}"; do
-        if ! ui_run_logged "$MAIN_LOG" env THINKING="$METER_THINKING" \
+        if ! ui_run_logged "$MAIN_LOG" env THINKING="$METER_THINKING" NORMAL_WINDOWS="$METER_NORMAL_WINDOWS" \
                 "$PROJECT_ROOT/experiments/zero_shot_llm/run_all_buildings.sh" \
                 "$model" "$METER_WINDOWS" ${METER_MAX_BUILDINGS:+"$METER_MAX_BUILDINGS"}; then
             log_file_only "Failed: experiment 6, $model"
@@ -372,6 +373,7 @@ Options for experiment 6
   --windows "24 48"    Window sizes in hours (default: 24 48 72)
   --max-buildings N    First N buildings only (default: all)
   --thinking MODE      off, on, or both (default: both)
+  --normal-windows N   Also test normal windows: 10 per building, 10%, or all (default: off)
 
 Example
   run_comprehensive_experiments.sh --exp6 --models "qwen3.8:latest gemma4:12b" --max-buildings 2
@@ -396,6 +398,7 @@ main() {
             --windows) METER_WINDOWS="$2"; shift 2 ;;
             --max-buildings) METER_MAX_BUILDINGS="$2"; shift 2 ;;
             --thinking) METER_THINKING="$2"; shift 2 ;;
+            --normal-windows) METER_NORMAL_WINDOWS="$2"; shift 2 ;;
             -h|--help) usage; exit 0 ;;
             *) ui_fail "Unknown option: $1 (see --help)"; exit 2 ;;
         esac

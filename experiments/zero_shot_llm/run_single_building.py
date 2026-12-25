@@ -465,9 +465,6 @@ def process_window(window: pd.DataFrame, window_index: int, building_id: int,
             else:
                 flat_features[k] = v
         
-        # Calculate building anomaly ratio for context
-        building_anomaly_ratio = window['anomaly'].mean()
-        
         # Build prompt using dynamic technique selection
         # Uses modular YAML prompts with few-shot examples and reasoning variants
         prompt = prompt_builder.build_prompt(
@@ -476,7 +473,6 @@ def process_window(window: pd.DataFrame, window_index: int, building_id: int,
             selected_categories=feature_categories,
             window_size=len(window),
             feature_data=flat_features,
-            building_anomaly_ratio=building_anomaly_ratio,
             prompt_technique=prompt_technique,
             num_few_shot=num_few_shot,  # Few-shot examples from YAML
             include_explanation=explanation_needed,  # Request explanations in output

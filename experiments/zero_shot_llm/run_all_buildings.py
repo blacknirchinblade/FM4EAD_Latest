@@ -35,6 +35,7 @@ __affiliation__ = "Edge Intelligence Lab, IISc"
 
 import sys
 import gc
+import random
 import fcntl
 import argparse
 import time
@@ -125,6 +126,7 @@ EVALUATION_METRIC_FIELDS = {
     'llm_processed_range_precision', 'llm_processed_range_recall', 'llm_processed_range_f_score',
     'avg_window_f1_processed', 'avg_window_f1_all',
     'avg_window_precision', 'avg_window_recall', 'avg_window_accuracy',
+    'false_alarm_rate', 'estimated_precision', 'estimated_f1',
     'specificity', 'false_positive_rate', 'false_negative_rate',
     'roc_auc', 'avg_precision'
 }
@@ -603,6 +605,7 @@ NO LIMITS APPLIED:
                     'prompt_technique': window_log.prompt_technique,
                     'prompt_profile': window_log.prompt_profile,
                     'thinking_mode': window_log.thinking_mode,
+                    'normal_sample': window_log.normal_sample,
                     'num_few_shot': window_log.num_few_shot,
                     'feature_categories': ','.join(window_log.feature_categories) if window_log.feature_categories else ''
                 })
@@ -693,6 +696,73 @@ def get_building_windows(building_data: pd.DataFrame, window_size: int,
     return windows
 
 
+# Fixed so every model, prompt, and thinking mode is tested on the same normal windows
+NORMAL_WINDOW_SEED = 42
+
+
+def parse_normal_windows(value: str) -> str:
+    """Validate a --normal-windows value: off, all, a percentage, or a count per building"""
+    text = value.strip().lower()
+    if text in ('off', '0', '0%'):
+        return 'off'
+    if text in ('all', '100%'):
+        return 'all'
+    try:
+        if text.endswith('%'):
+            percent = float(text[:-1])
+            if 0 < percent < 100:
+                return f"{percent:g}%"
+        elif int(text) > 0:
+            return str(int(text))
+    except ValueError:
+        pass
+    raise argparse.ArgumentTypeError(
+        f"{value!r} is not valid; use off, a percentage such as 10%, a number per building such as 20, or all"
+    )
+
+
+def select_normal_windows(windows: List[pd.DataFrame], setting: str, building_id: int) -> set:
+    """Pick the windows without labeled anomalies to send to the model.
+
+    A larger setting always includes the windows chosen by a smaller one.
+    """
+    normal = [index for index, window in enumerate(windows) if window['anomaly'].sum() == 0]
+    if setting == 'off' or not normal:
+        return set()
+    if setting == 'all':
+        return set(normal)
+    if setting.endswith('%'):
+        count = max(1, round(len(normal) * float(setting[:-1]) / 100))
+    else:
+        count = int(setting)
+    random.Random(f"{NORMAL_WINDOW_SEED}:{int(building_id)}").shuffle(normal)
+    return set(normal[:count])
+
+
+def add_false_alarm_metrics(building_log: BuildingLog, window_logs: List[WindowLog]) -> None:
+    """Summarize sampled normal windows and estimate scores as if all had been tested"""
+    building_log.normal_windows_total = sum(1 for wl in window_logs if wl.true_anomaly_count == 0)
+    tested = [wl for wl in window_logs if wl.normal_sample and wl.success]
+    building_log.normal_windows_tested = len(tested)
+    if not tested:
+        return
+
+    flagged_points = [sum(wl.predictions) for wl in tested]
+    building_log.normal_windows_flagged = sum(1 for points in flagged_points if points)
+    building_log.normal_false_positives = sum(flagged_points)
+    building_log.false_alarm_rate = building_log.normal_windows_flagged / len(tested)
+
+    true_positives = building_log.true_positives
+    estimated_false_positives = (
+        building_log.false_positives
+        + building_log.normal_false_positives * building_log.normal_windows_total / len(tested)
+    )
+    flagged = true_positives + estimated_false_positives
+    building_log.estimated_precision = true_positives / flagged if flagged else 0.0
+    denominator = 2 * true_positives + estimated_false_positives + building_log.false_negatives
+    building_log.estimated_f1 = 2 * true_positives / denominator if denominator else 0.0
+
+
 def has_anomalies(window: pd.DataFrame) -> bool:
     """Check if window contains any anomalies"""
     return window['anomaly'].sum() > 0
@@ -731,7 +801,8 @@ def process_window(window: pd.DataFrame, window_index: int, building_id: int,
                    explanation_needed: bool = True,
                    num_few_shot: int = 0,
                    reasoning_variant: str = 'universal',
-                   prompt_profile: str = 'standard') -> tuple:
+                   prompt_profile: str = 'standard',
+                   test_normal: bool = False) -> tuple:
     """Process a single window - SMART SELECTION ALWAYS ON, FULL DATA
     
     Args:
@@ -749,6 +820,7 @@ def process_window(window: pd.DataFrame, window_index: int, building_id: int,
         num_few_shot: Number of few-shot examples to include (0=zero-shot)
         reasoning_variant: Reasoning variant for reasoning models (universal/compact/structured)
         prompt_profile: Versioned prompt profile (standard/meter_indices_v1)
+        test_normal: Send the window to the model even if it has no labeled anomalies
     """
     start_time = time.time()
     
@@ -782,8 +854,10 @@ def process_window(window: pd.DataFrame, window_index: int, building_id: int,
     window_log.num_few_shot = num_few_shot
     window_log.feature_categories = feature_categories if feature_categories else []
     
-    # Smart selection: ALWAYS ON - skip if no anomalies
-    if true_anomaly_count == 0:
+    window_log.normal_sample = test_normal and true_anomaly_count == 0
+
+    # Smart selection: skip windows without anomalies unless sampled for false alarms
+    if true_anomaly_count == 0 and not test_normal:
         window_log.was_skipped = True
         window_log.skip_reason = "no_anomalies"
         window_log.predictions = [0] * len(true_labels)
@@ -826,15 +900,12 @@ def process_window(window: pd.DataFrame, window_index: int, building_id: int,
             else:
                 flat_features[k] = v
         
-        building_anomaly_ratio = window['anomaly'].mean()
-        
         prompt = prompt_builder.build_prompt(
             building_id=building_id,
             meter_readings=meter_readings,
             selected_categories=feature_categories,
             window_size=len(window),
             feature_data=flat_features,
-            building_anomaly_ratio=building_anomaly_ratio,
             prompt_technique=prompt_technique,
             num_few_shot=num_few_shot,
             include_explanation=explanation_needed,
@@ -868,6 +939,8 @@ def process_window(window: pd.DataFrame, window_index: int, building_id: int,
             temperature=current_temperature
         )
         
+        window_log.retry_count = response.get('retry_count', 0)
+
         if response['success']:
             parsing_result = model.parse_response_robust(
                 response_content=response['content'],
@@ -879,6 +952,7 @@ def process_window(window: pd.DataFrame, window_index: int, building_id: int,
             retry_attempted = False
             if not parsing_result.success or (parsing_result.predictions and len(parsing_result.predictions) != len(true_labels)):
                 retry_attempted = True
+                window_log.retry_count += 1
                 if parsing_result.error_feedback:
                     logger.warning(f"  Misalignment detected (Building {building_id}, Window {window_index}). Retrying with error feedback...")
                     
@@ -900,9 +974,12 @@ def process_window(window: pd.DataFrame, window_index: int, building_id: int,
                         # Log retry response
                         llm_log.raw_response = retry_response.get('content', '')
                         llm_log.thinking = retry_response.get('thinking', '')
-                        llm_log.inference_time = retry_response.get('inference_time', 0)
-                        llm_log.completion_tokens = retry_response.get('completion_tokens', 0)
-                        logger.info(f" Retry successful for Building {building_id}, Window {window_index}")
+                        llm_log.inference_time += retry_response.get('inference_time', 0)
+                        llm_log.prompt_tokens += retry_response.get('prompt_tokens', 0)
+                        llm_log.completion_tokens += retry_response.get('completion_tokens', 0)
+                        llm_log.total_tokens += retry_response.get('total_tokens', 0)
+                        outcome = "successful" if parsing_result.success else "failed"
+                        logger.info(f" Retry {outcome} for Building {building_id}, Window {window_index}")
             
             # Track if response was misaligned
             is_misaligned = False
@@ -1044,7 +1121,7 @@ def process_window_parallel(args: Tuple) -> Tuple:
     (window, window_index, building_id, model, prompt_builder, 
      feature_categories, prompt_technique, window_size, building_logger,
      logger, explanation_needed, num_few_shot, reasoning_variant,
-     prompt_profile) = args
+     prompt_profile, test_normal) = args
     
     window_log, is_misaligned, misalignment_log = process_window(
         window=window,
@@ -1060,7 +1137,8 @@ def process_window_parallel(args: Tuple) -> Tuple:
         explanation_needed=explanation_needed,
         num_few_shot=num_few_shot,
         reasoning_variant=reasoning_variant,
-        prompt_profile=prompt_profile
+        prompt_profile=prompt_profile,
+        test_normal=test_normal
     )
     
     return (window_index, window_log, is_misaligned, misalignment_log)
@@ -1080,6 +1158,7 @@ def process_windows_parallel(
     num_few_shot: int = 0,
     reasoning_variant: str = 'universal',
     prompt_profile: str = 'standard',
+    normal_windows: Optional[set] = None,
     max_parallel: int = 6,
     max_retries: int = 3,
     retry_delay: float = 2.0,
@@ -1107,6 +1186,7 @@ def process_windows_parallel(
         num_few_shot: Number of few-shot examples
         reasoning_variant: Reasoning variant
         prompt_profile: Versioned prompt profile
+        normal_windows: Indices of windows without anomalies to test anyway
         max_parallel: Maximum parallel requests (default: 6)
         max_retries: Maximum retries for failed windows (default: 3)
         retry_delay: Base delay for retries in seconds (default: 2.0)
@@ -1119,6 +1199,7 @@ def process_windows_parallel(
         console = Console()
     
     total_windows = len(windows)
+    normal_windows = normal_windows or set()
     results = [None] * total_windows  # Pre-allocate results list
     failed_indices = []
     
@@ -1126,7 +1207,7 @@ def process_windows_parallel(
     window_args = []
     for idx, window in enumerate(windows):
         # Skip windows with no anomalies (smart selection)
-        if window['anomaly'].sum() == 0:
+        if window['anomaly'].sum() == 0 and idx not in normal_windows:
             # Create a skipped window log directly
             window_log = WindowLog(
                 building_id=building_id,
@@ -1159,7 +1240,7 @@ def process_windows_parallel(
                 window, idx, building_id, model, prompt_builder,
                 feature_categories, prompt_technique, window_size, building_logger,
                 logger, explanation_needed, num_few_shot, reasoning_variant,
-                prompt_profile
+                prompt_profile, idx in normal_windows
             ))
     
     windows_to_process = len(window_args)
@@ -1204,9 +1285,24 @@ def process_windows_parallel(
                     logger.error(f"Window {window_idx} failed with exception: {e}")
                     batch_failed.append(window_idx)
                     # Create error result
+                    failed_window = windows[window_idx]
                     error_log = WindowLog(
                         building_id=building_id,
                         window_index=window_idx,
+                        timestamp_start=pd.Timestamp(failed_window['timestamp'].iloc[0]).isoformat(),
+                        timestamp_end=pd.Timestamp(failed_window['timestamp'].iloc[-1]).isoformat(),
+                        window_size_hours=window_size,
+                        total_points=len(failed_window),
+                        timestamps=[pd.Timestamp(ts).isoformat() for ts in failed_window['timestamp']],
+                        true_labels=failed_window['anomaly'].tolist(),
+                        true_anomaly_count=int(failed_window['anomaly'].sum()),
+                        true_anomaly_ratio=float(failed_window['anomaly'].mean()),
+                        predictions=[0] * len(failed_window),
+                        llm_model=model.model_name,
+                        prompt_technique=prompt_technique,
+                        prompt_profile=prompt_profile,
+                        thinking_mode=getattr(model, 'thinking', 'default'),
+                        normal_sample=window_idx in normal_windows,
                         success=False,
                         error_message=str(e)
                     )
@@ -1272,6 +1368,7 @@ def process_building(building_id: int, building_data: pd.DataFrame,
                     api_sleep: float = 0.0,
                     time_range: str = 'all',
                     parallel_windows: int = 1,
+                    normal_windows: str = 'off',
                     console: Optional[Console] = None) -> BuildingLog:
     """Process entire building with building-specific logging - NO LIMITS
     
@@ -1315,6 +1412,7 @@ def process_building(building_id: int, building_data: pd.DataFrame,
         windows = windows[:max_windows]
     
     total_windows = len(windows)
+    normal_sample = select_normal_windows(windows, normal_windows, building_id)
     
     # Save building config
     building_config = {
@@ -1329,6 +1427,8 @@ def process_building(building_id: int, building_data: pd.DataFrame,
         'thinking_mode': getattr(model, 'thinking', 'default'),
         'explanation_needed': explanation_needed,  # Track explanation mode
         'smart_selection': True,  # ALWAYS ON
+        'normal_windows': normal_windows,
+        'normal_windows_selected': sorted(normal_sample),
         'no_limits': True,  # NO TRUNCATION, NO PRECISION LIMITS
         'time_range': time_range,  # NEW: Time range filter
         'total_records': len(building_data),
@@ -1380,6 +1480,7 @@ def process_building(building_id: int, building_data: pd.DataFrame,
             num_few_shot=num_few_shot,
             reasoning_variant=reasoning_variant,
             prompt_profile=prompt_profile,
+            normal_windows=normal_sample,
             max_parallel=parallel_windows,
             max_retries=3,
             retry_delay=2.0,
@@ -1410,8 +1511,12 @@ def process_building(building_id: int, building_data: pd.DataFrame,
             else:
                 building_log.windows_processed += 1
             
+            # Sampled normal windows are scored separately, so the main metrics do not depend on the sample
             all_true_labels.extend(window_log.true_labels or [])
-            all_predictions.extend(window_log.predictions or [0] * (window_log.total_points or 0))
+            if window_log.normal_sample:
+                all_predictions.extend([0] * len(window_log.true_labels or []))
+            else:
+                all_predictions.extend(window_log.predictions or [0] * (window_log.total_points or 0))
             
             building_log.total_prompt_tokens += window_log.prompt_tokens or 0
             building_log.total_completion_tokens += window_log.completion_tokens or 0
@@ -1443,7 +1548,8 @@ def process_building(building_id: int, building_data: pd.DataFrame,
                 explanation_needed=explanation_needed,
                 num_few_shot=num_few_shot,
                 reasoning_variant=reasoning_variant,
-                prompt_profile=prompt_profile
+                prompt_profile=prompt_profile,
+                test_normal=idx in normal_sample
             )
             
             # Sleep between API requests to avoid rate limiting (only if not skipped)
@@ -1479,8 +1585,12 @@ def process_building(building_id: int, building_data: pd.DataFrame,
                             pass
                     window_progress_callback(idx + 1, total_windows, f"F1={f1_so_far}")
             
+            # Sampled normal windows are scored separately, so the main metrics do not depend on the sample
             all_true_labels.extend(window_log.true_labels)
-            all_predictions.extend(window_log.predictions or [0] * window_log.total_points)
+            if window_log.normal_sample:
+                all_predictions.extend([0] * window_log.total_points)
+            else:
+                all_predictions.extend(window_log.predictions or [0] * window_log.total_points)
             
             building_log.total_prompt_tokens += window_log.prompt_tokens
             building_log.total_completion_tokens += window_log.completion_tokens
@@ -1546,7 +1656,7 @@ def process_building(building_id: int, building_data: pd.DataFrame,
         processed_window_accuracies = []
         
         for wl in building_logger.window_logs:
-            if not wl.was_skipped and wl.predictions:
+            if not wl.was_skipped and not wl.normal_sample and wl.predictions:
                 # Accumulate labels only from LLM-processed windows
                 llm_true_labels.extend(wl.true_labels)
                 llm_predictions.extend(wl.predictions)
@@ -1597,7 +1707,7 @@ def process_building(building_id: int, building_data: pd.DataFrame,
             building_log.avg_window_accuracy = np.mean(processed_window_accuracies)
         
         # Calculate weighted average F1 across ALL windows (including skipped)
-        all_window_f1s = [wl.f1_score if not wl.was_skipped else 1.0 for wl in building_logger.window_logs]
+        all_window_f1s = [1.0 if wl.was_skipped or wl.normal_sample else wl.f1_score for wl in building_logger.window_logs]
         # For skipped windows, F1=1.0 (perfect match since true=pred=all zeros)
         building_log.avg_window_f1_all = np.mean(all_window_f1s) if all_window_f1s else 0.0
         
@@ -1612,6 +1722,8 @@ def process_building(building_id: int, building_data: pd.DataFrame,
             building_log.false_negatives = int(cm[1, 0])
             building_log.true_positives = int(cm[1, 1])
     
+    add_false_alarm_metrics(building_log, building_logger.window_logs)
+
     building_log.avg_time_per_window = (
         building_log.total_processing_time / building_log.windows_processed 
         if building_log.windows_processed > 0 else 0
@@ -1653,6 +1765,14 @@ def export_building_metrics_csv(building_results: List[BuildingLog], output_path
             'windows_processed': bldg.windows_processed,
             'windows_skipped': bldg.windows_skipped,
             'total_llm_calls': bldg.total_llm_calls,  # NEW v2.1
+            # False alarms on sampled normal windows (blank when none were tested)
+            'normal_windows_total': bldg.normal_windows_total,
+            'normal_windows_tested': bldg.normal_windows_tested,
+            'normal_windows_flagged': bldg.normal_windows_flagged,
+            'normal_false_positives': bldg.normal_false_positives,
+            'false_alarm_rate': format_metric_value(bldg.false_alarm_rate, 'false_alarm_rate'),
+            'estimated_precision': format_metric_value(bldg.estimated_precision, 'estimated_precision'),
+            'estimated_f1': format_metric_value(bldg.estimated_f1, 'estimated_f1'),
             # Standard metrics (all predictions including passthrough)
             'f1_score': format_metric_value(bldg.overall_f1, 'f1_score'),
             'precision': format_metric_value(bldg.overall_precision, 'precision'),
@@ -2073,11 +2193,15 @@ def generate_robustness_recommendations_json(building_results: List[BuildingLog]
 
 # RESUME SUPPORT
 
+# Raise this when a metric definition changes, so one experiment never mixes definitions
+METRICS_VERSION = 2
+
 # Settings that change results; an experiment is resumed only when all of them match.
 RESUME_KEYS = (
     'provider', 'model', 'window_size', 'stride', 'features', 'prompt_technique',
     'prompt_profile', 'thinking_mode', 'explanation_needed', 'num_few_shot',
     'reasoning_variant', 'include_explanation', 'max_windows', 'data_path', 'time_range',
+    'normal_windows', 'metrics_version',
 )
 
 
@@ -2086,7 +2210,8 @@ def find_resumable_experiment(output_dir: Path, config: Dict[str, Any]) -> Optio
     matches = []
     for config_path in output_dir.glob('*/experiment_config.json'):
         try:
-            saved = json.loads(config_path.read_text())
+            # Experiments saved before this option existed did not test normal windows
+            saved = {'normal_windows': 'off', **json.loads(config_path.read_text())}
         except (OSError, json.JSONDecodeError):
             continue
         saved_filter = saved.get('temporal_filter', {})
@@ -2117,6 +2242,18 @@ def set_aside_unfinished_building(experiment_dir: Path, building_id: int) -> Non
         interrupted_dir.mkdir(exist_ok=True)
         stamp = datetime.now().strftime('%Y%m%d_%H%M%S_%f')
         building_dir.rename(interrupted_dir / f"building_{building_id}_{stamp}")
+
+
+def resolve_thinking_mode(model_name: str, requested: str) -> str:
+    """Return the requested mode, or the only mode the model has when it lacks that one."""
+    if requested == "default":
+        return requested
+    supported = get_thinking_modes(model_name)
+    if requested in supported:
+        return requested
+    Console().print(f"[yellow]{model_name} has no thinking {requested} mode; "
+                    f"running with thinking {supported[0]}.[/yellow]")
+    return supported[0]
 
 
 def run_thinking_modes(model_name: str, cli_args: List[str]) -> int:
@@ -2238,6 +2375,9 @@ def main():
                        help='Output directory')
     parser.add_argument('--clean', action='store_true',
                        help='Clean previous results before running')
+    parser.add_argument('--normal-windows', type=parse_normal_windows, default='off', metavar='AMOUNT',
+                       help='Also test windows without labeled anomalies, to measure false alarms: a percentage '
+                            'per building (10%%), a number per building (20), or all. Default: off.')
     parser.add_argument('--verbose', action='store_true',
                        help='Show per-window details in the terminal. They are always saved to the log file.')
     parser.add_argument('--resume', action='store_true',
@@ -2299,6 +2439,11 @@ def main():
         if args.clean:
             parser.error('--thinking both cannot be combined with --clean; the second run would delete the first')
         sys.exit(run_thinking_modes(args.model, sys.argv[1:]))
+    if args.provider == 'ollama':
+        if not ensure_ollama_ready(args.model):
+            sys.exit(1)
+        # Resolve the mode before naming the experiment, so results carry the mode that really ran
+        args.thinking = resolve_thinking_mode(args.model, args.thinking)
 
     if args.window_size in WINDOW_SIZES:
         window_size = WINDOW_SIZES[args.window_size]
@@ -2311,8 +2456,9 @@ def main():
     # Replace problematic characters in model name for directory names
     model_name_safe = args.model.replace(':', '_').replace('/', '_').replace('\\', '_')
     profile_suffix = "" if args.prompt_profile == "standard" else f"_{args.prompt_profile}"
+    normal_suffix = "" if args.normal_windows == 'off' else f"_normal_{args.normal_windows.replace('%', 'pct')}"
     thinking_suffix = "" if args.thinking == "default" else f"_thinking_{args.thinking}"
-    experiment_name = f"all_buildings_{model_name_safe}_{window_size}h_{feature_str}{profile_suffix}{thinking_suffix}_{timestamp}"
+    experiment_name = f"all_buildings_{model_name_safe}_{window_size}h_{feature_str}{profile_suffix}{thinking_suffix}{normal_suffix}_{timestamp}"
     
     # Master config
     config = {
@@ -2331,6 +2477,9 @@ def main():
         'reasoning_variant': args.reasoning_variant,
         'include_explanation': args.include_explanation,
         'smart_selection': True,  # Always ON
+        'normal_windows': args.normal_windows,
+        'normal_window_seed': NORMAL_WINDOW_SEED,
+        'metrics_version': METRICS_VERSION,
         'f1_calculation': 'building_wise',
         'max_windows': args.max_windows,
         'max_buildings': args.max_buildings,
@@ -2400,6 +2549,9 @@ def main():
     settings.add_row("Explanations", 'on' if args.explanation_needed else 'off')
     if args.thinking != 'default':
         settings.add_row("Thinking", args.thinking)
+    if args.normal_windows != 'off':
+        amount = args.normal_windows + (' per building' if args.normal_windows != 'all' else '')
+        settings.add_row("Normal windows", f"{amount}, to measure false alarms")
     if args.num_few_shot:
         settings.add_row("Few-shot", f"{args.num_few_shot} examples")
     if args.api_sleep:
@@ -2415,16 +2567,7 @@ def main():
     logger.info(f"Experiment: {experiment_name} ({run_status})")
     logger.info(f"Settings: {json.dumps(config)}")
     
-    # Setup provider (Ollama requires special handling)
-    if args.provider == 'ollama':
-        if not ensure_ollama_ready(args.model):
-            sys.exit(1)
-        if args.thinking != 'default':
-            supported = get_thinking_modes(args.model)
-            if args.thinking not in supported:
-                console.print(f"[red]{args.model} does not support thinking {args.thinking}; supported: {', '.join(supported)}[/red]")
-                sys.exit(1)
-    else:
+    if args.provider != 'ollama':
         console.print(f"[green]✓[/green] Using the {args.provider} API")
     
     config_path = experiment_dir / "experiment_config.json"
@@ -2591,6 +2734,7 @@ def main():
                 api_sleep=args.api_sleep,
                 time_range=args.time_range,
                 parallel_windows=args.parallel_windows,
+                normal_windows=args.normal_windows,
                 console=console
             )
             
@@ -2641,7 +2785,24 @@ def main():
                 f"{np.mean([getattr(b, f'llm_processed_{metric}') for b in successful]):.4f}",
             )
         console.print(results)
-        console.print("[dim]Windows without labeled anomalies are skipped, so false alarms there are not measured.[/dim]")
+        tested_buildings = [b for b in successful if b.normal_windows_tested]
+        if tested_buildings:
+            tested = sum(b.normal_windows_tested for b in tested_buildings)
+            flagged = sum(b.normal_windows_flagged for b in tested_buildings)
+            false_alarms = Table(title="False alarms on normal windows", title_justify="left", title_style="bold",
+                                 box=box.SIMPLE_HEAD, header_style="dim")
+            false_alarms.add_column("Measure")
+            false_alarms.add_column("Value", justify="right")
+            false_alarms.add_row("Normal windows tested", f"{tested:,}")
+            false_alarms.add_row("Windows with a false alarm", f"{flagged:,} ({flagged / tested:.1%})")
+            false_alarms.add_row("Estimated precision", f"{np.mean([b.estimated_precision for b in tested_buildings]):.4f}")
+            false_alarms.add_row("Estimated F1", f"{np.mean([b.estimated_f1 for b in tested_buildings]):.4f}")
+            console.print(false_alarms)
+            console.print("[dim]The scores in the first table leave these windows out. The estimates scale the "
+                          "sample to every normal window.[/dim]")
+        elif args.normal_windows == 'off':
+            console.print("[dim]Windows without labeled anomalies are skipped, so false alarms there are not "
+                          "measured. Use --normal-windows to test some.[/dim]")
     else:
         console.print("[yellow]No window contained an anomaly, so the model was not called.[/yellow]")
 

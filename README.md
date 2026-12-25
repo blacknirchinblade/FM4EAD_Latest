@@ -60,8 +60,18 @@ The single-building runner keeps per-window parsing details and full model respo
 ./scripts/run_comprehensive_experiments.sh --help         # All experiments and options
 ```
 
-Edit `scripts/models.sh` to change the models. Repeat a command to continue an
-interrupted experiment.
+Edit `scripts/models.sh` to change the models. The list fits a GPU with 32 GB and
+needs about 250 GB of disk. Each model is checked for thinking support: a model
+with both modes runs twice, and a model with one mode runs once in that mode.
+Repeat a command to continue an interrupted experiment.
+
+### Metric definitions
+
+AUC-PR is average precision. VUS-PR and VUS-ROC follow the TSB-AD benchmark for
+binary predictions. Results saved before metrics version 2 (see
+`metrics_version` in `experiment_config.json`) used precision times recall for
+AUC-PR and precision alone for VUS-PR, so compare those two only after
+recalculating them. F1, precision, recall and accuracy did not change.
 
 ## Project layout
 

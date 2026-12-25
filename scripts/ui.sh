@@ -11,7 +11,7 @@ fi
 
 ui_title() { printf '\n%s%s%s\n' "$UI_BOLD$UI_CYAN" "$1" "$UI_RESET"; }
 ui_step()  { printf '\n%s%s%s\n' "$UI_BOLD" "$1" "$UI_RESET"; }
-ui_field() { printf '  %s%-14s%s %s\n' "$UI_DIM" "$1" "$UI_RESET" "$2"; }
+ui_field() { printf '  %s%-15s%s %s\n' "$UI_DIM" "$1" "$UI_RESET" "$2"; }
 ui_note()  { printf '  %s%s%s\n' "$UI_DIM" "$1" "$UI_RESET"; }
 ui_ok()    { printf '%s✓%s %s\n' "$UI_GREEN" "$UI_RESET" "$1"; }
 ui_fail()  { printf '%s✗%s %s\n' "$UI_RED" "$UI_RESET" "$1" >&2; }

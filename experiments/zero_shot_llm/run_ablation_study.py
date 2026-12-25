@@ -725,14 +725,12 @@ def process_building(args: Tuple) -> Optional[Dict]:
                     flat_features[k] = v
             
             # Build prompt
-            building_anomaly_ratio = building_data['anomaly'].mean()
             prompt = prompt_builder.build_prompt(
                 building_id=building_id,
                 meter_readings=meter_readings,
                 selected_categories=selected_features,
                 window_size=len(meter_readings),
                 feature_data=flat_features,
-                building_anomaly_ratio=building_anomaly_ratio,
                 prompt_technique=prompt_technique,
                 num_few_shot=num_few_shot,  # Few-shot examples from YAML
                 reasoning_variant=reasoning_variant  # Reasoning prompt variant

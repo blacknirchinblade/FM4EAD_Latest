@@ -20,6 +20,8 @@ Examples
   run_all_buildings.sh gemma4:12b                   Another model
   run_all_buildings.sh gemma4:12b "24 48" 2         Chosen windows, first 2 buildings
   THINKING=off run_all_buildings.sh gemma4:12b      One thinking mode: off, on, or both (default)
+  NORMAL_WINDOWS=10 run_all_buildings.sh            Also test 10 normal windows per building
+                                                    (or 10%, or all; default: off)
 
 Run the same command again to continue after an interruption.
 For every runner option: ./start.sh experiment run -- --help
@@ -39,6 +41,7 @@ MODEL="${1:-qwen3.8:latest}"
 read -r -a WINDOWS <<< "${2:-24 48 72}"
 MAX_BUILDINGS="${3:-}"
 THINKING="${THINKING:-both}"
+NORMAL_WINDOWS="${NORMAL_WINDOWS:-off}"
 OUTPUT_ROOT="${OUTPUT_ROOT:-results/meter_indices_v1_explanations}"
 
 ui_title "Meter-only prompt on all buildings"
@@ -46,6 +49,7 @@ ui_field "Model" "$MODEL"
 ui_field "Windows" "${WINDOWS[*]} hours"
 ui_field "Buildings" "${MAX_BUILDINGS:-all}"
 ui_field "Thinking" "$THINKING"
+ui_field "Normal windows" "$NORMAL_WINDOWS"
 ui_field "Results" "${OUTPUT_ROOT}/"
 
 failed=()
@@ -55,7 +59,7 @@ for i in "${!WINDOWS[@]}"; do
     command=("${PROJECT_ROOT}/start.sh" experiment run --
         --model "$MODEL" --provider ollama --window-size "$window"
         --features none --prompt-technique base --prompt-profile meter_indices_v1
-        --explanation-needed --thinking "$THINKING" --api-sleep 0 --resume
+        --explanation-needed --thinking "$THINKING" --normal-windows "$NORMAL_WINDOWS" --api-sleep 0 --resume
         --output-dir "${OUTPUT_ROOT}/ws${window}")
     [[ -z "$MAX_BUILDINGS" ]] || command+=(--max-buildings "$MAX_BUILDINGS")
     "${command[@]}" || failed+=("${window}h")

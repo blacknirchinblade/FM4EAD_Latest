@@ -28,7 +28,7 @@ def sandbox(tmp_path):
     def run(script, *arguments):
         calls = tmp_path / "calls"
         calls.unlink(missing_ok=True)
-        environment = {k: v for k, v in os.environ.items() if k not in ("THINKING", "OUTPUT_ROOT")}
+        environment = {k: v for k, v in os.environ.items() if k not in ("THINKING", "OUTPUT_ROOT", "NORMAL_WINDOWS")}
         result = subprocess.run(["bash", str(tmp_path / script), *arguments], cwd=tmp_path,
                                 env=environment, capture_output=True, text=True, timeout=60)
         return result.returncode, calls.read_text().splitlines() if calls.exists() else []
@@ -51,6 +51,7 @@ def test_all_buildings_script_runs_three_windows_in_both_modes(sandbox):
     for call in calls:
         assert "--prompt-profile meter_indices_v1" in call
         assert "--thinking both" in call
+        assert "--normal-windows off" in call
         assert "--resume" in call
         assert "--max-buildings" not in call
 
@@ -72,3 +73,11 @@ def test_model_check_fails_without_readable_answers(sandbox):
     code, calls = sandbox("scripts/test_all_models.sh", "good")
     assert len(calls) == 1
     assert code == 1
+
+
+def test_suite_passes_the_normal_window_amount(sandbox):
+    code, calls = sandbox("scripts/run_comprehensive_experiments.sh", "--exp6", "--models", "good",
+                          "--normal-windows", "10%")
+    assert code == 0
+    assert len(calls) == 3
+    assert all("--normal-windows 10%" in call for call in calls)

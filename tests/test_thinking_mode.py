@@ -101,3 +101,14 @@ def test_unsafe_combinations_are_rejected(arguments, message, tmp_path):
     )
     assert result.returncode == 2
     assert message in result.stderr
+
+
+@pytest.mark.parametrize("requested, supported, used", [
+    ("default", [], "default"),
+    ("on", ["off", "on"], "on"),
+    ("on", ["off"], "off"),
+    ("off", ["on"], "on"),
+])
+def test_missing_mode_falls_back_to_the_supported_one(runner, monkeypatch, requested, supported, used):
+    monkeypatch.setattr(runner, "get_thinking_modes", lambda model: supported)
+    assert runner.resolve_thinking_mode("m", requested) == used

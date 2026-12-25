@@ -70,6 +70,7 @@ class WindowLog:
     llm_model: str = ""
     was_skipped: bool = False  # True if window had no anomalies and was passed through
     skip_reason: str = ""  # "no_anomalies" or empty
+    normal_sample: bool = False  # Window without labeled anomalies, sent to measure false alarms
     
     # Prompt configuration
     prompt_technique: str = ""
@@ -126,6 +127,16 @@ class BuildingLog:
     windows_misaligned: int = 0  # NEW: Track misaligned windows
     skip_reason_counts: Dict[str, int] = field(default_factory=dict)
     
+    # False alarms on sampled windows without labeled anomalies. Kept apart from the
+    # metrics below, which score unsampled and sampled normal windows as all normal.
+    normal_windows_total: int = 0
+    normal_windows_tested: int = 0  # Answered and readable
+    normal_windows_flagged: int = 0  # Tested windows with at least one false alarm
+    normal_false_positives: int = 0  # Points flagged in tested windows
+    false_alarm_rate: Optional[float] = None  # Flagged / tested windows
+    estimated_precision: Optional[float] = None  # Sample scaled to every normal window
+    estimated_f1: Optional[float] = None
+
     # Aggregated metrics (overall including skipped)
     overall_f1: float = 0.0
     overall_precision: float = 0.0
