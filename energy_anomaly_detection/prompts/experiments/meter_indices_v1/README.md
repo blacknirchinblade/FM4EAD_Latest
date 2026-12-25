@@ -88,9 +88,31 @@ matches, a new experiment starts. A run started with `--max-buildings 2` can be
 extended by repeating the command without that option. If Ollama stops during a
 run, the affected building is not saved as complete and the run exits with an error.
 
-Without `--resume`, each run creates a new timestamped folder. Windows without
-labeled anomalies are skipped and scored as all normal, so false alarms in those
-windows are not measured. Use the imputed
+Without `--resume`, each run creates a new timestamped folder.
+
+### False alarms on normal windows
+
+By default, windows without labeled anomalies are skipped and scored as all normal,
+so false alarms in them are not measured. `--normal-windows` also sends a sample of
+them to the model:
+
+- `--normal-windows 10%`: 10% of the normal windows in each building
+- `--normal-windows 20`: 20 normal windows in each building
+- `--normal-windows all`: every normal window
+
+The sample depends only on the building and window size, so every model and thinking
+mode sees the same windows. The usual scores leave these windows out and stay
+comparable with runs that did not test them. `all_buildings_metrics.csv` adds
+`false_alarm_rate` (tested windows with at least one flagged point),
+`estimated_precision`, and `estimated_f1`, which scale the sampled false alarms to
+all normal windows in the building. With `all`, they are exact when every answer was
+readable. In `predictions_detailed.csv`, sampled windows have `normal_sample` set to
+`True`.
+
+With the scripts, use `NORMAL_WINDOWS=10 run_all_buildings.sh` or
+`run_comprehensive_experiments.sh --exp6 --normal-windows 10`.
+
+Use the imputed
 `data/final/train_features_cleaned.csv`; missing readings in raw LEAD data would
 appear as `nan` in the prompt.
 
