@@ -69,7 +69,7 @@ for i in "${!WINDOWS[@]}"; do
     [[ -z "$MAX_BUILDINGS" ]] || command+=(--max-buildings "$MAX_BUILDINGS")
     [[ -z "$BUILDINGS" ]] || command+=(--buildings "$BUILDINGS")
     code=0
-    "${command[@]}" || code=$?
+    RUN_POSITION="${RUN_POSITION:+$RUN_POSITION, }window size $((i + 1)) of ${#WINDOWS[@]}" "${command[@]}" || code=$?
     if (( code == 130 )); then
         ui_note "Stopped. Finished buildings are saved; run the same command again to continue."
         exit 130

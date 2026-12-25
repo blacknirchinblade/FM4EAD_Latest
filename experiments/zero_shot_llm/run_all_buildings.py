@@ -64,7 +64,6 @@ from tqdm import tqdm
 from rich import box
 from rich.console import Console
 from rich.table import Table
-from rich.progress import Progress, SpinnerColumn, TextColumn, BarColumn, TaskProgressColumn
 from rich.live import Live
 from rich.logging import RichHandler
 from rich.panel import Panel
@@ -95,6 +94,7 @@ from energy_anomaly_detection.data.feature_registry import (
 )
 # Import advanced metrics
 from energy_anomaly_detection.utils import notify
+from energy_anomaly_detection.utils.run_screen import RunScreen
 from energy_anomaly_detection.utils.time_left import TimeLeft, anomalous_windows, normal_sample_size
 from energy_anomaly_detection.evaluation.advanced_metrics import (
     METRICS_VERSION, compute_auc_pr, compute_auc_roc, compute_vus_pr, compute_vus_roc,
@@ -2578,8 +2578,11 @@ def main():
     if args.time_range != 'all':
         settings.add_row("Time range", f"{args.time_range} windows only")
     settings.add_row("Results", str(output_dir))
-    console.print(Panel(settings, title="[bold]All-building anomaly detection[/bold]", title_align="left",
-                        border_style="cyan", padding=(1, 2)))
+    if console.is_terminal:  # The live view shows the rest
+        console.print(f"[bold]{args.model}[/bold], {window_size}h, thinking {args.thinking}: {run_status.lower()}")
+    else:
+        console.print(Panel(settings, title="[bold]All-building anomaly detection[/bold]", title_align="left",
+                            border_style="cyan", padding=(1, 2)))
 
     logger.info(f"Experiment: {experiment_name} ({run_status})")
     logger.info(f"Settings: {json.dumps(config)}")
@@ -2691,41 +2694,18 @@ def main():
     planned = plan_calls(df, remaining, window_size, args.stride or window_size, args.max_windows, args.normal_windows)
     time_left = TimeLeft(round(sum(calls[-1] for calls in planned.values() if len(calls))))
 
-    console.print()
-    with Progress(
-        SpinnerColumn(),
-        TextColumn("[progress.description]{task.description}"),
-        BarColumn(bar_width=30),
-        TextColumn("[progress.percentage]{task.percentage:>3.0f}%"),
-        TextColumn("•"),
-        TextColumn("[cyan]{task.completed}/{task.total}[/cyan]"),
-        TextColumn("•"),
-        TextColumn("[yellow]{task.fields[status]}[/yellow]"),
-        TextColumn("[dim]{task.fields[time_left]}[/dim]"),
-        console=console,
-        transient=False,
-        refresh_per_second=2
-    ) as progress:
-        # Building-level task
-        building_task = progress.add_task(
-            f"[bold green]Buildings[/bold green]", 
-            total=total_buildings,
-            status="Starting...",
-            time_left=""
-        )
-        
-        # Window-level task (will be reset for each building)
-        window_task = progress.add_task(
-            "[dim]Windows[/dim]",
-            total=100,
-            status="Waiting...",
-            time_left="",
-            visible=False
-        )
-        
+    def scores_so_far() -> Dict[str, Any]:
+        scored = [b.overall_f1 for b in building_results if b.windows_processed]
+        return {
+            'mean_f1': float(np.mean(scored)) if scored else None,
+            'answers': sum(b.total_llm_calls for b in building_results),
+            'failed': sum(b.total_errors for b in building_results),
+        }
+
+    with RunScreen(console, experiment_dir, model=args.model, window_size=window_size, thinking=args.thinking,
+                   total=total_buildings, done=total_buildings - len(remaining), **scores_so_far()) as screen:
         for building_idx, building_id in enumerate(all_buildings):
             if int(building_id) in completed_buildings:
-                progress.update(building_task, advance=1, status="Already complete")
                 continue
             set_aside_unfinished_building(experiment_dir, building_id)
 
@@ -2736,22 +2716,13 @@ def main():
             if args.max_windows:
                 estimated_windows = min(estimated_windows, args.max_windows)
             
-            # Update building progress
-            progress.update(
-                building_task, 
-                description=f"[bold]Building {building_id}[/bold]",
-                status=f"{estimated_windows} windows"
-            )
-            
-            # Reset and show window progress
-            progress.update(window_task, completed=0, total=estimated_windows, visible=True, status="Processing...")
+            screen.update(building=int(building_id), window_index=0, windows=estimated_windows)
             
             # Create callback for window progress (only used in sequential mode)
             def window_callback(idx, total, status):
-                progress.update(window_task, completed=idx, total=total, status=status)
                 calls = planned.get(int(building_id), ())
                 done = calls[min(idx, len(calls)) - 1] if idx and len(calls) else 0
-                progress.update(building_task, time_left=time_left.text(done))
+                screen.update(window_index=int(idx), windows=int(total), time_left=time_left.text(done))
             
             building_log = process_building(
                 building_id=building_id,
@@ -2780,7 +2751,7 @@ def main():
             # Requests to a stopped server fail as all-normal predictions, so do not keep them
             if args.provider == 'ollama' and building_log.total_errors and not check_ollama_running():
                 set_aside_unfinished_building(experiment_dir, building_id)
-                progress.stop()
+                screen.stop()
                 logger.error(f"Ollama stopped during building {building_id}. Run the same command with --resume to continue.")
                 sys.exit(1)
 
@@ -2796,19 +2767,14 @@ def main():
                             f"{errors} of {calls} answers failed or could not be read. The run is still going.\n\n"
                             f"Folder: {experiment_dir.resolve()}")
 
-            # Update building progress with result
-            f1_str = f"F1 {building_log.overall_f1:.3f}" if building_log.windows_processed else "no anomalies"
-            if building_log.total_errors:
-                f1_str += f", {building_log.total_errors} failed windows"
-            progress.update(
-                building_task, 
-                advance=1,
-                status=f"last: {f1_str}",
-                time_left=time_left.text() if building_id != all_buildings[-1] else ""
+            scored = bool(building_log.windows_processed)
+            screen.update(
+                done=screen.state['done'] + 1,
+                latest={'building': int(building_id), 'f1': float(building_log.overall_f1) if scored else None,
+                        'precision': float(building_log.overall_precision), 'recall': float(building_log.overall_recall)},
+                time_left=time_left.text(),
+                **scores_so_far()
             )
-            
-            # Hide window progress between buildings
-            progress.update(window_task, visible=False)
             
             # Periodic GC
             gc.collect()
