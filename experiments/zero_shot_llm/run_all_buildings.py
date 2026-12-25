@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """
 All Buildings LLM Anomaly Detection Test - FULL PRECISION, NO LIMITS
-=====================================================================
+────────────────────────────────────────────────────────────────────────
 
 Processes ALL buildings with comprehensive logging:
 - Building-wise F1 scores, precision, recall, accuracy (full precision - no limits)
@@ -35,13 +35,14 @@ __affiliation__ = "Edge Intelligence Lab, IISc"
 
 import sys
 import gc
+import fcntl
 import argparse
 import time
 import logging
 import json
 import csv
 from pathlib import Path
-from datetime import datetime
+from datetime import datetime, timedelta
 from typing import Dict, List, Optional, Any, Tuple
 from dataclasses import dataclass, asdict, field
 import warnings
@@ -59,10 +60,12 @@ from sklearn.metrics import (
     confusion_matrix, roc_auc_score, average_precision_score
 )
 from tqdm import tqdm
+from rich import box
 from rich.console import Console
 from rich.table import Table
 from rich.progress import Progress, SpinnerColumn, TextColumn, BarColumn, TimeRemainingColumn, TaskProgressColumn
 from rich.live import Live
+from rich.logging import RichHandler
 from rich.panel import Panel
 from rich.layout import Layout
 import subprocess
@@ -252,16 +255,12 @@ def stop_ollama() -> bool:
 def start_ollama(port: int = OLLAMA_PORT) -> bool:
     """Start Ollama server with optimized settings"""
     if check_ollama_running(port):
-        print(f" Ollama already running on port {port}")
         return True
-    
-    print(f" Starting Ollama on port {port}...", end=' ', flush=True)
-    
+
     env = os.environ.copy()
     env['OLLAMA_HOST'] = f'0.0.0.0:{port}'
     env['OLLAMA_KEEP_ALIVE'] = OLLAMA_KEEP_ALIVE
     env['OLLAMA_NUM_PARALLEL'] = str(OLLAMA_NUM_PARALLEL)
-    
     try:
         subprocess.Popen(
             ['ollama', 'serve'],
@@ -270,56 +269,31 @@ def start_ollama(port: int = OLLAMA_PORT) -> bool:
             stderr=subprocess.DEVNULL,
             start_new_session=True
         )
-        
-        for _ in range(30):
-            time.sleep(1)
-            if check_ollama_running(port):
-                print("")
-                return True
-        
-        print(" (timeout)")
+    except OSError:
         return False
-    except Exception as e:
-        print(f" ({e})")
-        return False
+    for _ in range(30):
+        time.sleep(1)
+        if check_ollama_running(port):
+            return True
+    return False
 
 
 def pull_model(model_name: str, port: int = OLLAMA_PORT) -> bool:
-    """Pull/download a model if not already available"""
-    available = get_available_models(port)
-    if model_is_available(model_name, available):
-        print(f" Model {model_name} already available")
+    """Download a model, showing Ollama's own progress, unless it is already installed"""
+    if model_is_available(model_name, get_available_models(port)):
         return True
-    
-    print(f" Pulling model {model_name}...", flush=True)
+
     env = os.environ.copy()
     env['OLLAMA_HOST'] = f'localhost:{port}'
-    
     try:
-        result = subprocess.run(
-            ['ollama', 'pull', model_name],
-            env=env,
-            capture_output=True,
-            text=True,
-            timeout=600
-        )
-        if result.returncode == 0:
-            print(f" Model {model_name} pulled successfully")
-            return True
-        else:
-            print(f" Failed to pull model: {result.stderr}")
-            return False
-    except subprocess.TimeoutExpired:
-        print(f" Timeout pulling model {model_name}")
-        return False
-    except Exception as e:
-        print(f" Error pulling model: {e}")
+        # No time limit: large models can take hours on a slow connection
+        return subprocess.run(['ollama', 'pull', model_name], env=env).returncode == 0
+    except OSError:
         return False
 
 
 def warm_up_model(model_name: str, port: int = OLLAMA_PORT) -> bool:
-    """Warm up model by sending a simple request"""
-    print(f" Warming up {model_name}...", end=' ', flush=True)
+    """Load the model by sending a simple request"""
     try:
         response = requests.post(
             f"http://localhost:{port}/api/generate",
@@ -331,49 +305,33 @@ def warm_up_model(model_name: str, port: int = OLLAMA_PORT) -> bool:
             },
             timeout=120
         )
-        if response.status_code == 200:
-            print("")
-            return True
-        else:
-            print(f" (status {response.status_code})")
-            return False
-    except Exception as e:
-        print(f" ({e})")
+        return response.status_code == 200
+    except requests.RequestException:
         return False
 
 
 def ensure_ollama_ready(model_name: str) -> bool:
-    """Ensure Ollama is running and model is ready (AUTOMATIC)"""
+    """Start Ollama if needed, download the model if needed, and load it"""
     console = Console()
-    console.print(f"\n[bold cyan]{'='*60}[/bold cyan]")
-    console.print("[bold green] OLLAMA SETUP (AUTOMATIC)[/bold green]")
-    console.print(f"[bold cyan]{'='*60}[/bold cyan]")
-    
     if not check_ollama_running(OLLAMA_PORT):
-        console.print(f"[yellow]Ollama not running on port {OLLAMA_PORT}[/yellow]")
-        if not start_ollama(OLLAMA_PORT):
-            console.print("[red] Failed to start Ollama![/red]")
-            console.print(f"[yellow]Please start manually:[/yellow]")
-            console.print(f"  OLLAMA_HOST=0.0.0.0:{OLLAMA_PORT} OLLAMA_KEEP_ALIVE={OLLAMA_KEEP_ALIVE} OLLAMA_NUM_PARALLEL={OLLAMA_NUM_PARALLEL} ollama serve")
+        with console.status(f"Starting Ollama on port {OLLAMA_PORT}"):
+            started = start_ollama(OLLAMA_PORT)
+        if not started:
+            console.print(f"[red]Could not start Ollama on port {OLLAMA_PORT}.[/red] Start it with: ollama serve")
             return False
-    else:
-        console.print(f"[green] Ollama running on port {OLLAMA_PORT}[/green]")
-    
+
+    if not model_is_available(model_name, get_available_models(OLLAMA_PORT)):
+        console.print(f"Downloading [bold]{model_name}[/bold]")
     if not pull_model(model_name, OLLAMA_PORT):
-        console.print(f"[red] Failed to pull model {model_name}![/red]")
+        console.print(f"[red]Could not download {model_name}.[/red] Check the model name and connection.")
         return False
-    
-    if not warm_up_model(model_name, OLLAMA_PORT):
-        console.print(f"[yellow] Model warm-up failed, but continuing...[/yellow]")
-    
-    available = get_available_models(OLLAMA_PORT)
-    console.print(f"\n[cyan]Available models ({len(available)}):[/cyan]")
-    for m in available:
-        marker = "→" if model_name in m else " "
-        console.print(f"  {marker} {m}")
-    
-    console.print(f"\n[bold green] Ollama ready with {model_name}[/bold green]")
-    console.print(f"[bold cyan]{'='*60}[/bold cyan]\n")
+
+    with console.status(f"Loading {model_name}"):
+        loaded = warm_up_model(model_name, OLLAMA_PORT)
+    if loaded:
+        console.print(f"[green]✓[/green] Ollama ready with [bold]{model_name}[/bold]")
+    else:
+        console.print(f"[yellow]{model_name} did not answer the warm-up request; continuing.[/yellow]")
     return True
 
 
@@ -449,9 +407,9 @@ class BuildingSpecificLogger:
         
         # Human-readable window details log with header
         header = f"""
-================================================================================
+────────────────────────────────────────────────────────────────────────
                     BUILDING {self.building_id} - WINDOW-BY-WINDOW PROCESSING LOG
-================================================================================
+────────────────────────────────────────────────────────────────────────
 Model: {self.model_name}
 Window Size: {self.window_size} hours
 Smart Selection: ALWAYS ON (skip non-anomalous windows)
@@ -461,7 +419,7 @@ NO LIMITS APPLIED:
 - Full precision for all metrics (no formatting truncation)
 - Complete LLM input/output logging (no character limits)
 - All windows processed (no maximum count)
-================================================================================
+────────────────────────────────────────────────────────────────────────
 
 """
         self.window_detail_log_path.write_text(header)
@@ -565,7 +523,7 @@ NO LIMITS APPLIED:
         timestamp = datetime.now().isoformat()
         
         with open(self.error_log_path, 'a') as f:
-            f.write(f"\n{'='*100}\n")
+            f.write(f"\n{'─'*100}\n")
             f.write(f"[{timestamp}] ERROR\n")
             f.write(f"Building: {self.building_id} | Window: {window_index} | Retry: {retry_attempt}\n")
             f.write(f"Error: {error_msg}\n")
@@ -573,14 +531,17 @@ NO LIMITS APPLIED:
             if context:
                 f.write(f"Context: {json.dumps(context, indent=2, default=str)}\n")
             
-            f.write(f"{'='*100}\n")
+            f.write(f"{'─'*100}\n")
         
         self.stats['errors_logged'] += 1
     
     def log_building_summary(self, building_log: BuildingLog):
         """Save building summary as JSON - FULL PRECISION"""
-        with open(self.building_log_path, 'w') as f:
+        # Resume treats this file as proof of completion, so it must never be partial.
+        temporary_path = self.building_log_path.with_suffix('.json.tmp')
+        with open(temporary_path, 'w') as f:
             json.dump(building_log.to_dict(), f, indent=2, default=str)
+        os.replace(temporary_path, self.building_log_path)
     
     def export_predictions_csv(self) -> Path:
         """
@@ -595,7 +556,6 @@ NO LIMITS APPLIED:
             
             # Generate timestamps if not present
             if not timestamps and true_labels:
-                from datetime import timedelta
                 try:
                     base = datetime.fromisoformat(window_log.timestamp_start)
                     timestamps = [(base + timedelta(hours=i)).isoformat() for i in range(len(true_labels))]
@@ -667,8 +627,9 @@ NO LIMITS APPLIED:
 
 # LOGGING SETUP
 
-def setup_logging(experiment_name: str, log_dir: Path) -> logging.Logger:
-    """Setup main Python logger"""
+def setup_logging(experiment_name: str, log_dir: Path, console: Optional[Console] = None,
+                  verbose: bool = False) -> logging.Logger:
+    """Write full details to the log file; show only errors in the terminal unless verbose"""
     logger = logging.getLogger('all_buildings_test')
     logger.setLevel(logging.DEBUG)
     logger.handlers = []
@@ -682,15 +643,13 @@ def setup_logging(experiment_name: str, log_dir: Path) -> logging.Logger:
     ))
     logger.addHandler(fh)
     
-    ch = logging.StreamHandler()
-    ch.setLevel(logging.INFO)
-    ch.setFormatter(logging.Formatter('%(asctime)s | %(message)s', datefmt='%H:%M:%S'))
+    # RichHandler prints above the progress bars instead of through them
+    ch = RichHandler(console=console, show_path=False, markup=False)
+    ch.setLevel(logging.INFO if verbose else logging.ERROR)
     logger.addHandler(ch)
     
     return logger
 
-
-# HELPER FUNCTIONS
 
 def get_building_windows(building_data: pd.DataFrame, window_size: int, 
                         stride: Optional[int] = None,
@@ -741,11 +700,10 @@ def has_anomalies(window: pd.DataFrame) -> bool:
 
 def clean_previous_results(output_dir: Path, console: Console):
     """Clean all previous logs and results for fresh start"""
-    console.print("\n[cyan] Cleaning previous results...[/cyan]")
     
     if output_dir.exists():
         shutil.rmtree(output_dir)
-        console.print(f"[green] Removed: {output_dir}[/green]")
+        console.print(f"Removed {output_dir}")
     
     # Also clean any related directories
     project_root = Path(__file__).parent.parent.parent
@@ -758,9 +716,7 @@ def clean_previous_results(output_dir: Path, console: Console):
     for d in related_dirs:
         if d.exists():
             shutil.rmtree(d)
-            console.print(f"[green] Removed: {d}[/green]")
-    
-    console.print("[green] Previous results cleaned[/green]\n")
+            console.print(f"Removed {d}")
 
 
 # WINDOW PROCESSING
@@ -1662,9 +1618,9 @@ def process_building(building_id: int, building_data: pd.DataFrame,
     )
     building_log.completed_at = datetime.now().isoformat()
     
-    # Save building summary and export CSV
-    building_logger.log_building_summary(building_log)
+    # The summary marks the building as complete, so write it last
     building_logger.export_predictions_csv()
+    building_logger.log_building_summary(building_log)
     
     return building_log
 
@@ -2115,19 +2071,67 @@ def generate_robustness_recommendations_json(building_results: List[BuildingLog]
 
 # MAIN FUNCTION
 
+# RESUME SUPPORT
+
+# Settings that change results; an experiment is resumed only when all of them match.
+RESUME_KEYS = (
+    'provider', 'model', 'window_size', 'stride', 'features', 'prompt_technique',
+    'prompt_profile', 'thinking_mode', 'explanation_needed', 'num_few_shot',
+    'reasoning_variant', 'include_explanation', 'max_windows', 'data_path', 'time_range',
+)
+
+
+def find_resumable_experiment(output_dir: Path, config: Dict[str, Any]) -> Optional[Path]:
+    """Return the newest experiment folder whose settings match ``config``."""
+    matches = []
+    for config_path in output_dir.glob('*/experiment_config.json'):
+        try:
+            saved = json.loads(config_path.read_text())
+        except (OSError, json.JSONDecodeError):
+            continue
+        saved_filter = saved.get('temporal_filter', {})
+        same_filter = all(
+            saved_filter.get(key) == config['temporal_filter'][key]
+            for key in ('last_months', 'last_percent')
+        )
+        if same_filter and all(key in saved and saved[key] == config[key] for key in RESUME_KEYS):
+            matches.append((saved.get('timestamp', ''), config_path.parent))
+    return max(matches)[1] if matches else None
+
+
+def load_completed_buildings(experiment_dir: Path) -> Dict[int, BuildingLog]:
+    """Load every building in the folder that finished and saved its summary."""
+    completed = {}
+    for summary_path in experiment_dir.glob('building_*/building_summary.json'):
+        saved = json.loads(summary_path.read_text())
+        saved['building_id'] = int(saved['building_id'])
+        completed[saved['building_id']] = BuildingLog(**saved)
+    return completed
+
+
+def set_aside_unfinished_building(experiment_dir: Path, building_id: int) -> None:
+    """Keep partial output from an interrupted building outside the result folders."""
+    building_dir = experiment_dir / f"building_{building_id}"
+    if building_dir.exists():
+        interrupted_dir = experiment_dir / 'interrupted'
+        interrupted_dir.mkdir(exist_ok=True)
+        stamp = datetime.now().strftime('%Y%m%d_%H%M%S_%f')
+        building_dir.rename(interrupted_dir / f"building_{building_id}_{stamp}")
+
+
 def run_thinking_modes(model_name: str, cli_args: List[str]) -> int:
     """Run each supported thinking mode as its own experiment and return an exit code."""
     console = Console()
     if not ensure_ollama_ready(model_name):
-        console.print("[red] Failed to setup Ollama! Aborting.[/red]")
         return 1
     modes = get_thinking_modes(model_name)
     if len(modes) == 1:
-        console.print(f"[yellow]{model_name} supports only thinking {modes[0]}; running that mode once.[/yellow]")
+        console.print(f"{model_name} supports only thinking {modes[0]}, so it runs once.")
 
     failed = []
-    for mode in modes:
-        console.print(f"[bold cyan]Starting thinking {mode} for {model_name}[/bold cyan]")
+    for number, mode in enumerate(modes, 1):
+        console.print()
+        console.rule(f"[bold]Run {number} of {len(modes)}: thinking {mode}[/bold]", align="left", style="dim")
         # The last --thinking value wins, so this overrides "both" for the child run.
         command = [sys.executable, str(Path(__file__).resolve()), *cli_args, '--thinking', mode]
         if subprocess.run(command).returncode != 0:
@@ -2234,6 +2238,11 @@ def main():
                        help='Output directory')
     parser.add_argument('--clean', action='store_true',
                        help='Clean previous results before running')
+    parser.add_argument('--verbose', action='store_true',
+                       help='Show per-window details in the terminal. They are always saved to the log file.')
+    parser.add_argument('--resume', action='store_true',
+                       help='Continue the newest matching experiment in --output-dir, skipping finished '
+                            'buildings. Starts a new experiment when none matches.')
     parser.add_argument('--list-options', action='store_true',
                        help='List available options')
     
@@ -2246,9 +2255,7 @@ def main():
     # Handle --list-models flag
     if args.list_models:
         console = Console()
-        console.print("\n[bold cyan]═══════════════════════════════════════════════════════════════[/bold cyan]")
-        console.print("[bold cyan]           AVAILABLE MODELS BY PROVIDER                       [/bold cyan]")
-        console.print("[bold cyan]═══════════════════════════════════════════════════════════════[/bold cyan]")
+        console.print("[bold]Available models by provider[/bold]")
         
         models = APIModel.list_models()
         for provider, model_list in models.items():
@@ -2284,6 +2291,8 @@ def main():
         if args.num_few_shot:
             parser.error('--prompt-profile meter_indices_v1 is zero-shot; set --num-few-shot 0')
 
+    if args.resume and args.clean:
+        parser.error('--resume cannot be combined with --clean')
     if args.thinking != 'default' and args.provider != 'ollama':
         parser.error('--thinking is supported only with --provider ollama')
     if args.thinking == 'both':
@@ -2305,95 +2314,7 @@ def main():
     thinking_suffix = "" if args.thinking == "default" else f"_thinking_{args.thinking}"
     experiment_name = f"all_buildings_{model_name_safe}_{window_size}h_{feature_str}{profile_suffix}{thinking_suffix}_{timestamp}"
     
-    # Setup directories
-    output_dir = project_root / args.output_dir
-    experiment_dir = output_dir / experiment_name
-    
-    console = Console()
-    
-    # Clean previous results if requested
-    if args.clean:
-        clean_previous_results(output_dir, console)
-    
-    experiment_dir.mkdir(parents=True, exist_ok=True)
-    
-    # Setup logging
-    logger = setup_logging(experiment_name, experiment_dir)
-    
-    start_time = datetime.now()
-    
-    # Display header
-    console.print(f"\n[bold cyan]{'='*100}[/bold cyan]")
-    console.print("[bold green] ALL BUILDINGS LLM ANOMALY DETECTION TEST - NO LIMITS[/bold green]")
-    console.print(f"[bold cyan]{'='*100}[/bold cyan]")
-    console.print(f"[yellow]Experiment:[/yellow] {experiment_name}")
-    console.print(f"[yellow]Provider:[/yellow] {args.provider}")
-    console.print(f"[yellow]Model:[/yellow] {args.model}")
-    console.print(f"[yellow]Window Size:[/yellow] {window_size}h")
-    console.print(f"[yellow]Features:[/yellow] {selected_features if selected_features else 'none (baseline)'}")
-    console.print(f"[yellow]Prompt Technique:[/yellow] {args.prompt_technique}")
-    console.print(f"[yellow]Prompt Profile:[/yellow] {args.prompt_profile}")
-    console.print(f"[yellow]Thinking:[/yellow] {args.thinking}")
-    console.print(f"[yellow]Explanations:[/yellow] {'Enabled' if args.explanation_needed else 'Disabled'}")
-    console.print(f"[yellow]Few-shot:[/yellow] {args.num_few_shot} examples (zero-shot)" if args.num_few_shot == 0 else f"[yellow]Few-shot:[/yellow] {args.num_few_shot} examples")
-    console.print(f"[yellow]API Sleep:[/yellow] {args.api_sleep}s between requests")
-    # NEW: Parallel windows display
-    if args.parallel_windows > 1:
-        console.print(f"[yellow]Parallel Windows:[/yellow] [bold green]{args.parallel_windows} concurrent API calls[/bold green]")
-    else:
-        console.print(f"[yellow]Parallel Windows:[/yellow] Sequential (1)")
-    # NEW: Time-range filter display
-    time_range_desc = {
-        'all': 'ALL windows (no filtering)',
-        'daytime': 'DAYTIME only (6AM-6PM start)',
-        'nighttime': 'NIGHTTIME only (6PM-6AM start)'
-    }
-    console.print(f"[yellow]Time Range:[/yellow] {time_range_desc.get(args.time_range, args.time_range)}")
-    console.print(f"[yellow]Smart Selection:[/yellow] ALWAYS ON (skip non-anomalous windows)")
-    console.print(f"[yellow]F1 Calculation:[/yellow] Building-wise (aggregated)")
-    console.print(f"\n[bold magenta]NO LIMITS MODE:[/bold magenta]")
-    console.print(f"  • Full precision metrics (no formatting truncation)")
-    console.print(f"  • Complete LLM input/output logging (no character limits)")
-    console.print(f"  • All windows processed (no maximum count)")
-    console.print(f"  • Building-specific log directories")
-    if args.parallel_windows > 1:
-        console.print(f"  • [bold green]PARALLEL PROCESSING: {args.parallel_windows} concurrent API calls[/bold green]")
-    console.print(f"[bold cyan]{'='*100}[/bold cyan]\n")
-    
-    logger.info("="*100)
-    logger.info("ALL BUILDINGS LLM ANOMALY DETECTION TEST - NO LIMITS")
-    logger.info("="*100)
-    logger.info(f"Experiment: {experiment_name}")
-    logger.info(f"Provider: {args.provider}")
-    logger.info(f"Model: {args.model}")
-    logger.info(f"Window Size: {window_size}h")
-    logger.info(f"Features: {selected_features if selected_features else 'none'}")
-    logger.info(f"Prompt Profile: {args.prompt_profile}")
-    logger.info(f"Thinking: {args.thinking}")
-    logger.info(f"Explanations: {args.explanation_needed}")
-    logger.info(f"API Sleep: {args.api_sleep}s")
-    logger.info(f"Parallel Windows: {args.parallel_windows}")
-    logger.info(f"Time Range: {args.time_range}")
-    logger.info(f"Smart Selection: ALWAYS ON")
-    logger.info(f"NO LIMITS: Full precision, complete logging, all data preserved")
-    logger.info("="*100)
-    
-    # Setup provider (Ollama requires special handling)
-    if args.provider == 'ollama':
-        console.print("[cyan]Setting up Ollama...[/cyan]")
-        if not ensure_ollama_ready(args.model):
-            console.print("[red] Failed to setup Ollama! Aborting.[/red]")
-            sys.exit(1)
-        if args.thinking != 'default':
-            supported = get_thinking_modes(args.model)
-            if args.thinking not in supported:
-                console.print(f"[red] {args.model} does not support thinking {args.thinking}; supported: {', '.join(supported)}[/red]")
-                sys.exit(1)
-    else:
-        console.print(f"[cyan]Using {args.provider} API provider...[/cyan]")
-        console.print(f"[green] {args.provider.upper()} API ready[/green]")
-    
-    # Save master config
+    # Master config
     config = {
         'experiment_name': experiment_name,
         'provider': args.provider,
@@ -2429,17 +2350,97 @@ def main():
             'filter_type': 'full_data_100_percent'  # Will be updated after filtering
         }
     }
+
+    # Setup directories
+    output_dir = project_root / args.output_dir
+    resumed_config = None
+    if args.resume:
+        resumable_dir = find_resumable_experiment(output_dir, config)
+        if resumable_dir:
+            resumed_config = json.loads((resumable_dir / "experiment_config.json").read_text())
+            experiment_name = resumable_dir.name
+            config['experiment_name'] = experiment_name
+            config['timestamp'] = resumed_config['timestamp']
+            config['resumed_at'] = resumed_config.get('resumed_at', []) + [timestamp]
+    experiment_dir = output_dir / experiment_name
+    
+    console = Console()
+    
+    # Clean previous results if requested
+    if args.clean:
+        clean_previous_results(output_dir, console)
+    
+    experiment_dir.mkdir(parents=True, exist_ok=True)
+    
+    # Two runs writing to one folder would corrupt the results; the lock ends with the process
+    run_lock = open(experiment_dir / '.run.lock', 'w')
+    try:
+        fcntl.flock(run_lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except OSError:
+        console.print(f"[red]Another run is already using[/red] {experiment_dir}")
+        sys.exit(1)
+    # Setup logging
+    logger = setup_logging(experiment_name, experiment_dir, console, args.verbose)
+    
+    start_time = datetime.now()
+    
+    # Display settings; options left at their defaults stay out of the way
+    if args.resume:
+        run_status = 'Resuming a saved run' if resumed_config else 'New run (nothing to resume)'
+    else:
+        run_status = 'New run'
+    settings = Table.grid(padding=(0, 3))
+    settings.add_column(style="dim")
+    settings.add_column()
+    settings.add_row("Status", run_status)
+    settings.add_row("Model", f"[bold]{args.model}[/bold] ({args.provider})")
+    settings.add_row("Window", f"{window_size} hours")
+    settings.add_row("Prompt", args.prompt_technique if args.prompt_profile == 'standard' else args.prompt_profile)
+    settings.add_row("Features", ', '.join(selected_features) if selected_features else 'meter readings only')
+    settings.add_row("Explanations", 'on' if args.explanation_needed else 'off')
+    if args.thinking != 'default':
+        settings.add_row("Thinking", args.thinking)
+    if args.num_few_shot:
+        settings.add_row("Few-shot", f"{args.num_few_shot} examples")
+    if args.api_sleep:
+        settings.add_row("Request pause", f"{args.api_sleep:g} s")
+    if args.parallel_windows > 1:
+        settings.add_row("Parallel", f"{args.parallel_windows} windows")
+    if args.time_range != 'all':
+        settings.add_row("Time range", f"{args.time_range} windows only")
+    settings.add_row("Results", str(output_dir))
+    console.print(Panel(settings, title="[bold]All-building anomaly detection[/bold]", title_align="left",
+                        border_style="cyan", padding=(1, 2)))
+
+    logger.info(f"Experiment: {experiment_name} ({run_status})")
+    logger.info(f"Settings: {json.dumps(config)}")
+    
+    # Setup provider (Ollama requires special handling)
+    if args.provider == 'ollama':
+        if not ensure_ollama_ready(args.model):
+            sys.exit(1)
+        if args.thinking != 'default':
+            supported = get_thinking_modes(args.model)
+            if args.thinking not in supported:
+                console.print(f"[red]{args.model} does not support thinking {args.thinking}; supported: {', '.join(supported)}[/red]")
+                sys.exit(1)
+    else:
+        console.print(f"[green]✓[/green] Using the {args.provider} API")
     
     config_path = experiment_dir / "experiment_config.json"
-    with open(config_path, 'w') as f:
-        json.dump(config, f, indent=2)
+    if not resumed_config:
+        with open(config_path, 'w') as f:
+            json.dump(config, f, indent=2)
     
     # Load data
-    console.print("[cyan]Loading data...[/cyan]")
     data_path = project_root / args.data_path
-    df = pd.read_csv(data_path)
-    df['timestamp'] = pd.to_datetime(df['timestamp'])
-    df = df.sort_values(['building_id', 'timestamp'])
+    if not data_path.exists():
+        console.print(f"[red]Dataset not found:[/red] {data_path}")
+        sys.exit(1)
+    with console.status(f"Loading {data_path.name}"):
+        df = pd.read_csv(data_path)
+        df['timestamp'] = pd.to_datetime(df['timestamp'])
+        df = df.sort_values(['building_id', 'timestamp'])
     
     # NEW v2.1: Apply temporal filtering
     original_record_count = len(df)
@@ -2455,6 +2456,12 @@ def main():
     config['temporal_filter'] = temporal_metadata
     config['temporal_filter']['temporal_context'] = TemporalFilter.get_temporal_context_string(temporal_metadata)
     
+    if resumed_config:
+        saved_count = resumed_config['temporal_filter'].get('original_count')
+        if saved_count not in (None, temporal_metadata['original_count']):
+            console.print("[red]The dataset has changed since this experiment started; not resuming.[/red]")
+            sys.exit(1)
+
     # Resave config with updated temporal metadata
     with open(config_path, 'w') as f:
         json.dump(config, f, indent=2)
@@ -2462,10 +2469,11 @@ def main():
     # Display temporal filter info
     filter_info = temporal_metadata['filter_type']
     retention = temporal_metadata['retention_percent']
-    console.print(f"[yellow]Temporal Filter:[/yellow] {filter_info} ({retention:.1f}% data retained)")
+    if retention < 100:
+        console.print(f"[green]✓[/green] Using {retention:.1f}% of the data ({filter_info})")
     if temporal_metadata.get('filtered_date_range'):
         date_range = temporal_metadata['filtered_date_range']
-        console.print(f"[yellow]Date Range:[/yellow] {date_range['start']} to {date_range['end']}")
+        console.print(f"  From {date_range['start']} to {date_range['end']}")
     
     # Get all buildings
     all_buildings = sorted(df['building_id'].unique())
@@ -2477,14 +2485,14 @@ def main():
         # Filter to only valid buildings that exist in the dataset
         all_buildings = [b for b in requested_buildings if b in all_buildings]
         if not all_buildings:
-            console.print(f"[red]Error: None of the specified buildings {requested_buildings} found in dataset[/red]")
-            return
+            console.print(f"[red]None of these buildings are in the dataset:[/red] {requested_buildings}")
+            sys.exit(1)
         logger.info(f"Using specific buildings from --buildings: {all_buildings}")
     elif args.max_buildings:
         all_buildings = all_buildings[:args.max_buildings]
     
     total_buildings = len(all_buildings)
-    console.print(f"[green] Loaded data for {total_buildings} buildings[/green]\n")
+    console.print(f"[green]✓[/green] Loaded {len(df):,} readings; buildings selected: {total_buildings}")
     logger.info(f"Processing {total_buildings} buildings")
     
     # Initialize model and prompt builder (shared across buildings)
@@ -2498,8 +2506,14 @@ def main():
     prompt_builder = PromptBuilder(logger=logger)
     
     # Process all buildings
-    building_results: List[BuildingLog] = []
+    # Results already in the folder stay in the summaries, whatever is selected now
+    completed_buildings = load_completed_buildings(experiment_dir)
+    building_results: List[BuildingLog] = list(completed_buildings.values())
+    if completed_buildings:
+        console.print(f"[green]✓[/green] Buildings already complete: {len(completed_buildings)}")
+        logger.info(f"Resuming with {len(completed_buildings)} completed buildings")
     
+    console.print()
     with Progress(
         SpinnerColumn(),
         TextColumn("[progress.description]{task.description}"),
@@ -2524,13 +2538,18 @@ def main():
         
         # Window-level task (will be reset for each building)
         window_task = progress.add_task(
-            f"[dim]  └─ Windows[/dim]",
+            "[dim]Windows[/dim]",
             total=100,
             status="Waiting...",
             visible=False
         )
         
         for building_idx, building_id in enumerate(all_buildings):
+            if int(building_id) in completed_buildings:
+                progress.update(building_task, advance=1, status="Already complete")
+                continue
+            set_aside_unfinished_building(experiment_dir, building_id)
+
             building_data = df[df['building_id'] == building_id].copy()
             
             # Estimate windows for this building
@@ -2541,7 +2560,7 @@ def main():
             # Update building progress
             progress.update(
                 building_task, 
-                description=f"[bold green]Building {building_id}[/bold green]",
+                description=f"[bold]Building {building_id}[/bold]",
                 status=f"{estimated_windows} windows"
             )
             
@@ -2575,14 +2594,24 @@ def main():
                 console=console
             )
             
+            # Requests to a stopped server fail as all-normal predictions, so do not keep them
+            if args.provider == 'ollama' and building_log.total_errors and not check_ollama_running():
+                set_aside_unfinished_building(experiment_dir, building_id)
+                progress.stop()
+                logger.error(f"Ollama stopped during building {building_id}. Run the same command with --resume to continue.")
+                sys.exit(1)
+
             building_results.append(building_log)
+            export_building_metrics_csv(sorted(building_results, key=lambda b: int(b.building_id)), experiment_dir)
             
             # Update building progress with result
-            f1_str = f"F1={building_log.overall_f1:.3f}" if building_log.overall_f1 else "No data"
+            f1_str = f"F1 {building_log.overall_f1:.3f}" if building_log.windows_processed else "no anomalies"
+            if building_log.total_errors:
+                f1_str += f", {building_log.total_errors} failed windows"
             progress.update(
                 building_task, 
                 advance=1,
-                status=f"Done: {f1_str}"
+                status=f"last: {f1_str}"
             )
             
             # Hide window progress between buildings
@@ -2591,68 +2620,47 @@ def main():
             # Periodic GC
             gc.collect()
     
+    building_results.sort(key=lambda b: int(b.building_id))
+
     # Export CSVs and summary
-    console.print("\n[cyan]Exporting results...[/cyan]")
-    
-    # 1. All buildings metrics CSV
     building_csv = export_building_metrics_csv(building_results, experiment_dir)
-    console.print(f"[green] All buildings metrics: {building_csv}[/green]")
-    
-    # 2. Experiment summary JSON (comprehensive)
     summary_json = export_experiment_summary_json(building_results, experiment_dir, config, start_time)
-    console.print(f"[green] Experiment summary: {summary_json}[/green]")
     
-    # Display final summary
     successful = [b for b in building_results if b.windows_processed > 0]
-    
-    console.print(f"\n[bold cyan]{'='*100}[/bold cyan]")
-    console.print("[bold green] EXPERIMENT COMPLETED - NO LIMITS[/bold green]")
-    console.print(f"[bold cyan]{'='*100}[/bold cyan]")
-    
+    failed_windows = sum(b.total_errors for b in building_results)
+
+    console.print()
+    results = Table(title=f"Results: {args.model}, {window_size}h", title_justify="left", title_style="bold",
+                    box=box.SIMPLE_HEAD, header_style="dim")
+    results.add_column("Mean over buildings")
+    results.add_column("Score", justify="right")
     if successful:
-        f1_scores = [b.overall_f1 for b in successful]
-        
-        summary_table = Table(title="Summary Statistics (Full Precision)", show_header=True, header_style="bold magenta")
-        summary_table.add_column("Metric", style="cyan")
-        summary_table.add_column("Value", style="green", justify="right")
-        summary_table.add_row("Total Buildings", f"{total_buildings}")
-        summary_table.add_row("Successful Buildings", f"{len(successful)}")
-        summary_table.add_row("Mean F1 Score", f"{np.mean(f1_scores)}")
-        summary_table.add_row("Std F1 Score", f"{np.std(f1_scores)}")
-        summary_table.add_row("Min F1 Score", f"{np.min(f1_scores)}")
-        summary_table.add_row("Max F1 Score", f"{np.max(f1_scores)}")
-        summary_table.add_row("Median F1 Score", f"{np.median(f1_scores)}")
-        summary_table.add_row("Total Processing Time", f"{sum(b.total_processing_time for b in building_results)}s")
-        summary_table.add_row("Total Tokens", f"{sum(b.total_tokens for b in building_results)}")
-        console.print(summary_table)
-        
-        # Top 10 buildings by F1
-        console.print("\n[bold cyan]Top 10 Buildings by F1 Score:[/bold cyan]")
-        sorted_buildings = sorted(successful, key=lambda x: x.overall_f1, reverse=True)[:10]
-        for b in sorted_buildings:
-            console.print(f"  Building {b.building_id}: F1={b.overall_f1} P={b.overall_precision} R={b.overall_recall}")
-        
-        # Bottom 10 buildings by F1
-        console.print("\n[bold cyan]Bottom 10 Buildings by F1 Score:[/bold cyan]")
-        sorted_buildings = sorted(successful, key=lambda x: x.overall_f1)[:10]
-        for b in sorted_buildings:
-            console.print(f"  Building {b.building_id}: F1={b.overall_f1} P={b.overall_precision} R={b.overall_recall}")
-    
-    console.print(f"\n[yellow]Output directory:[/yellow] {experiment_dir}")
-    console.print(f"\n[bold magenta]Building-specific logs in:[/bold magenta]")
-    console.print(f"  {experiment_dir}/building_<id>/")
-    console.print(f"  Each building has: window_predictions.jsonl, building_summary.json,")
-    console.print(f"                     llm_interactions.jsonl, predictions_detailed.csv,")
-    console.print(f"                     window_details_readable.log")
-    console.print(f"[bold cyan]{'='*100}[/bold cyan]\n")
-    
-    logger.info("="*100)
-    logger.info("EXPERIMENT COMPLETED - NO LIMITS")
-    logger.info(f"Output directory: {experiment_dir}")
-    logger.info("="*100)
-    
-    # Cleanup
-    console.print("ℹ Ollama kept running for subsequent experiments (KEEP_ALIVE=48h)")
+        for label, metric in (("F1", 'f1'), ("Precision", 'precision'), ("Recall", 'recall'), ("Range F1", 'range_f_score')):
+            results.add_row(
+                label,
+                f"{np.mean([getattr(b, f'llm_processed_{metric}') for b in successful]):.4f}",
+            )
+        console.print(results)
+        console.print("[dim]Windows without labeled anomalies are skipped, so false alarms there are not measured.[/dim]")
+    else:
+        console.print("[yellow]No window contained an anomaly, so the model was not called.[/yellow]")
+
+    totals = Table.grid(padding=(0, 3))
+    totals.add_column(style="dim")
+    totals.add_column()
+    totals.add_row("Buildings", f"{len(building_results):,}")
+    totals.add_row("LLM windows", f"{sum(b.windows_processed for b in building_results):,}")
+    totals.add_row("Failed windows", f"[red]{failed_windows:,}[/red]" if failed_windows else "0")
+    totals.add_row("Model time", str(timedelta(seconds=round(sum(b.total_processing_time for b in building_results)))))
+    totals.add_row("Tokens", f"{sum(b.total_tokens for b in building_results):,}")
+    totals.add_row("Metrics", building_csv.name)
+    totals.add_row("Summary", summary_json.name)
+    console.print()
+    console.print(totals)
+    # Printed on its own so a long path can still be copied
+    console.print(f"[dim]Folder[/dim]\n{experiment_dir}", soft_wrap=True)
+
+    logger.info(f"Experiment completed: {experiment_dir}")
 
 
 if __name__ == "__main__":

@@ -1,203 +1,95 @@
 #!/bin/bash
 # Author: Ganesh | Edge Intelligence Lab, IISc
-# MODEL TESTING SCRIPT - Quick Test for All Models
-# Tests each model with a simple 1-building, 1-window test to verify:
-# 1. Model is available/downloadable
-# 2. Model responds correctly
-# 3. Output format is parseable
+# Check that each model runs and returns readable answers. Run this before a full experiment.
 #
-# Run this BEFORE the full experiment to catch issues early
+# Usage:
+#   test_all_models.sh                         Every model, new prompt and standard prompts
+#   test_all_models.sh gemma4:e2b llama3:8b    New prompt only, for the named models
 
-set -e
+set -euo pipefail
+
 PROJECT_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+cd "$PROJECT_ROOT"
+source scripts/ui.sh
+source scripts/models.sh
 
-echo "╔════════════════════════════════════════════════════════════════════════╗"
-echo "║           MODEL TESTING SCRIPT - Quick Validation                       ║"
-echo "╚════════════════════════════════════════════════════════════════════════╝"
-echo ""
-echo "Date: $(date)"
-echo "Working Dir: $(pwd)"
-echo ""
+BUILDING=1189
+WINDOW=24
+RUN_ID=$(date +%Y%m%d_%H%M%S)
+OUTPUT_BASE="results/model_tests/run_${RUN_ID}"
+LOG_FILE="${OUTPUT_BASE}/output.log"
+RESULTS_FILE="${OUTPUT_BASE}/test_results.csv"
 
-# Test buildings (just 1 for quick test)
-TEST_BUILDING="1189"
-WINDOW_SIZE=24
-OUTPUT_BASE="results/model_tests"
+if (( $# )); then MODELS=("$@"); else MODELS=("${ALL_MODELS[@]}"); fi
 
-# Create output directory
 mkdir -p "$OUTPUT_BASE"
+echo "model,prompt,status" > "$RESULTS_FILE"
 
-# Log file
-LOG_FILE="${OUTPUT_BASE}/model_test_$(date +%Y%m%d_%H%M%S).log"
-echo "Log file: $LOG_FILE"
-echo ""
-
-# MODEL DEFINITIONS
-
-# Standard Text Models (Ollama)
-TEXT_MODELS=(
-    "qwen3.8:latest"
-    "gemma4:12b"
-    "llama3.1:8b"
-    "llama3:8b"
-)
-
-# Reasoning Models (Ollama) - use reasoning prompts
-REASONING_MODELS=(
-    "qwen3.8:latest"
-    "gpt-oss:20b"
-    "deepseek-r1:32b"
-)
-
-# Multimodal Models (Ollama) - require multimodal prompts
-MULTIMODAL_MODELS=(
-    "gemma4:12b"
-    "qwen3.8:latest"
-    "qwen3-vl:8b"
-)
-
-# Large Models (Ollama) - need more VRAM
-LARGE_MODELS=(
-    "qwen4:35b-a3b"
-    "gemma4:26b"
-)
-
-LIGHTWEIGHT_MODELS=(
-    "gemma4:e2b"
-    "gemma4:e4b"
-    "llama3.2:3b"
-)
-
-# TEST FUNCTIONS
-
-test_ollama_model() {
-    local model=$1
-    local prompt_technique=$2
-    local model_safe="${model//:/_}"
-    model_safe="${model_safe//\//_}"
-    
-    echo "━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━"
-    echo " Testing: $model (technique: $prompt_technique)"
-    echo "━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━"
-    
-    # Build command
-    local cmd="$PROJECT_ROOT/start.sh experiment run -- \
-        --model '$model' \
-        --provider ollama \
-        --window-size $WINDOW_SIZE \
-        --buildings '$TEST_BUILDING' \
-        --features none \
-        --prompt-technique $prompt_technique \
-        --max-windows 3 \
-        --last-percent 30 \
-        --output-dir '${OUTPUT_BASE}/test_${model_safe}'"
-    
-    # Use script command to preserve TTY for rich progress bars
-    if command -v script &> /dev/null; then
-        script -q -c "$cmd" /dev/null 2>&1 | tee -a "$LOG_FILE"
-    else
-        eval $cmd 2>&1 | tee -a "$LOG_FILE"
-    fi
-    
-    local exit_code=$?
-    
-    if [ $exit_code -eq 0 ]; then
-        echo " $model - PASSED"
-        echo "$model,ollama,$prompt_technique,PASSED" >> "${OUTPUT_BASE}/test_results.csv"
-    else
-        echo " $model - FAILED (exit code: $exit_code)"
-        echo "$model,ollama,$prompt_technique,FAILED" >> "${OUTPUT_BASE}/test_results.csv"
-    fi
-    echo ""
-    
-    return $exit_code
+# The runner finishes normally even when answers are unreadable, so check its results:
+# every run must have called the model at least once and read every answer.
+answers_are_valid() {
+    awk -F, '
+        FNR == 1 { for (i = 1; i <= NF; i++) column[$i] = i; next }
+        { rows++; if ($column["total_llm_calls"] < 1 || $column["total_errors"] > 0) bad = 1 }
+        END { exit !(rows > 0 && !bad) }
+    ' "$1"/*/all_buildings_metrics.csv 2>/dev/null
 }
 
+# test_model <model> <label> <runner options...>
+test_model() {
+    local model=$1 label=$2 status=PASSED
+    local output_dir="${OUTPUT_BASE}/${model//[:\/]/_}_${label// /_}"
+    shift 2
 
+    ui_step "$model, $label prompt"
+    if ! ui_run_logged "$LOG_FILE" ./start.sh experiment run -- \
+            --model "$model" --provider ollama --window-size "$WINDOW" --buildings "$BUILDING" \
+            --features none --max-windows 3 --last-percent 30 --api-sleep 0 \
+            --output-dir "$output_dir" "$@"; then
+        status=FAILED
+        ui_fail "$model did not finish"
+    elif ! answers_are_valid "$output_dir"; then
+        status=FAILED
+        ui_fail "$model returned answers that could not be read"
+    else
+        ui_ok "$model passed"
+    fi
+    echo "$model,$label,$status" >> "$RESULTS_FILE"
+}
 
-# MAIN TESTING LOOP
+ui_title "Model check"
+ui_field "Models" "${#MODELS[@]}"
+ui_field "Data" "building $BUILDING, three ${WINDOW}h windows"
+ui_field "Results" "$OUTPUT_BASE/"
 
-# Initialize results file
-echo "model,provider,prompt_technique,status" > "${OUTPUT_BASE}/test_results.csv"
-
-echo ""
-echo "╔════════════════════════════════════════════════════════════════════════╗"
-echo "║                     PHASE 1: TEXT MODELS                               ║"
-echo "╚════════════════════════════════════════════════════════════════════════╝"
-echo ""
-
-for model in "${TEXT_MODELS[@]}"; do
-    test_ollama_model "$model" "base" || true
+for model in "${MODELS[@]}"; do
+    test_model "$model" "meter index" --prompt-technique base --prompt-profile meter_indices_v1 \
+        --explanation-needed --thinking both
 done
 
-echo ""
-echo "╔════════════════════════════════════════════════════════════════════════╗"
-echo "║                   PHASE 2: REASONING MODELS                            ║"
-echo "╚════════════════════════════════════════════════════════════════════════╝"
-echo ""
-
-for model in "${REASONING_MODELS[@]}"; do
-    test_ollama_model "$model" "reasoning" || true
-done
-
-echo ""
-echo "╔════════════════════════════════════════════════════════════════════════╗"
-echo "║                   PHASE 3: MULTIMODAL MODELS                           ║"
-echo "╚════════════════════════════════════════════════════════════════════════╝"
-echo ""
-
-for model in "${MULTIMODAL_MODELS[@]}"; do
-    test_ollama_model "$model" "multimodal" || true
-done
-
-echo ""
-echo "╔════════════════════════════════════════════════════════════════════════╗"
-echo "║                     PHASE 4: LARGE MODELS                              ║"
-echo "╚════════════════════════════════════════════════════════════════════════╝"
-echo ""
-
-for model in "${LARGE_MODELS[@]}"; do
-    test_ollama_model "$model" "base" || true
-done
-
-echo ""
-echo "PHASE 5: LIGHTWEIGHT MODELS"
-echo ""
-
-for model in "${LIGHTWEIGHT_MODELS[@]}"; do
-    test_ollama_model "$model" "base" || true
-done
-
-
-
-# SUMMARY
-
-echo ""
-echo "╔════════════════════════════════════════════════════════════════════════╗"
-echo "║                         TEST SUMMARY                                    ║"
-echo "╚════════════════════════════════════════════════════════════════════════╝"
-echo ""
-
-echo "Results saved to: ${OUTPUT_BASE}/test_results.csv"
-echo ""
-cat "${OUTPUT_BASE}/test_results.csv"
-
-echo ""
-echo "Full log: $LOG_FILE"
-echo ""
-
-# Count pass/fail
-PASSED=$(grep -c "PASSED" "${OUTPUT_BASE}/test_results.csv" 2>/dev/null || echo "0")
-FAILED=$(grep -c "FAILED" "${OUTPUT_BASE}/test_results.csv" 2>/dev/null || echo "0")
-TOTAL=$((PASSED + FAILED))
-
-echo "Summary: $PASSED/$TOTAL models passed"
-
-if [ "$FAILED" -gt 0 ]; then
-    echo ""
-    echo "  Some models failed. Check the log for details."
-    echo "   You may need to pull models first: ollama pull <model_name>"
+if (( $# == 0 )); then
+    for model in "${TEXT_MODELS[@]}" "${LARGE_MODELS[@]}" "${LIGHTWEIGHT_MODELS[@]}"; do
+        test_model "$model" "base" --prompt-technique base
+    done
+    for model in "${REASONING_MODELS[@]}"; do
+        test_model "$model" "reasoning" --prompt-technique reasoning
+    done
+    for model in "${MULTIMODAL_MODELS[@]}"; do
+        test_model "$model" "multimodal" --prompt-technique multimodal
+    done
 fi
 
-echo ""
-echo " Model testing complete!"
+ui_title "Summary"
+failed=0
+while IFS=, read -r model label status; do
+    if [[ "$status" == PASSED ]]; then
+        ui_ok "$model, $label"
+    else
+        ui_fail "$model, $label"
+        failed=$((failed + 1))
+    fi
+done < <(tail -n +2 "$RESULTS_FILE")
+echo
+ui_field "Table" "$RESULTS_FILE"
+ui_field "Full output" "$LOG_FILE"
+(( failed == 0 ))

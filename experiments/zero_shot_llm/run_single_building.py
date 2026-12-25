@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """
 Single Building Test with Comprehensive Logging
-================================================
+────────────────────────────────────────────────────────────────────────
 
 Tests a single building with full logging capabilities:
 - Window-level predictions and metrics
@@ -232,9 +232,9 @@ def ensure_ollama_ready(model_name: str) -> bool:
     """
     port = OLLAMA_PORT
     console = Console()
-    console.print(f"\n[bold cyan]{'='*60}[/bold cyan]")
+    console.rule(style="dim")
     console.print("[bold green] OLLAMA SETUP (AUTOMATIC)[/bold green]")
-    console.print(f"[bold cyan]{'='*60}[/bold cyan]")
+    console.rule(style="dim")
     
     # Step 1: Check if running, start if not
     if not check_ollama_running(port):
@@ -266,7 +266,7 @@ def ensure_ollama_ready(model_name: str) -> bool:
         console.print(f"  ... and {len(available) - 10} more")
     
     console.print(f"\n[bold green] Ollama ready with {model_name}[/bold green]")
-    console.print(f"[bold cyan]{'='*60}[/bold cyan]\n")
+    console.rule(style="dim")
     
     return True
 
@@ -696,9 +696,9 @@ def process_building(building_id: int, building_data: pd.DataFrame,
     # Format feature list for display
     feature_display = ', '.join(feature_categories) if feature_categories else 'none (baseline)'
     
-    console.print(f"\n[bold cyan]{'='*80}[/bold cyan]")
+    console.rule(style="dim")
     console.print(f"[bold green]Processing Building {building_id}[/bold green]")
-    console.print(f"[bold cyan]{'='*80}[/bold cyan]")
+    console.rule(style="dim")
     console.print(f"  [yellow]Provider:[/yellow] {provider.upper()}")
     console.print(f"  [yellow]Model:[/yellow] {model_name}")
     console.print(f"  [yellow]Window Size:[/yellow] {window_size}h")
@@ -711,11 +711,9 @@ def process_building(building_id: int, building_data: pd.DataFrame,
         console.print(f"  [red]Max Windows Limit:[/red] {max_windows} (testing mode)")
     else:
         console.print(f"  [green]Processing:[/green] ALL windows (no limit)")
-    console.print(f"[bold cyan]{'='*80}[/bold cyan]")
+    console.rule(style="dim")
     
-    logger.info("="*80)
     logger.info(f"Processing Building {building_id}")
-    logger.info("="*80)
     logger.info(f"  Provider: {provider}")
     logger.info(f"  Model: {model_name}")
     logger.info(f"  Window Size: {window_size}h")
@@ -724,7 +722,6 @@ def process_building(building_id: int, building_data: pd.DataFrame,
     logger.info(f"  Prompt Profile: {prompt_profile}")
     logger.info(f"  Smart Selection: {smart_selection}")
     logger.info(f"  Total Records: {len(building_data)}")
-    logger.info("="*80)
     
     start_time = time.time()
     
@@ -935,9 +932,9 @@ def process_building(building_id: int, building_data: pd.DataFrame,
     total_time = time.time() - start_time
     
     # Display results in rich table
-    console.print(f"\n[bold cyan]{'='*80}[/bold cyan]")
+    console.rule(style="dim")
     console.print(f"[bold green] BUILDING {building_id} COMPLETED[/bold green]")
-    console.print(f"[bold cyan]{'='*80}[/bold cyan]\n")
+    console.rule(style="dim")
     
     # Summary table
     summary_table = Table(title="Processing Summary", show_header=True, header_style="bold magenta")
@@ -1031,11 +1028,9 @@ def process_building(building_id: int, building_data: pd.DataFrame,
     cm_table.add_row("Actual Anomaly", f"{building_log.false_negatives:,}", f"{building_log.true_positives:,}")
     console.print(cm_table)
     
-    console.print(f"\n[bold cyan]{'='*80}[/bold cyan]\n")
+    console.rule(style="dim")
     
-    logger.info(f"\n{'='*80}")
     logger.info(f"Building {building_id} completed in {total_time}s")
-    logger.info(f"{'='*80}\n")
     
     return building_log
 
@@ -1173,9 +1168,9 @@ def main():
     # Handle --list-models flag
     if args.list_models:
         console = Console()
-        console.print("\n[bold cyan]═══════════════════════════════════════════════════════════════[/bold cyan]")
+        console.rule(style="dim")
         console.print("[bold cyan]           AVAILABLE MODELS BY PROVIDER                       [/bold cyan]")
-        console.print("[bold cyan]═══════════════════════════════════════════════════════════════[/bold cyan]")
+        console.rule(style="dim")
         
         models = APIModel.list_models()
         for provider, model_list in models.items():
@@ -1250,9 +1245,9 @@ def main():
     logger = setup_logging(experiment_name, output_dir, verbose=args.verbose)
     enhanced_logger = EnhancedExperimentLogger(experiment_name, output_dir, logger)
     
-    console.print(f"\n[bold cyan]{'='*80}[/bold cyan]")
+    console.rule(style="dim")
     console.print("[bold green] SINGLE BUILDING TEST WITH COMPREHENSIVE LOGGING[/bold green]")
-    console.print(f"[bold cyan]{'='*80}[/bold cyan]")
+    console.rule(style="dim")
     console.print(f"[yellow]Experiment:[/yellow] {experiment_name}")
     console.print(f"[yellow]Building ID:[/yellow] {args.building}")
     console.print(f"[yellow]Provider:[/yellow] {args.provider.upper()}")
@@ -1268,11 +1263,9 @@ def main():
         console.print(f"[red]Max Windows:[/red] {args.max_windows} (TESTING MODE)")
     else:
         console.print(f"[green]Processing:[/green] ALL windows (no limit)")
-    console.print(f"[bold cyan]{'='*80}[/bold cyan]\n")
+    console.rule(style="dim")
     
-    logger.info("="*80)
     logger.info("SINGLE BUILDING TEST WITH COMPREHENSIVE LOGGING")
-    logger.info("="*80)
     logger.info(f"Experiment: {experiment_name}")
     logger.info(f"Building ID: {args.building}")
     logger.info(f"Provider: {args.provider}")
@@ -1283,7 +1276,6 @@ def main():
     logger.info(f"Prompt Profile: {args.prompt_profile}")
     logger.info(f"Explanation Needed: {args.explanation_needed}")
     logger.info(f"Smart Selection: Always ON")
-    logger.info("="*80)
     
     # MODEL SETUP - Based on provider
     if args.provider == 'ollama':
@@ -1443,27 +1435,24 @@ def main():
     alignment_report_path = enhanced_logger.export_alignment_report()
     
     # Final summary
-    console.print(f"\n[bold cyan]{'='*80}[/bold cyan]")
+    console.rule(style="dim")
     console.print("[bold green] EXPERIMENT COMPLETED[/bold green]")
-    console.print(f"[bold cyan]{'='*80}[/bold cyan]")
+    console.rule(style="dim")
     console.print(f"[yellow]Output directory:[/yellow] {enhanced_logger.experiment_dir}")
     console.print(f"[yellow]CSV predictions:[/yellow] {csv_path}")
     console.print(f"[yellow]Window analysis:[/yellow] {window_analysis_path}")
     console.print(f"[yellow]Model comparison:[/yellow] {model_comparison_path}")
     console.print(f"[yellow]Alignment report:[/yellow] {alignment_report_path}")
     console.print(f"[yellow]Statistics:[/yellow] {enhanced_logger.get_stats()}")
-    console.print(f"[bold cyan]{'='*80}[/bold cyan]\n")
+    console.rule(style="dim")
     
-    logger.info("\n" + "="*80)
     logger.info("EXPERIMENT COMPLETED")
-    logger.info("="*80)
     logger.info(f"Output directory: {enhanced_logger.experiment_dir}")
     logger.info(f"CSV predictions: {csv_path}")
     logger.info(f"Window analysis: {window_analysis_path}")
     logger.info(f"Model comparison: {model_comparison_path}")
     logger.info(f"Alignment report: {alignment_report_path}")
     logger.info(f"Statistics: {enhanced_logger.get_stats()}")
-    logger.info("="*80)
     
     # Cleanup (keep Ollama running)
     cleanup_ollama()

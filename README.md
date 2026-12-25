@@ -30,7 +30,7 @@ Set provider credentials in a local `.env` file. Keep that file private. Local O
 ./start.sh experiment ablation -- --quick
 ./start.sh experiment single -- --building 1189 --model llama3:8b
 ./start.sh experiment single -- --building 1 --model qwen3.8:latest --features none --prompt-profile meter_indices_v1 --no-explanation
-./start.sh experiment run -- --model qwen3.8:latest --window-size 24 --prompt-profile meter_indices_v1 --explanation-needed --thinking both --api-sleep 0
+./start.sh experiment run -- --model qwen3.8:latest --window-size 24 --prompt-profile meter_indices_v1 --explanation-needed --thinking both --api-sleep 0 --resume
 ./start.sh experiment validate -- --help
 ./start.sh commands                         # Browse workflow descriptions
 ./start.sh menu                             # Guided interactive workflow picker
@@ -49,6 +49,19 @@ Set provider credentials in a local `.env` file. Keep that file private. Local O
 The project uses zero-shot LLM inference and has no training workflow. `evaluate` runs the existing result-metric recalculation workflow.
 Experiment runners display building/window progress where work has a known count. `--debug` prints dispatcher diagnostics and the exact subprocess command; runner output and logs remain visible in the terminal.
 The single-building runner keeps per-window parsing details and full model responses in its log files by default. Add `--verbose` after `--` to print those details in the terminal as well.
+
+### Experiment scripts
+
+```bash
+./scripts/test_all_models.sh                              # Check every model on a few windows
+./scripts/quick_test_model.sh gemma4:e2b                  # Check one model
+./experiments/zero_shot_llm/run_all_buildings.sh          # Meter-only prompt, 24/48/72 h, one model
+./scripts/run_comprehensive_experiments.sh --exp6         # Meter-only prompt, every model
+./scripts/run_comprehensive_experiments.sh --help         # All experiments and options
+```
+
+Edit `scripts/models.sh` to change the models. Repeat a command to continue an
+interrupted experiment.
 
 ## Project layout
 

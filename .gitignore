@@ -36,6 +36,7 @@ data/
 old_results_split_30/
 outputs/
 results/
+results_1_building/
 ray_results/
 .optuna/
 
