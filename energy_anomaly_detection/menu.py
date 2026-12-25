@@ -888,7 +888,7 @@ def set_up_sender(address: str) -> bool:
         "It is saved only in [bold].env[/bold] on this computer; Git ignores that file.\n\n"
         "[bold]Example[/bold]\n"
         "  Send alerts to    you@example.com          who receives them\n"
-        "  Sending account   my.lab.alerts@gmail.com  can be the same address\n"
+        "  Sending account   my.lab.alerts@gmail.com  who sends them; can be the same address\n"
         "  Password          abcd efgh ijkl mnop      a Gmail app password, 16 letters",
         title="[bold]Sending account[/bold]", title_align="left", border_style="cyan", padding=(1, 2)))
     provider = _select("Which mail service sends the alerts?", [
@@ -908,7 +908,7 @@ def set_up_sender(address: str) -> bool:
             return False
     else:
         return False
-    user = _text("Sending account", "for example my.lab.alerts@gmail.com", check_email, address)
+    user = _text("Sending account", "press Enter to use the same address, or change it", check_email, address)
     password = user and questionary.password("Password (hidden while you type or paste)", style=STYLE, qmark="").ask(kbi_msg="")
     if not password:
         return False

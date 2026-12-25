@@ -44,7 +44,7 @@ command is shown before anything runs.
 - **Email alert:** optional. With an address, you get an email when a model
   finishes, a window size fails, or many answers cannot be read. Without one,
   nothing is sent. The first time, the menu asks for the account that sends the
-  email (for Gmail, an app password) and saves it in the private `.env` file.
+  email (for Gmail, an app password) and saves it in the private `.env` file. The sender and receiver can be the same address.
 
 Shortcuts: `./start.sh run`, `add`, `resume`, `progress`, `results` and `alerts`.
 Ctrl+C goes back, or stops a running experiment; finished buildings are saved.
