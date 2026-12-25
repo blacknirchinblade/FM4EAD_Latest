@@ -1,0 +1,21 @@
+author: Ganesh
+affiliation: Edge Intelligence Lab, IISc
+profile: meter_indices_v1
+version: 1.0.0
+description: Zero-shot detection from hourly meter readings with sparse index output.
+template: |
+  Identify unusual hourly electricity readings using only the sequence below.
+  Treat each value as one hour. Use local deviations and short patterns in this
+  window; no building metadata or external context is available.
+
+  Readings are indexed from 0 to {last_index}:
+  {indexed_readings}
+
+  Return a JSON object with `anomaly_indices`: a list of zero-based indices
+  that are anomalous. Return [] when none are anomalous. Include only indices
+  from 0 to {last_index}; do not return readings, labels for normal points,
+  ranges, or markdown.
+
+  {explanation_instruction}
+
+  {output_example}

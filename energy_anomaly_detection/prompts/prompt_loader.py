@@ -236,6 +236,16 @@ class PromptConfigLoader:
         fallback = data.get(default_key, {})
         self.logger.warning("Prompt variant %s/%s not found; using %s", technique, variant, default_key)
         return fallback if isinstance(fallback, dict) else {}
+
+    def get_experimental_prompt(self, profile: str) -> Dict[str, Any]:
+        """Load a versioned experimental prompt kept outside the stable templates."""
+        if not re.fullmatch(r"[a-z0-9_]+", profile):
+            raise ValueError(f"Invalid experimental prompt profile: {profile!r}")
+        filename = f"../experiments/{profile}/prompt.yaml"
+        prompt = self._load_yaml(filename)
+        if not isinstance(prompt, dict) or not isinstance(prompt.get("template"), str):
+            raise ValueError(f"Experimental prompt is missing a template: {filename}")
+        return prompt
     
     def get_prompt_templates(
         self,

@@ -354,7 +354,8 @@ def process_window(window: pd.DataFrame, window_index: int, building_id: int,
                    smart_selection: bool = False,
                    explanation_needed: bool = True,
                    num_few_shot: int = 0,
-                   reasoning_variant: str = "universal") -> WindowLog:
+                   reasoning_variant: str = "universal",
+                   prompt_profile: str = "standard") -> WindowLog:
     """
     Process a single window and create comprehensive logs.
     
@@ -403,7 +404,9 @@ def process_window(window: pd.DataFrame, window_index: int, building_id: int,
         true_labels=true_labels,
         true_anomaly_count=true_anomaly_count,
         true_anomaly_ratio=true_anomaly_ratio,
-        llm_model=model.model_name
+        llm_model=model.model_name,
+        prompt_profile=prompt_profile,
+        explanation_needed=explanation_needed
     )
     
     # Smart selection: skip if no anomalies
@@ -477,11 +480,13 @@ def process_window(window: pd.DataFrame, window_index: int, building_id: int,
             prompt_technique=prompt_technique,
             num_few_shot=num_few_shot,  # Few-shot examples from YAML
             include_explanation=explanation_needed,  # Request explanations in output
-            reasoning_variant=reasoning_variant  # Reasoning prompt variant
+            reasoning_variant=reasoning_variant,  # Reasoning prompt variant
+            prompt_profile=prompt_profile
         )
         
         # Store prompt configuration in window log
         window_log.prompt_technique = prompt_technique
+        window_log.prompt_profile = prompt_profile
         window_log.num_few_shot = num_few_shot
         window_log.feature_categories = feature_categories
         window_log.expected_length = len(window)
@@ -657,6 +662,7 @@ def process_building(building_id: int, building_data: pd.DataFrame,
                     explanation_needed: bool = True,
                     num_few_shot: int = 0,
                     reasoning_variant: str = "universal",
+                    prompt_profile: str = "standard",
                     provider: str = "ollama",
                     api_key: Optional[str] = None) -> BuildingLog:
     """
@@ -698,6 +704,7 @@ def process_building(building_id: int, building_data: pd.DataFrame,
     console.print(f"  [yellow]Window Size:[/yellow] {window_size}h")
     console.print(f"  [yellow]Features:[/yellow] {feature_display}")
     console.print(f"  [yellow]Prompt Technique:[/yellow] {prompt_technique}")
+    console.print(f"  [yellow]Prompt Profile:[/yellow] {prompt_profile}")
     console.print(f"  [yellow]Smart Selection:[/yellow] {smart_selection}")
     console.print(f"  [yellow]Total Records:[/yellow] {len(building_data):,}")
     if max_windows:
@@ -714,6 +721,7 @@ def process_building(building_id: int, building_data: pd.DataFrame,
     logger.info(f"  Window Size: {window_size}h")
     logger.info(f"  Features: {feature_display}")
     logger.info(f"  Prompt Technique: {prompt_technique}")
+    logger.info(f"  Prompt Profile: {prompt_profile}")
     logger.info(f"  Smart Selection: {smart_selection}")
     logger.info(f"  Total Records: {len(building_data)}")
     logger.info("="*80)
@@ -747,6 +755,7 @@ def process_building(building_id: int, building_data: pd.DataFrame,
         feature_mode=feature_mode_str,
         window_size_hours=window_size,
         prompt_technique=prompt_technique,
+        prompt_profile=prompt_profile,
         num_few_shot=num_few_shot,
         reasoning_variant=reasoning_variant,
         feature_categories=feature_categories if feature_categories else [],
@@ -799,7 +808,8 @@ def process_building(building_id: int, building_data: pd.DataFrame,
                 smart_selection=smart_selection,
                 explanation_needed=explanation_needed,
                 num_few_shot=num_few_shot,  # Pass few-shot count
-                reasoning_variant=reasoning_variant  # Pass reasoning variant
+                reasoning_variant=reasoning_variant,  # Pass reasoning variant
+                prompt_profile=prompt_profile
             )
             
             # Log window
@@ -906,7 +916,7 @@ def process_building(building_id: int, building_data: pd.DataFrame,
     building_log.total_llm_calls = building_log.windows_processed
     
     # Confusion matrix
-    cm = confusion_matrix(all_true_labels, all_predictions)
+    cm = confusion_matrix(all_true_labels, all_predictions, labels=[0, 1])
     if cm.shape == (2, 2):
         building_log.true_negatives = int(cm[0, 0])
         building_log.false_positives = int(cm[0, 1])
@@ -945,10 +955,18 @@ def process_building(building_id: int, building_data: pd.DataFrame,
     metrics_table = Table(title="\nPerformance Metrics (Building Level)", show_header=True, header_style="bold magenta")
     metrics_table.add_column("Metric", style="cyan")
     metrics_table.add_column("Value", style="green", justify="right")
-    metrics_table.add_row("F1 Score (Overall)", f"{building_log.overall_f1:.4f}")
-    metrics_table.add_row("Precision (Overall)", f"{building_log.overall_precision:.4f}")
-    metrics_table.add_row("Recall (Overall)", f"{building_log.overall_recall:.4f}")
+    has_overall_positive = bool(np.any(all_true_labels) or np.any(all_predictions))
+    point_metric_display = (
+        (f"{building_log.overall_f1:.4f}", f"{building_log.overall_precision:.4f}", f"{building_log.overall_recall:.4f}")
+        if has_overall_positive
+        else ("N/A (no positive labels or predictions)", "N/A", "N/A")
+    )
+    metrics_table.add_row("F1 Score (Overall)", point_metric_display[0])
+    metrics_table.add_row("Precision (Overall)", point_metric_display[1])
+    metrics_table.add_row("Recall (Overall)", point_metric_display[2])
     metrics_table.add_row("Accuracy (Overall)", f"{building_log.overall_accuracy:.4f}")
+    metrics_table.add_row("True Anomaly Points", f"{int(np.sum(all_true_labels)):,}")
+    metrics_table.add_row("Predicted Anomaly Points", f"{int(np.sum(all_predictions)):,}")
     metrics_table.add_row("Range Precision (Overall)", f"{building_log.overall_range_precision:.4f}")
     metrics_table.add_row("Range Recall (Overall)", f"{building_log.overall_range_recall:.4f}")
     metrics_table.add_row("Range F1 (Overall)", f"{building_log.overall_range_f_score:.4f}")
@@ -958,18 +976,49 @@ def process_building(building_id: int, building_data: pd.DataFrame,
     llm_metrics_table = Table(title="\nLLM-Only Metrics (Processed Windows)", show_header=True, header_style="bold yellow")
     llm_metrics_table.add_column("Metric", style="cyan")
     llm_metrics_table.add_column("Value", style="yellow", justify="right")
-    llm_metrics_table.add_row("F1 Score (LLM Only)", f"{building_log.llm_processed_f1:.4f}")
-    llm_metrics_table.add_row("Precision (LLM Only)", f"{building_log.llm_processed_precision:.4f}")
-    llm_metrics_table.add_row("Recall (LLM Only)", f"{building_log.llm_processed_recall:.4f}")
-    llm_metrics_table.add_row("Accuracy (LLM Only)", f"{building_log.llm_processed_accuracy:.4f}")
-    llm_metrics_table.add_row("Range Precision (LLM Only)", f"{building_log.llm_processed_range_precision:.4f}")
-    llm_metrics_table.add_row("Range Recall (LLM Only)", f"{building_log.llm_processed_range_recall:.4f}")
-    llm_metrics_table.add_row("Range F1 (LLM Only)", f"{building_log.llm_processed_range_f_score:.4f}")
+    has_llm_data = bool(llm_true_labels)
+    has_llm_positive = bool(np.any(llm_true_labels) or np.any(llm_predictions))
+    if not has_llm_data:
+        llm_metric_display = ("N/A (no LLM-processed windows)", "N/A", "N/A", "N/A")
+    elif has_llm_positive:
+        llm_metric_display = (
+            f"{building_log.llm_processed_f1:.4f}",
+            f"{building_log.llm_processed_precision:.4f}",
+            f"{building_log.llm_processed_recall:.4f}",
+            f"{building_log.llm_processed_accuracy:.4f}",
+        )
+    else:
+        llm_metric_display = (
+            "N/A (no positive labels or predictions)",
+            "N/A",
+            "N/A",
+            f"{building_log.llm_processed_accuracy:.4f}",
+        )
+    llm_metrics_table.add_row("F1 Score (LLM Only)", llm_metric_display[0])
+    llm_metrics_table.add_row("Precision (LLM Only)", llm_metric_display[1])
+    llm_metrics_table.add_row("Recall (LLM Only)", llm_metric_display[2])
+    llm_metrics_table.add_row("Accuracy (LLM Only)", llm_metric_display[3])
+    range_metric_display = (
+        (f"{building_log.llm_processed_range_precision:.4f}", f"{building_log.llm_processed_range_recall:.4f}", f"{building_log.llm_processed_range_f_score:.4f}")
+        if processed_window_range_f_scores
+        else ("N/A", "N/A", "N/A")
+    )
+    llm_metrics_table.add_row("Mean Window Range Precision", range_metric_display[0])
+    llm_metrics_table.add_row("Mean Window Range Recall", range_metric_display[1])
+    llm_metrics_table.add_row("Mean Window Range F1", range_metric_display[2])
     llm_metrics_table.add_row("─" * 30, "─" * 10)
-    llm_metrics_table.add_row("Avg Window F1 (Processed)", f"{building_log.avg_window_f1_processed:.4f}")
+    if processed_window_f1s:
+        processed_window_metrics_display = (
+            f"{building_log.avg_window_f1_processed:.4f}",
+            f"{building_log.avg_window_precision:.4f}",
+            f"{building_log.avg_window_recall:.4f}",
+        )
+    else:
+        processed_window_metrics_display = ("N/A", "N/A", "N/A")
+    llm_metrics_table.add_row("Avg Window F1 (Processed)", processed_window_metrics_display[0])
     llm_metrics_table.add_row("Avg Window F1 (All)", f"{building_log.avg_window_f1_all:.4f}")
-    llm_metrics_table.add_row("Avg Window Precision", f"{building_log.avg_window_precision:.4f}")
-    llm_metrics_table.add_row("Avg Window Recall", f"{building_log.avg_window_recall:.4f}")
+    llm_metrics_table.add_row("Avg Window Precision", processed_window_metrics_display[1])
+    llm_metrics_table.add_row("Avg Window Recall", processed_window_metrics_display[2])
     llm_metrics_table.add_row("Total LLM Calls", f"{building_log.total_llm_calls:,}")
     console.print(llm_metrics_table)
     
@@ -1061,11 +1110,18 @@ def main():
     parser.add_argument('--prompt-technique', type=str, default='base',
                        choices=available_techniques,
                        help=f'Prompt technique (default: base). Available: {available_techniques}')
+
+    parser.add_argument('--prompt-profile', choices=['standard', 'meter_indices_v1'],
+                       default='standard',
+                       help='Versioned prompt profile. meter_indices_v1 uses meter readings only and sparse index output.')
     
     # Explanation mode
-    parser.add_argument('--explanation-needed', action='store_true', default=True,
-                       help='Enable explanation mode - automatically selects explanation prompt technique '
-                            'and extracts anomaly explanations from LLM responses (default: True)')
+    explanation_group = parser.add_mutually_exclusive_group()
+    explanation_group.add_argument('--explanation-needed', dest='explanation_needed', action='store_true',
+                                   help='Include short explanations for detected indices (default).')
+    explanation_group.add_argument('--no-explanation', dest='explanation_needed', action='store_false',
+                                   help='Return anomaly indices without explanations.')
+    parser.set_defaults(explanation_needed=True)
     
     # NEW: Few-shot and reasoning parameters (from modular YAML prompts)
     parser.add_argument('--num-few-shot', type=int, default=0,
@@ -1124,6 +1180,19 @@ def main():
         models = APIModel.list_models()
         for provider, model_list in models.items():
             console.print(f"\n[bold yellow]{provider.upper()}[/bold yellow] ({len(model_list)} models):")
+            if provider == "ollama":
+                categories = (
+                    ("Text", APIModel.OLLAMA_TEXT_MODELS),
+                    ("Reasoning", APIModel.OLLAMA_REASONING_MODELS),
+                    ("Lightweight", APIModel.OLLAMA_LIGHTWEIGHT_MODELS),
+                    ("Multimodal", APIModel.OLLAMA_MULTIMODAL_MODELS),
+                    ("Large", APIModel.OLLAMA_LARGE_MODELS),
+                )
+                for category, category_models in categories:
+                    console.print(f"  [bold cyan]{category}[/bold cyan]")
+                    for model_name in category_models:
+                        console.print(f"    {model_name}")
+                continue
             for m in model_list:
                 console.print(f"  [green]•[/green] {m}")
         
@@ -1136,6 +1205,12 @@ def main():
     
     # Parse feature selection using registry
     selected_features = FeatureRegistry.parse_feature_selection(args.features)
+
+    if args.prompt_profile == 'meter_indices_v1':
+        if args.prompt_technique != 'base':
+            parser.error('--prompt-profile meter_indices_v1 requires --prompt-technique base')
+        if selected_features:
+            parser.error('--prompt-profile meter_indices_v1 uses meter readings only; set --features none')
     
     # Validate prompt technique
     if not PromptRegistry.validate_technique(args.prompt_technique):
@@ -1158,7 +1233,8 @@ def main():
     
     # Create experiment name
     timestamp = datetime.now().strftime('%Y%m%d_%H%M%S')
-    experiment_name = f"building_{args.building}_{args.model.replace(':', '_')}_{window_size}h_{feature_str}_{timestamp}"
+    profile_suffix = "" if args.prompt_profile == "standard" else f"_{args.prompt_profile}"
+    experiment_name = f"building_{args.building}_{args.model.replace(':', '_')}_{window_size}h_{feature_str}{profile_suffix}_{timestamp}"
     
     # Setup directories
     project_root = Path(__file__).parent.parent.parent
@@ -1183,6 +1259,7 @@ def main():
     console.print(f"[yellow]Stride:[/yellow] {args.stride if args.stride else window_size}h (no overlap)")
     console.print(f"[yellow]Features:[/yellow] {selected_features if selected_features else 'none (baseline)'}")
     console.print(f"[yellow]Prompt Technique:[/yellow] {args.prompt_technique}")
+    console.print(f"[yellow]Prompt Profile:[/yellow] {args.prompt_profile}")
     console.print(f"[yellow]Explanation Needed:[/yellow] {args.explanation_needed}")
     console.print(f"[yellow]Smart Selection:[/yellow] Always ON (skip non-anomalous windows)")
     if args.max_windows:
@@ -1201,6 +1278,7 @@ def main():
     logger.info(f"Window Size: {window_size}h")
     logger.info(f"Features: {selected_features if selected_features else 'none (baseline)'}")
     logger.info(f"Prompt Technique: {args.prompt_technique}")
+    logger.info(f"Prompt Profile: {args.prompt_profile}")
     logger.info(f"Explanation Needed: {args.explanation_needed}")
     logger.info(f"Smart Selection: Always ON")
     logger.info("="*80)
@@ -1256,6 +1334,7 @@ def main():
         'features': selected_features,
         'features_string': args.features,
         'prompt_technique': args.prompt_technique,
+        'prompt_profile': args.prompt_profile,
         'smart_selection': args.smart_selection,
         'explanation_needed': args.explanation_needed,  # Explanation generation flag
         'num_few_shot': args.num_few_shot,  # Few-shot examples count
@@ -1349,6 +1428,7 @@ def main():
         explanation_needed=args.explanation_needed,
         num_few_shot=args.num_few_shot,  # Few-shot examples from YAML
         reasoning_variant=args.reasoning_variant,  # Reasoning prompt variant
+        prompt_profile=args.prompt_profile,
         provider=args.provider,  # Model provider
         api_key=args.api_key  # API key for cloud providers
     )

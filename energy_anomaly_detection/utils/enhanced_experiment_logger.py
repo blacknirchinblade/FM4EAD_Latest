@@ -73,6 +73,7 @@ class WindowLog:
     
     # Prompt configuration
     prompt_technique: str = ""
+    prompt_profile: str = "standard"
     num_few_shot: int = 0
     feature_categories: List[str] = field(default_factory=list)
     
@@ -111,6 +112,7 @@ class BuildingLog:
     
     # Prompt configuration
     prompt_technique: str = ""
+    prompt_profile: str = "standard"
     num_few_shot: int = 0
     reasoning_variant: str = ""
     feature_categories: List[str] = field(default_factory=list)
@@ -759,6 +761,12 @@ This log shows each window processed with clear indication of:
                 'precision_scores': [b['overall_precision'] for b in buildings],
                 'recall_scores': [b['overall_recall'] for b in buildings],
                 'accuracy_scores': [b['overall_accuracy'] for b in buildings],
+                'range_precision_scores': [b.get('overall_range_precision', 0) for b in buildings],
+                'range_recall_scores': [b.get('overall_range_recall', 0) for b in buildings],
+                'range_f_scores': [b.get('overall_range_f_score', 0) for b in buildings],
+                'llm_processed_range_precision_scores': [b.get('llm_processed_range_precision', 0) for b in buildings],
+                'llm_processed_range_recall_scores': [b.get('llm_processed_range_recall', 0) for b in buildings],
+                'llm_processed_range_f_scores': [b.get('llm_processed_range_f_score', 0) for b in buildings],
                 'auc_pr_scores': [b.get('overall_auc_pr', 0) for b in buildings],
                 'auc_roc_scores': [b.get('overall_auc_roc', 0) for b in buildings],
             },
@@ -776,6 +784,18 @@ This log shows each window processed with clear indication of:
                 'std_recall': np.std([b['overall_recall'] for b in buildings]),
                 'mean_accuracy': np.mean([b['overall_accuracy'] for b in buildings]),
                 'std_accuracy': np.std([b['overall_accuracy'] for b in buildings]),
+                'mean_range_precision': np.mean([b.get('overall_range_precision', 0) for b in buildings]),
+                'std_range_precision': np.std([b.get('overall_range_precision', 0) for b in buildings]),
+                'mean_range_recall': np.mean([b.get('overall_range_recall', 0) for b in buildings]),
+                'std_range_recall': np.std([b.get('overall_range_recall', 0) for b in buildings]),
+                'mean_range_f_score': np.mean([b.get('overall_range_f_score', 0) for b in buildings]),
+                'std_range_f_score': np.std([b.get('overall_range_f_score', 0) for b in buildings]),
+                'mean_llm_processed_range_precision': np.mean([b.get('llm_processed_range_precision', 0) for b in buildings]),
+                'std_llm_processed_range_precision': np.std([b.get('llm_processed_range_precision', 0) for b in buildings]),
+                'mean_llm_processed_range_recall': np.mean([b.get('llm_processed_range_recall', 0) for b in buildings]),
+                'std_llm_processed_range_recall': np.std([b.get('llm_processed_range_recall', 0) for b in buildings]),
+                'mean_llm_processed_range_f_score': np.mean([b.get('llm_processed_range_f_score', 0) for b in buildings]),
+                'std_llm_processed_range_f_score': np.std([b.get('llm_processed_range_f_score', 0) for b in buildings]),
                 'total_windows': sum(b['total_windows'] for b in buildings),
                 'total_llm_calls': sum(b.get('total_llm_calls', 0) for b in buildings),
                 'total_tokens': sum(b.get('total_tokens', 0) for b in buildings),

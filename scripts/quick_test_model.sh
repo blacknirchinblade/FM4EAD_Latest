@@ -3,9 +3,9 @@
 # QUICK SINGLE MODEL TEST
 # Tests a single model with minimal configuration for debugging
 # Usage: ./quick_test_model.sh <model_name> [prompt_technique]
-# Example: ./quick_test_model.sh qwen2.5:14b base
+# Example: ./quick_test_model.sh qwen3.8:latest base
 
-MODEL="${1:-qwen2.5:14b}"
+MODEL="${1:-qwen3.8:latest}"
 PROMPT="${2:-base}"
 BUILDING="1189"
 WINDOW=24
@@ -20,26 +20,6 @@ echo "Prompt Technique: $PROMPT"
 echo "Building: $BUILDING"
 echo "Window Size: $WINDOW hours"
 echo ""
-
-# Check if multimodal model
-MULTIMODAL_MODELS="qwen2.5vl qwen3-vl gemma3 llama3.2-vision"
-for mm in $MULTIMODAL_MODELS; do
-    if [[ "$MODEL" == *"$mm"* ]]; then
-        echo "  Detected multimodal model - using multimodal prompt"
-        PROMPT="multimodal"
-        break
-    fi
-done
-
-# Check if reasoning model
-REASONING_MODELS="deepseek-r1 phi4-reasoning"
-for rm in $REASONING_MODELS; do
-    if [[ "$MODEL" == *"$rm"* ]]; then
-        echo "  Detected reasoning model - using reasoning prompt"
-        PROMPT="reasoning"
-        break
-    fi
-done
 
 echo ""
 echo "Running test..."

@@ -40,7 +40,7 @@ where = ["."]
 include = ["energy_anomaly_detection*"]
 
 [tool.setuptools.package-data]
-energy_anomaly_detection = ["prompts/templates/*.yaml"]
+energy_anomaly_detection = ["prompts/templates/*.yaml", "prompts/experiments/*/*.yaml"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

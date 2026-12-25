@@ -45,7 +45,7 @@ if [ $# -lt 1 ]; then
     echo "  ./run_single_test.sh 1189"
     echo "  ./run_single_test.sh 1189 --quick"
     echo "  ./run_single_test.sh 1189 --full --week"
-    echo "  ./run_single_test.sh 1189 --model mistral:7b"
+    echo "  ./run_single_test.sh 1189 --model qwen3.8:latest"
     echo ""
     echo -e "${YELLOW}For all options, run:${NC}"
     echo "  ../../start.sh experiment single -- --help"

@@ -2,7 +2,7 @@
 # Author: Ganesh | Edge Intelligence Lab, IISc
 #
 # Comprehensive Ablation Study Runner
-# Tests all 15 models with no_features vs all_features on 96 random buildings
+# Tests the configured model set with no_features vs all_features on 96 random buildings
 #
 # Features:
 #   - Dynamic instance scaling based on model size
@@ -11,7 +11,7 @@
 #   - Comprehensive logging and detailed metrics
 #
 # Usage:
-#   ./run_ablation_study.sh                      # Full ablation study (15 models, 96 buildings)
+#   ./run_ablation_study.sh                      # Full ablation study (configured models, 96 buildings)
 #   ./run_ablation_study.sh --quick              # Quick test (3 models, 24 buildings)
 #   ./run_ablation_study.sh --models "llama3:8b mistral:latest"
 #
@@ -33,7 +33,7 @@ while [[ $# -gt 0 ]]; do
         --quick)
             QUICK_MODE=true
             NUM_BUILDINGS=24
-            MODELS="llama3:8b mistral:latest deepseek-r1:8b"
+            MODELS="qwen3.8:latest llama3:8b deepseek-r1:32b"
             shift
             ;;
         --models)
@@ -66,12 +66,11 @@ while [[ $# -gt 0 ]]; do
             echo "  -h, --help         Show this help"
             echo ""
             echo "Available models (sorted by size):"
-            echo "  Tiny:   qwen2.5:0.5b (0.4GB)"
-            echo "  Small:  llama3.2:latest (2GB), phi3:latest (2.2GB), gemma3:4b (3.3GB)"
-            echo "  Medium: mistral:latest (4.4GB), llama3:8b (4.7GB), llama3:latest (4.7GB),"
-            echo "          llama3.1:latest (4.9GB), deepseek-r1:8b (5.2GB) "
-            echo "  Large:  gemma3:12b (8.1GB), phi4-reasoning:14b (11GB) , mistral-small:latest (14GB)"
-            echo "  XLarge: gemma3:27b (17GB), deepseek-r1:32b (19GB) , qwen2.5:32b (19GB)"
+            echo "  Lightweight: gemma4:e4b, qwen3:8b, llama3.2:3b"
+            echo "  Text: qwen3.8:latest, gemma4:12b, llama3.1:8b"
+            echo "  Reasoning: qwen3.8:latest, gpt-oss:20b"
+            echo "  Multimodal: qwen3.8:latest, gemma4:12b, qwen3-vl:8b"
+            echo "  Larger: qwen4:35b-a3b, gemma4:26b"
             echo ""
             echo " = Reasoning model (uses <think> tags)"
             exit 0
@@ -105,7 +104,7 @@ echo "   • Feature modes: no_features, all_features"
 if [ -n "$MODELS" ]; then
     echo "   • Models: $MODELS"
 else
-    echo "   • Models: ALL 15 models"
+    echo "   • Models: configured model set"
 fi
 echo "   • Output: $OUTPUT_DIR"
 echo ""
