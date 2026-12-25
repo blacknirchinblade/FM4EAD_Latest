@@ -16,6 +16,10 @@ if [[ -n "${UV_EXTRAS:-}" ]]; then
     sync_args+=(--extra "$extra")
   done
 fi
+# Keep routine starts quiet; the first setup shows its progress
+if [[ -d .venv && "${1:-}" != "setup" ]]; then
+  sync_args+=(--quiet)
+fi
 uv "${sync_args[@]}"
 
 if [[ "${1:-}" == "setup" ]]; then
