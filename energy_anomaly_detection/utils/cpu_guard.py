@@ -1,0 +1,283 @@
+"""Find faulty CPU cores, keep this project off them, and end programs that hang while starting."""
+
+from __future__ import annotations
+
+__author__ = "Ganesh"
+__affiliation__ = "Edge Intelligence Lab, IISc"
+
+import fcntl
+import json
+import os
+import re
+import subprocess
+import sys
+import tempfile
+import time
+from collections import Counter
+from concurrent.futures import ThreadPoolExecutor
+from pathlib import Path
+from typing import Callable, Iterable, Sequence
+
+SYSTEM_CPUS = Path("/sys/devices/system/cpu")
+TRIES = 4
+# Weak cores mostly fail alone at the highest speed, so the fastest cores are tried more often
+FAST_TRIES = 16
+TRY_SECONDS = 20  # A try normally takes under a second; a faulty core can also hang
+LOG_DAYS = 30
+LOG_CRASHES = 3
+START_SECONDS = 180
+NOT_ALLOWED = 77
+STARTED_FILE = "ENERGY_STARTED_FILE"
+# Loads the same libraries as an experiment, then calculates; every correct core prints the same text
+WORK = f"""
+import os, sys, hashlib
+try:
+    os.sched_setaffinity(0, {{int(sys.argv[1])}})
+except OSError:
+    sys.exit({NOT_ALLOWED})
+os.environ["OPENBLAS_NUM_THREADS"] = "1"
+import numpy, sklearn.metrics
+numbers = [(i * 7919) % 10007 for i in range(60000)]
+words = sorted(str(n) for n in numbers)
+total = 0
+for i, n in enumerate(numbers):
+    total = (total * 31 + n * i) % 1000000007
+grid = numpy.arange(90000, dtype=numpy.int64).reshape(300, 300) % 97
+print(hashlib.sha256(repr((total, words[::97], int((grid @ grid).sum()))).encode()).hexdigest())
+"""
+
+
+# CPU numbers
+
+def parse_cpus(text: str) -> set[int]:
+    """Read a list such as "0-3,8" or "0-3 8"."""
+    cpus: set[int] = set()
+    for part in re.split(r"[,\s]+", text.strip()):
+        if part:
+            first, _, last = part.partition("-")
+            cpus |= set(range(int(first), int(last or first) + 1))
+    return cpus
+
+
+def format_cpus(cpus: Iterable[int]) -> str:
+    ranges: list[list[int]] = []
+    for cpu in sorted(cpus):
+        if ranges and cpu == ranges[-1][1] + 1:
+            ranges[-1][1] = cpu
+        else:
+            ranges.append([cpu, cpu])
+    return ",".join(str(a) if a == b else f"{a}-{b}" for a, b in ranges)
+
+
+def _read_cpus(path: Path, otherwise: set[int]) -> set[int]:
+    try:
+        return parse_cpus(path.read_text()) or otherwise
+    except (OSError, ValueError):
+        return otherwise
+
+
+def all_cpus() -> set[int]:
+    return _read_cpus(SYSTEM_CPUS / "online", os.sched_getaffinity(0))
+
+
+def same_core(cpu: int) -> frozenset[int]:
+    """Return every CPU number of one physical core."""
+    return frozenset(_read_cpus(SYSTEM_CPUS / f"cpu{cpu}" / "topology" / "thread_siblings_list", {cpu}))
+
+
+def _speed(cpu: int) -> int:
+    try:
+        return int((SYSTEM_CPUS / f"cpu{cpu}" / "cpufreq" / "cpuinfo_max_freq").read_text())
+    except (OSError, ValueError):
+        return 0
+
+
+# What is known about this computer. Kept outside the project, so that a new copy knows it too.
+
+def state_folder() -> Path:
+    return Path(os.environ.get("XDG_STATE_HOME") or Path.home() / ".local" / "state") / "energy-anomaly"
+
+
+def read_state() -> dict:
+    try:
+        state = json.loads((state_folder() / "cpu_check.json").read_text())
+        return {**state, "bad": [int(cpu) for cpu in state.get("bad", [])]}
+    except (OSError, ValueError, TypeError, AttributeError):
+        return {"bad": []}
+
+
+def _replace(path: Path, text: str) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    new = path.with_name(f"{path.name}.{os.getpid()}")
+    new.write_text(text)
+    new.replace(path)
+
+
+def save_state(**changes) -> None:
+    state = {**read_state(), **changes}
+    _replace(state_folder() / "cpu_check.json", json.dumps(state))
+    # start.sh reads this list before it starts Python
+    _replace(state_folder() / "good_cpus", format_cpus(all_cpus() - set(state["bad"])) if state["bad"] else "")
+
+
+def bad_cpus() -> set[int]:
+    return set(read_state()["bad"])
+
+
+def apply_limit() -> set[int]:
+    """Keep this program, and all it starts, off the faulty cores. Returns the CPUs it avoids."""
+    bad = bad_cpus()
+    if not bad or os.environ.get("ENERGY_ALL_CPUS") or not hasattr(os, "sched_setaffinity"):
+        return set()
+    now = os.sched_getaffinity(0)
+    if now & bad and now - bad:
+        os.sched_setaffinity(0, now - bad)
+    return bad
+
+
+def forget() -> None:
+    """Use every core again after a repair, and ignore crashes from before it."""
+    save_state(bad=[], time=0, repaired=time.time())
+    if hasattr(os, "sched_setaffinity"):
+        os.sched_setaffinity(0, all_cpus())
+
+
+# Finding faulty cores
+
+def _try_cpu(cpu: int) -> str | None:
+    """Return what the CPU calculated, None if it may not be used here, or a description of the failure."""
+    try:
+        result = subprocess.run([sys.executable, "-c", WORK, str(cpu)], capture_output=True, text=True, timeout=TRY_SECONDS)
+    except subprocess.TimeoutExpired:
+        return f"CPU {cpu} hung"
+    if result.returncode == NOT_ALLOWED:
+        return None
+    return result.stdout.strip() if result.returncode == 0 else f"CPU {cpu} crashed"
+
+
+def _read_log(since: float) -> str:
+    try:
+        return subprocess.run(["journalctl", "-k", "--no-pager", "--since", f"@{int(since)}"],
+                              capture_output=True, text=True, timeout=20).stdout
+    except (OSError, subprocess.SubprocessError):
+        return ""
+
+
+def logged_crashes() -> Counter:
+    """Count recent Python crashes in the system log for each physical core."""
+    since = max(time.time() - LOG_DAYS * 86400, read_state().get("repaired", 0))
+    found = re.findall(r"\bpython[\d.]*\[\d+\]: segfault .*likely on CPU (\d+)", _read_log(since))
+    return Counter(same_core(int(cpu)) for cpu in found)
+
+
+def judge(faulty: set[frozenset[int]], logged: Counter) -> set[int]:
+    """Combine the cores known or tested to be faulty with the log.
+
+    A program error crashes on any core, so the log alone counts only when crashes pile up on one core.
+    Once this computer has a faulty core, one logged crash is enough to avoid another.
+    """
+    total = sum(logged.values())
+    bad = set(faulty) | {core for core, count in logged.items() if count >= LOG_CRASHES and count * 4 >= total}
+    if bad:
+        bad |= set(logged)
+    return {cpu for core in bad for cpu in core}
+
+
+def check(show: Callable[[str], None] = lambda text: None) -> tuple[set[int], bool]:
+    """Test every core and save the outcome. Returns the CPUs to avoid and whether enough good ones remain.
+
+    Known faulty cores stay on the list: a rare fault can pass a test, so only ``forget`` removes them.
+    """
+    known = bad_cpus()
+    cores = sorted({same_core(cpu) for cpu in all_cpus() - known}, key=min)
+    top = max((_speed(min(core)) for core in cores), default=0)
+    fast = [core for core in cores if _speed(min(core)) == top]
+    if len(fast) * 2 > len(cores):
+        fast = []  # All cores are alike
+    outputs: list[tuple[frozenset[int], str | None]] = []
+    for number, core in enumerate(cores, 1):
+        show(f"Testing CPU core {number} of {len(cores)}")
+        for _ in range(FAST_TRIES if core in fast else TRIES):
+            outputs.append((core, _try_cpu(min(core))))
+            if outputs[-1][1] is None or outputs[-1][1].startswith("CPU "):
+                break
+    show("Testing all CPU cores together")
+    cpus = sorted(cpu for core in cores for cpu in core)
+    if cpus:
+        with ThreadPoolExecutor(len(cpus)) as pool:
+            for _ in range(2):
+                outputs += zip(map(same_core, cpus), pool.map(_try_cpu, cpus))
+    outputs = [(core, output) for core, output in outputs if output is not None]
+    common = Counter(output for _, output in outputs).most_common(1)
+    failed = {core for core, output in outputs if output != common[0][0] or output.startswith("CPU ")}
+    if failed and len(failed) * 2 > len(cores):  # Memory, settings or a broken installation, not single cores
+        save_state(time=time.time())
+        return known, False
+    return _learn(known, failed)
+
+
+def _learn(known: set[int], failed: set[frozenset[int]]) -> tuple[set[int], bool]:
+    bad = known | (judge(failed | set(map(same_core, known)), logged_crashes()) & all_cpus())
+    if len(bad) * 2 > len(all_cpus()):
+        save_state(time=time.time())
+        return known, False
+    save_state(bad=sorted(bad), time=time.time())
+    apply_limit()
+    return bad, True
+
+
+def after_crash() -> None:
+    """Look for a faulty core after a suspicious crash, so that the next attempt avoids it."""
+    if not hasattr(os, "sched_setaffinity") or os.environ.get("ENERGY_ALL_CPUS"):
+        return
+    state_folder().mkdir(parents=True, exist_ok=True)
+    with open(state_folder() / ".lock", "w") as lock:
+        try:
+            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except OSError:
+            return  # A run on another GPU is testing now
+        known = bad_cpus()
+        if time.time() - read_state().get("time", 0) < 3600:
+            bad, enough = _learn(known, set())  # Tested just now, so only read the log
+        else:
+            print("This crash can come from a faulty CPU core. Testing the cores, which takes a minute or two.", flush=True)
+            bad, enough = check()
+    if not enough:
+        print("Errors on many CPU cores: check the memory (XMP or EXPO), the BIOS and the installation.", flush=True)
+    elif bad - known:
+        print(f"Faulty CPU cores found. From now on, CPUs {format_cpus(bad)} are not used.", flush=True)
+
+
+# Starting programs
+
+def run_watched(command: Sequence[str], **options) -> int:
+    """Run an experiment script. End it if it hangs while starting, and look for the cause of a crash.
+
+    The script calls ``mark_started`` once its libraries are loaded. Later on, slow is normal.
+    """
+    with tempfile.TemporaryDirectory() as folder:
+        started = Path(folder) / "started"
+        environment = {**(options.pop("env", None) or os.environ), STARTED_FILE: str(started)}
+        with subprocess.Popen(command, env=environment, **options) as process:
+            try:
+                try:
+                    code = process.wait(START_SECONDS)
+                except subprocess.TimeoutExpired:
+                    if not started.exists():
+                        print(f"The program hung while starting ({START_SECONDS} s), so it was ended.", flush=True)
+                        process.kill()
+                    code = process.wait()
+            except BaseException:
+                process.kill()
+                raise
+        if code < 0 or (code not in (0, 2, 130) and not started.exists()):
+            after_crash()
+    return code
+
+
+def mark_started() -> None:
+    if path := os.environ.pop(STARTED_FILE, None):
+        try:
+            Path(path).touch()
+        except OSError:
+            pass

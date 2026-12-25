@@ -15,6 +15,12 @@ if ! command -v uv >/dev/null 2>&1; then
   exit 127
 fi
 
+# Keep every program below off CPU cores that the CPU check found faulty
+good_cpus="${XDG_STATE_HOME:-$HOME/.local/state}/energy-anomaly/good_cpus"
+if [[ -z "${ENERGY_ALL_CPUS:-}" && -s "$good_cpus" && "$(nproc)" == "$(nproc --all)" ]]; then
+  taskset -pc "$(<"$good_cpus")" $$ >/dev/null 2>&1 || true
+fi
+
 sync_args=(sync --locked)
 if [[ -n "${UV_EXTRAS:-}" ]]; then
   IFS=',' read -r -a extras <<< "$UV_EXTRAS"

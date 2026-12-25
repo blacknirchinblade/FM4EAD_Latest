@@ -1158,7 +1158,7 @@ def check_models() -> int:
 
 def setup_computer() -> int:
     action = _select("Set up this computer", [
-        Choice("Check the CPU for errors", "cpu", description="Tests every core. A faulty one can crash runs or save wrong numbers."),
+        Choice("Check the CPU for errors", "cpu", description="Tests every core. Faulty ones are not used any more, because they crash runs or save wrong numbers."),
         Choice("Check only", "--check", description="Lists what is installed or missing. Changes nothing."),
         Choice("Install what is missing", "", description="Skips what is installed and asks before each install."),
         Choice("Update everything", "--update", description="Updates uv, Ollama and installed models. May take long."),

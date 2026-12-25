@@ -83,11 +83,11 @@ def test_both_runs_every_mode_and_reports_failure(runner, monkeypatch):
 
     def run(command):
         commands.append(command)
-        return SimpleNamespace(returncode=1 if command[-1] == "off" else 0)
+        return 1 if command[-1] == "off" else 0
 
     monkeypatch.setattr(runner, "ensure_ollama_ready", lambda model: True)
     monkeypatch.setattr(runner, "get_thinking_modes", lambda model: ["off", "on"])
-    monkeypatch.setattr(runner.subprocess, "run", run)
+    monkeypatch.setattr(runner.cpu_guard, "run_watched", run)
 
     assert runner.run_thinking_modes("m", ["--thinking", "both", "--window-size", "48"]) == 1
     assert [command[-2:] for command in commands] == [["--thinking", "off"], ["--thinking", "on"]]

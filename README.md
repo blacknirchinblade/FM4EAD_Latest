@@ -59,8 +59,8 @@ Ctrl+C goes back, or stops a running experiment; finished buildings are saved.
 
 A window size that crashes is started again by itself, up to 3 attempts in total,
 and continues after its finished buildings. Restarts are listed in `restarts.log`
-in the results folder. If the errors differ each time, check the computer's CPU
-and memory: restarting cannot detect wrong numbers from faulty hardware.
+in the results folder. A run that hangs while starting is ended after 3 minutes and
+started again too.
 
 ### Several GPUs
 
@@ -82,9 +82,16 @@ GPUs. Models on single GPUs use a context length of 32,768 tokens unless
 
 A faulty CPU or memory can crash a run or, worse, save a wrong number without an error.
 
-- **Before a run**, the menu offers to test every CPU core, usually in about a minute.
-  If a core fails, you choose: do not start, start without that core, or start anyway.
-  It asks again after a week or after a crash. Also under **Set up this computer**.
+- **Before a run**, the menu tests every CPU core once a week, which takes a minute or
+  two. The fastest cores are tested most, because weak cores mostly fail at top speed.
+  It also reads the last 30 days of the system log for Python crashes on one core.
+- **Faulty cores are not used any more.** This covers the menu, its experiments and the
+  private Ollama servers. For the Ollama system service, the menu asks for `sudo`.
+- **After a crash** at the start of a run, or one like a segmentation fault, the cores
+  are tested again before the next attempt.
+- **After a repair**, choose **Set up this computer**, **Check the CPU for errors**, then
+  **Use all cores again**. The list is kept in `~/.local/state/energy-anomaly/`, so a new
+  copy of the project knows it too. `ENERGY_ALL_CPUS=1 ./start.sh` ignores it once.
 - **After a run**, every score is recalculated from the saved model answers. If a
   building is wrong, you choose whether to run it again; the wrong files are kept in
   `interrupted/`. **View results** can check all earlier runs too.
@@ -112,8 +119,9 @@ a new folder, or start fresh and delete them.
 
 `./start.sh dashboard` fills the terminal with running experiments and their time
 left, the best scores, stopped runs, free disk space, and the usage, memory,
-temperature and power of every GPU. It updates by
-itself and adapts to the size of the terminal. While an experiment runs, press `m`
+temperature and power of every GPU. The CPU is shown too, with the usage of each core;
+a red `×` is a faulty core that is not used. The graphs show the last few minutes. It
+updates by itself and adapts to the size of the terminal. While an experiment runs, press `m`
 for the menu or `d` for the dashboard; the run goes on in its own window, and `w` in
 the dashboard or **Watch the running experiment** in the menu returns to it.
 

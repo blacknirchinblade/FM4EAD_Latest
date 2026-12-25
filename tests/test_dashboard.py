@@ -13,7 +13,7 @@ import pytest
 from rich.console import Console
 
 from energy_anomaly_detection import cli, dashboard, menu
-from energy_anomaly_detection.utils import gpu_usage, run_screen, tmux
+from energy_anomaly_detection.utils import computer_usage, run_screen, tmux
 from energy_anomaly_detection.utils.run_screen import RunScreen, read_state, run_panel
 from test_menu import project, save_run  # noqa: F401
 
@@ -22,7 +22,8 @@ STATE = {"model": "gemma4:12b", "window_size": 48, "thinking": "off", "total": 4
          "mean_f1": 0.447, "answers": 3120, "failed": 3, "time_left": "3 h 10 min left, Fri 25 Dec 18:30"}
 
 
-CARD = gpu_usage.Usage(0, "RTX 5090", 97, 21, 32, 66, 410, 575)
+CARD = computer_usage.Usage(0, "RTX 5090", 97, 21, 32, 66, 410, 575)
+CPU = computer_usage.CpuUsage("Core i9-14900K", 12, (5.0, None, 99.0), 30, 188, 71)
 
 
 def render(renderable, width=80, height=24):
@@ -34,7 +35,8 @@ def render(renderable, width=80, height=24):
 @pytest.fixture
 def results(project, monkeypatch):  # noqa: F811
     root, _ = project
-    monkeypatch.setattr(gpu_usage, "read_usage", lambda: [CARD])
+    monkeypatch.setattr(computer_usage, "read_usage", lambda: [CARD])
+    monkeypatch.setattr(computer_usage.CpuReader, "read", lambda self: CPU)
     monkeypatch.setattr(menu, "DATA_PATH", root / "missing.csv")
     save_run(root, "a_partial", model="half:1")
     save_run(root, "b_finished", done=2, summary=True, model="done:1")
@@ -118,21 +120,50 @@ def test_dashboard_fits_every_terminal(results, width, height):
     assert any("gemma4:12b" in line for line in lines) and "r new run" in lines[-1]
     if height >= 40:
         shown = "\n".join(lines)
-        assert "done:1" in shown and "half:1" in shown and "RTX 5090" in shown and "missing" in shown
+        assert "done:1" in shown and "half:1" in shown and "RTX 5090" in shown and "i9-14900K" in shown and "missing" in shown
 
 
 @pytest.mark.parametrize("detailed", [False, True])
 @pytest.mark.parametrize("width", [48, 100])
-def test_gpu_panel_shows_usage_heat_and_power(monkeypatch, width, detailed):
-    hot = gpu_usage.Usage(1, "RTX 5090", None, None, None, 91, None, None)  # Reports little
-    monkeypatch.setattr(gpu_usage, "read_usage", lambda: [CARD, hot])
-    monitor = gpu_usage.GpuMonitor()
+def test_usage_panel_shows_gpus_and_cpu(monkeypatch, width, detailed):
+    hot = computer_usage.Usage(1, "RTX 5090", None, None, None, 91, None, None)  # Reports little
+    monkeypatch.setattr(computer_usage, "read_usage", lambda: [CARD, hot])
+    monkeypatch.setattr(computer_usage.CpuReader, "read", lambda self: CPU)
+    monitor = computer_usage.ComputerMonitor()
     assert monitor.panel() is None
     monitor.read()
     shown = render(monitor.panel(detailed), width)
-    for text in ("97%", "21/32 GB", "66°C", "410/575 W", "91°C", "GPU 1"):
+    for text in ("97%", "21/32 GB", "66°C", "410/575 W", "91°C", "GPU 1", "12%", "30/188 GB", "71°C", "1 off"):
         assert text in shown
     assert max(map(len, shown.splitlines())) <= width
+
+
+def test_usage_panel_works_without_a_gpu_or_cpu_details(monkeypatch):
+    monkeypatch.setattr(computer_usage, "read_usage", lambda: [])
+    monkeypatch.setattr(computer_usage.CpuReader, "read", lambda self: computer_usage.CpuUsage("CPU", 0, (0.0,), None, None, None))
+    monitor = computer_usage.ComputerMonitor()
+    monitor.read()
+    assert "1 cores" not in render(monitor.panel(True), 48) and "GPU" not in render(monitor.panel())
+    monkeypatch.setattr(computer_usage.CpuReader, "read", lambda self: None)
+    monitor.read()
+    assert monitor.panel() is None
+
+
+def test_cpu_usage_is_measured_for_each_core(monkeypatch):
+    # user nice system idle iowait irq softirq steal: CPU 1 works, CPUs 2 and 3 are one faulty core
+    first = "cpu 0 0 0 0 0 0 0 0\n" + "".join(f"cpu{n} 0 0 0 0 0 0 0 0\n" for n in range(4)) + "intr 5\n"
+    second = "cpu 100 0 0 250 50 0 0 0\ncpu0 0 0 0 100 0 0 0 0\ncpu1 80 0 10 10 0 0 0 0\ncpu2 9 0 0 0 0 0 0 0\ncpu3 0 0 0 9 0 0 0 0\n"
+    files = {"/proc/stat": first, "/proc/meminfo": "MemTotal: 2097152 kB\nMemAvailable: 1048576 kB\n",
+             "/proc/cpuinfo": "model name\t: 13th Gen Intel(R) Core(TM) i9-13900K\n"}
+    monkeypatch.setattr(computer_usage, "_read_text", lambda path: files.get(str(path), ""))
+    monkeypatch.setattr(computer_usage.cpu_guard, "same_core", lambda cpu: frozenset({cpu // 2 * 2, cpu // 2 * 2 + 1}))
+    monkeypatch.setattr(computer_usage.cpu_guard, "bad_cpus", lambda: {2, 3})
+    reader = computer_usage.CpuReader()
+    assert reader.read().busy == 0
+    files["/proc/stat"] = second
+    cpu = reader.read()
+    assert (cpu.name, round(cpu.busy), cpu.memory, cpu.total, cpu.heat) == ("Core i9-13900K", 25, 1, 2, None)
+    assert round(cpu.cores[0]) == 90 and cpu.cores[1] is None
 
 
 def test_dashboard_ranks_finished_runs_first(results):
