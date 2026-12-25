@@ -13,7 +13,7 @@ import pytest
 from rich.console import Console
 
 from energy_anomaly_detection import cli, dashboard, menu
-from energy_anomaly_detection.utils import tmux
+from energy_anomaly_detection.utils import run_screen, tmux
 from energy_anomaly_detection.utils.run_screen import RunScreen, read_state, run_panel
 from test_menu import project, save_run  # noqa: F401
 
@@ -53,6 +53,49 @@ def test_run_view_shows_only_the_latest_building_at_any_width(width):
 def test_run_view_works_before_the_first_building():
     assert "estimating" in render(run_panel({"model": "a:1", "window_size": 24}))
     assert "no anomalies" in render(run_panel({**STATE, "latest": {"building": 7, "f1": None}}))
+
+
+def test_run_view_shows_activity_and_speed(monkeypatch):
+    monkeypatch.setattr(run_screen.time, "time", lambda: 10_000.0)
+    state = {**STATE, "started": 6_220.0, "last_answer": 9_988.0, "seconds_per_answer": 5.0}
+    shown = render(run_panel(state))
+    assert "on answer 3,121 for 12 s" in shown and "5.0 s per window, 12 per minute" in shown and "1 h 3 min" in shown
+    assert "stuck" in render(run_panel({**state, "last_answer": 9_000.0}))
+    assert "stuck" not in render(run_panel({**state, "last_answer": 9_000.0, "seconds_per_answer": 200.0}))
+    assert "Working" not in render(run_panel({**state, "last_answer": None}))
+    monkeypatch.setattr(run_screen.time, "time", lambda: 10_000.1)
+    assert render(run_panel(state)) != shown  # It moves
+
+
+def test_speed_ignores_loading_and_the_last_state_is_saved(tmp_path, monkeypatch):
+    clock = [0.0]
+    monkeypatch.setattr(run_screen.time, "time", lambda: clock[0])
+    with RunScreen(Console(file=io.StringIO()), tmp_path, answers=10) as screen:
+        for moment in (60, 62, 64):  # The model loads for a minute
+            clock[0] = moment
+            screen.answered()
+        assert screen.state["seconds_per_answer"] == 2 and screen.state["answers"] == 13
+        screen.update(window_index=7)
+        assert "window_index" not in read_state(tmp_path)  # Saved less than a second ago
+        screen._saved = -10
+        screen._draw()
+        assert read_state(tmp_path)["window_index"] == 7
+
+
+@pytest.mark.skipif(not shutil.which("tmux"), reason="tmux is not installed")
+def test_windows_are_found_by_what_they_show(tmp_path, monkeypatch):
+    command = ["tmux", "-S", str(tmp_path / "socket"), "-f", "/dev/null"]
+    try:
+        subprocess.run([*command, "new-session", "-d", "sleep 30"], check=True, timeout=10)
+        pane = subprocess.check_output([*command, "display", "-p", "#{pane_id}"], text=True).strip()
+        monkeypatch.setenv("TMUX", f"{tmp_path / 'socket'},1,0")
+        monkeypatch.setenv("TMUX_PANE", pane)
+        assert not tmux.show_window("running")
+        with tmux.window_role("menu"), tmux.window_role("running"):
+            assert tmux.show_window("running") and not tmux.find_window("menu")
+        assert not tmux.find_window("running")
+    finally:
+        subprocess.run([*command, "kill-server"], capture_output=True)
 
 
 def test_run_reports_its_state_until_it_ends(tmp_path):

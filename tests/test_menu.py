@@ -42,8 +42,19 @@ def project(tmp_path, monkeypatch):
     monkeypatch.setattr(menu, "read_labels", lambda: {1: LABELS_1, 18: LABELS_18})
     monkeypatch.setattr(menu.notify, "ENV_FILE", tmp_path / ".env")
     monkeypatch.delenv("ALERT_EMAIL", raising=False)
+    monkeypatch.delenv("TMUX", raising=False)  # Never touch the windows of a real session
     monkeypatch.setattr(menu, "_run", lambda command, env=None: calls.append((command, env)) or 0)
     return tmp_path, calls
+
+
+@pytest.mark.parametrize("codes, expected", [([1, -11, 0], 0), ([1, 1, 1], 1), ([130], 130), ([2], 2), ([0], 0)])
+def test_a_continued_run_starts_again_after_a_crash(tmp_path, monkeypatch, codes, expected):
+    monkeypatch.setattr(menu, "RETRY_WAIT", 0)
+    left = list(codes)
+    monkeypatch.setattr(menu, "_run", lambda command, env=None: left.pop(0))
+    log = tmp_path / "restarts.log"
+    assert menu.run_again_after_crash(["run", "--model", "a:1"], {}, log) == expected
+    assert not left and (len(log.read_text().splitlines()) if log.exists() else 0) == len(codes) - 1
 
 
 def save_run(root, name="run", done=1, summary=False, **config):

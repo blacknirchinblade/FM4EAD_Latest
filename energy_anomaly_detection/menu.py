@@ -12,6 +12,7 @@ import re
 import shlex
 import shutil
 import textwrap
+import time
 from dataclasses import asdict, dataclass, field, replace
 from datetime import datetime
 from functools import lru_cache
@@ -42,6 +43,7 @@ CHECK_SCRIPT = "scripts/test_all_models.sh"
 WINDOWS = (24, 48, 72)
 MORE_WINDOWS = (6, 12, 96, 168)
 MAX_WINDOW = 720
+RETRY_WAIT = 5  # Seconds before a crashed run is started again
 THINKING = {
     "both": "Off, then on, as two separate experiments. A model with one mode runs once.",
     "off": "Fast answers without reasoning. A model that always thinks still runs with thinking on.",
@@ -624,6 +626,11 @@ def try_one_building(settings: Settings) -> int:
 
 def start_runs(settings: Settings, remember: bool = True) -> int:
     """Run every model in turn. A remembered run is offered again if it stops before the end."""
+    with tmux.window_role("running"):
+        return _start_runs(settings, remember)
+
+
+def _start_runs(settings: Settings, remember: bool) -> int:
     if not remember:
         return _run_models(settings)
     save_last_run(settings, finished=False)
@@ -875,6 +882,21 @@ def offer_to_continue() -> None:
         save_last_run(settings, finished=True)
 
 
+def run_again_after_crash(command: list[str], env: dict[str, str], log: Path, attempts: int = 3) -> int:
+    """Run ``command``, which resumes, and start it again after a crash, like run_all_buildings.sh does."""
+    for attempt in range(1, attempts + 1):
+        code = _run(command, env=env)
+        if code in (0, 2, 130) or attempt == attempts:  # Finished, wrong options or Ctrl+C
+            break
+        with open(log, "a") as file:
+            file.write(f"{datetime.now():%F %T}  {command[command.index('--model') + 1]}  "
+                       f"attempt {attempt} ended with code {code}\n")
+        console.print(f"[yellow]Stopped unexpectedly. Starting again (attempt {attempt + 1} of {attempts}); "
+                      "finished buildings are kept.[/yellow]")
+        time.sleep(RETRY_WAIT)
+    return code
+
+
 def resume_run() -> int:
     from energy_anomaly_detection.evaluation.advanced_metrics import METRICS_VERSION
 
@@ -908,7 +930,8 @@ def resume_run() -> int:
     command = resume_command(run)
     console.print(shlex.join(command), style="dim", highlight=False, markup=False, soft_wrap=True)
     email = load_settings().email
-    code = _run(command, env={**os.environ, "ALERT_EMAIL": email})
+    with tmux.window_role("running"):
+        code = run_again_after_crash(command, {**os.environ, "ALERT_EMAIL": email}, run.folder.parent.parent / "restarts.log")
     from energy_anomaly_detection import cleanup
 
     cleanup.free_gpu([run.config["model"]])
@@ -1232,13 +1255,21 @@ def main(section: str = "menu") -> int:
             return sections[section]()
         except KeyboardInterrupt:
             return 130
+    with tmux.window_role("menu"):
+        return main_menu(sections)
+
+
+def main_menu(sections: dict[str, Any]) -> int:
     try:
         offer_to_continue()
     except KeyboardInterrupt:
         pass
     while True:
         status = read_status()
+        watch = [Choice("Watch the running experiment", "watch", description="Go to its window. This menu stays open.")] \
+            if tmux.find_window("running") else []
         choice = _select("What would you like to do?", [
+            *watch,
             Choice("Run an experiment", "run", description="Choose models, windows and buildings, then start."),
             Choice("Continue a stopped run", "resume", description="Go on where it stopped. Finished buildings are kept."),
             Choice("Dashboard", "dashboard", description="Full screen: progress, time left, best scores and the GPU, live."),
@@ -1257,6 +1288,8 @@ def main(section: str = "menu") -> int:
         try:
             if choice == "dashboard":
                 open_dashboard(in_menu=True)
+            elif choice == "watch":
+                tmux.show_window("running")
             else:
                 sections[choice]()
         except KeyboardInterrupt:
@@ -1279,7 +1312,8 @@ def stop_running() -> int:
 def open_dashboard(in_menu: bool = False) -> int:
     from energy_anomaly_detection import dashboard
 
-    section = dashboard.show()
+    with tmux.window_role("dashboard"):
+        section = dashboard.show()
     if section is None or (in_menu and section == "menu"):
         return 0
     # Opened outside tmux, a run started from here must still survive a closed terminal

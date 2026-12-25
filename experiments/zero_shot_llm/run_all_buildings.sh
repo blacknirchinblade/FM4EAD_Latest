@@ -79,6 +79,10 @@ for i in "${!WINDOWS[@]}"; do
         RUN_POSITION="${RUN_POSITION:+$RUN_POSITION, }window size $((i + 1)) of ${#WINDOWS[@]}" "${command[@]}" || code=$?
         (( code != 0 && code != 130 && code != 2 && attempt < ATTEMPTS )) || break
         restarts=$((restarts + 1))
+        if [[ -t 0 && -t 1 ]]; then  # A crash can leave the terminal in full-screen mode
+            stty sane || true
+            printf '\e[?1049l\e[?25h'
+        fi
         mkdir -p "$(dirname "$RESTART_LOG")"
         printf '%s  %s  %sh  attempt %s ended with code %s\n' "$(date '+%F %T')" "$MODEL" "$window" "$attempt" "$code" >> "$RESTART_LOG"
         ui_note "${window}h stopped unexpectedly. Starting it again (attempt $((attempt + 1)) of ${ATTEMPTS}); finished buildings are kept."

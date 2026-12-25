@@ -7,7 +7,13 @@ __affiliation__ = "Edge Intelligence Lab, IISc"
 
 import json
 import os
+import select
+import sys
+import termios
+import threading
 import time
+import tty
+from collections import deque
 from pathlib import Path
 from typing import Any
 
@@ -19,7 +25,12 @@ from rich.progress_bar import ProgressBar
 from rich.table import Table
 from rich.text import Text
 
+from energy_anomaly_detection.utils import tmux
+from energy_anomaly_detection.utils.time_left import format_duration
+
 STATE_FILE = ".live.json"
+SPINNER = "⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏"
+KEYS = {"m": "menu", "d": "dashboard"}  # Opened beside the run, which goes on
 
 
 def read_state(folder: Path) -> dict[str, Any]:
@@ -37,6 +48,27 @@ def _bar(name: str, done: int, total: int, unit: str) -> tuple:
             Text(f"{done:,}/{total:,} {unit}", no_wrap=True))
 
 
+def _short(seconds: float) -> str:
+    seconds = max(0, int(seconds))
+    return f"{seconds} s" if seconds < 60 else f"{seconds // 60} min {seconds % 60} s" if seconds < 3600 else format_duration(seconds)
+
+
+def _activity(state: dict[str, Any], now: float) -> Text:
+    """Say how long the model has worked on this answer, because a spinner also turns when a model is stuck."""
+    waited = now - state["last_answer"]
+    speed = state.get("seconds_per_answer")
+    if waited > max(300, 10 * (speed or 0)):
+        return Text(f"no answer for {_short(waited)}; the model may be stuck", "bold yellow")
+    if not speed:
+        return Text(f"waiting {_short(waited)} for the first answers", "cyan")
+    return Text(f"on answer {state.get('answers', 0) + 1:,} for {_short(waited)}", "cyan")
+
+
+def _speed(seconds: float) -> str:
+    rate = 60 / max(seconds, 0.01)
+    return f"{seconds:.1f} s per window, " + (f"{rate:.0f} per minute" if rate >= 2 else f"{rate * 60:.0f} per hour")
+
+
 def run_panel(state: dict[str, Any], title: str | None = None) -> Panel:
     """Draw one experiment. Only the building in progress and the latest finished one are shown."""
     bars = Table.grid(padding=(0, 2), expand=True)
@@ -50,6 +82,9 @@ def run_panel(state: dict[str, Any], title: str | None = None) -> Panel:
     facts = Table.grid(padding=(0, 2))
     facts.add_column(style="dim", no_wrap=True, min_width=9)
     facts.add_column(overflow="fold")
+    now = time.time()
+    if state.get("last_answer"):
+        facts.add_row("Working", _activity(state, now))
     if state.get("building") is not None:
         facts.add_row("Now", f"building {state['building']}")
     latest = state.get("latest")
@@ -66,9 +101,14 @@ def run_panel(state: dict[str, Any], title: str | None = None) -> Panel:
     answers, failed = state.get("answers", 0), state.get("failed", 0)
     if answers:
         facts.add_row("Answers", Text(f"{answers:,}, {failed:,} failed", "red" if failed else ""))
+    if state.get("seconds_per_answer"):
+        facts.add_row("Speed", _speed(state["seconds_per_answer"]))
+    if state.get("started"):
+        facts.add_row("Running", f"for {_short(now - state['started'])}")
     facts.add_row("Time left", Text(state.get("time_left") or "estimating", "yellow"))
 
     heading = title or f"{state.get('model', '?')}, {state.get('window_size', '?')}h, thinking {state.get('thinking', '?')}"
+    heading = f"{SPINNER[int(now * 10) % len(SPINNER)]} {heading}"
     return Panel(Group(bars, facts), title=Text(heading, "bold"), title_align="left", border_style="cyan",
                  subtitle=Text(state["position"], "dim") if state.get("position") else None, subtitle_align="right",
                  box=box.ROUNDED, padding=(0, 1))
@@ -84,38 +124,86 @@ class RunScreen:
     def __init__(self, console: Console, folder: Path, **state: Any):
         self.console = console
         self.folder = folder
-        self.state = {"position": os.environ.get("RUN_POSITION", ""), **state}
+        self.state = {"position": os.environ.get("RUN_POSITION", ""), "started": time.time(), "last_answer": time.time(), **state}
+        self._answered = deque([time.time()], maxlen=21)  # The speed of the latest 20 answers
         self._saved = 0.0
-        self._live = Live(get_renderable=self._draw, console=console, screen=True, refresh_per_second=2) \
+        self._unsaved = False
+        self._lock = threading.Lock()  # The drawing thread also saves
+        self._closed = threading.Event()
+        self._terminal: list | None = None
+        self._live = Live(get_renderable=self._draw, console=console, screen=True, refresh_per_second=5) \
             if console.is_terminal else None
 
     def _draw(self) -> Group:
-        leave = "Ctrl+B then D leaves it running. " if os.environ.get("TMUX") else ""
+        if self._unsaved:
+            self._save()  # A slow answer must not hide the updates just before it
+        keys = Text(" ")
+        for key, name in KEYS.items() if self._terminal else ():
+            keys.append(key, "bold cyan").append(f" {name}   ", "dim")
+        keys.append("Ctrl+C", "bold cyan").append(" stop; finished buildings are saved", "dim")
+        if not self._terminal:
+            keys.append("\n Menu or dashboard: run ./start.sh in a second terminal", "dim")
         return Group(
             run_panel(self.state),
-            Text(f" {leave}Ctrl+C stops; finished buildings are saved.", "dim"),
+            keys,
             Text(f" {self.folder}", "dim", overflow="fold"),
         )
 
     def update(self, **changes: Any) -> None:
         self.state.update(changes)
-        # Windows can pass quickly, so save at most once per second, but never miss a finished building
-        if "latest" in changes or time.monotonic() - self._saved >= 1:
+        self._save("latest" in changes)
+
+    def answered(self) -> None:
+        """Count one model answer and measure the speed."""
+        now = time.time()
+        self._answered.append(now)
+        # The first answer includes loading the model, so the speed starts after it
+        times = list(self._answered) if len(self._answered) == self._answered.maxlen else list(self._answered)[1:]
+        speed = (times[-1] - times[0]) / (len(times) - 1) if len(times) > 1 else None
+        self.state.update(answers=self.state.get("answers", 0) + 1, last_answer=now, seconds_per_answer=speed)
+
+    def _save(self, important: bool = False) -> None:
+        """Save at most once per second, because windows can pass quickly, but never miss a finished building."""
+        with self._lock:
+            self._unsaved = not important and time.monotonic() - self._saved < 1
+            if self._unsaved or self._closed.is_set():
+                return
             self._saved = time.monotonic()
             try:
                 temporary = self.folder / f"{STATE_FILE}.tmp"
-                temporary.write_text(json.dumps(self.state))
+                temporary.write_text(json.dumps(dict(self.state)))
                 temporary.replace(self.folder / STATE_FILE)
             except OSError:
                 pass  # Only the display depends on this file
 
+    def _read_keys(self) -> None:
+        while not self._closed.is_set():
+            if select.select([sys.stdin], [], [], 0.3)[0]:
+                key = os.read(sys.stdin.fileno(), 32).decode(errors="ignore").lower()
+                if key in KEYS:
+                    tmux.open_window(KEYS[key])
+                elif not key:
+                    return
+
+    def _start_keys(self) -> None:
+        """Other windows need tmux; without it, keys do nothing here."""
+        if os.environ.get("TMUX") and sys.stdin.isatty():
+            self._terminal = termios.tcgetattr(sys.stdin)
+            tty.setcbreak(sys.stdin)  # Ctrl+C still stops the run
+            threading.Thread(target=self._read_keys, daemon=True).start()
+
     def stop(self) -> None:
+        self._closed.set()
         if self._live:
             self._live.stop()
+        if self._terminal:
+            termios.tcsetattr(sys.stdin, termios.TCSADRAIN, self._terminal)
+            self._terminal = None
 
     def __enter__(self) -> "RunScreen":
         self.update()
         if self._live:
+            self._start_keys()
             self._live.start()
         return self
 

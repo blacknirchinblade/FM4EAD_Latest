@@ -80,8 +80,13 @@ a new folder, or start fresh and delete them.
 
 `./start.sh dashboard` fills the terminal with running experiments and their time
 left, the best scores, stopped runs, the GPU and free disk space. It updates by
-itself and adapts to the size of the terminal. It can be opened in a second
-terminal while an experiment runs.
+itself and adapts to the size of the terminal. While an experiment runs, press `m`
+for the menu or `d` for the dashboard; the run goes on in its own window, and `w` in
+the dashboard or **Watch the running experiment** in the menu returns to it.
+
+A running experiment shows a moving sign, how long the model has worked on the
+current answer, and the speed of the latest 20 answers. A warning appears when an
+answer takes unusually long, because the moving sign alone does not prove progress.
 
 ### Terminal session
 

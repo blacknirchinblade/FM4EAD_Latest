@@ -12,7 +12,9 @@ import shutil
 import subprocess
 import sys
 import time
+from contextlib import contextmanager
 from pathlib import Path
+from typing import Iterator
 
 PROJECT_ROOT = Path(__file__).resolve().parents[2]
 SESSION = "energy"
@@ -36,6 +38,58 @@ def session_exists() -> bool:
 def close_session() -> None:
     """End the session and everything in it. Called from inside, this also ends the caller."""
     subprocess.run([*_tmux(), "kill-server"], capture_output=True, check=False)
+
+
+def _here(*command: str) -> str:
+    """Run a tmux command in the session around this program."""
+    try:
+        return subprocess.run(["tmux", *command], capture_output=True, text=True, timeout=5).stdout.strip()
+    except (OSError, subprocess.SubprocessError):
+        return ""
+
+
+def find_window(role: str) -> str | None:
+    """Return the window that now shows ``role``: menu, dashboard or running."""
+    if not os.environ.get("TMUX"):
+        return None
+    windows = (line.split() for line in _here("list-windows", "-F", "#{window_id} #{@energy_role}").splitlines())
+    return next((window[0] for window in windows if window[1:] == [role]), None)
+
+
+def show_window(role: str) -> bool:
+    window = find_window(role)
+    if window:
+        _here("select-window", "-t", window)
+    return bool(window)
+
+
+def open_window(section: str) -> None:
+    """Show ``section`` in another window, without disturbing this one."""
+    if not show_window(section):
+        window = _here("new-window", "-P", "-F", "#{window_id}", "-n", section, "-c", str(PROJECT_ROOT),
+                       f"{shlex.quote(sys.executable)} -m energy_anomaly_detection.cli {section}")
+        _here("set-option", "-w", "-t", window, "@energy_role", section)
+
+
+@contextmanager
+def window_role(role: str) -> Iterator[None]:
+    """Name this window after what it shows, so that it can be found again."""
+    pane = os.environ.get("TMUX_PANE")
+    if not (os.environ.get("TMUX") and pane):
+        yield
+        return
+    before = _here("show-options", "-wqv", "-t", pane, "@energy_role")
+
+    def name(value: str) -> None:
+        _here("set-option", "-w", "-t", pane, "@energy_role", value)
+        if value and "/energy-" in os.environ["TMUX"]:  # Leave the names of your own windows alone
+            _here("rename-window", "-t", pane, value)
+
+    name(role)
+    try:
+        yield
+    finally:
+        name(before)
 
 
 def _section_command(section: str) -> str:

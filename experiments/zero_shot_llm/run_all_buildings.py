@@ -2707,7 +2707,9 @@ def main():
         }
 
     with RunScreen(console, experiment_dir, model=args.model, window_size=window_size, thinking=args.thinking,
-                   total=total_buildings, done=total_buildings - len(remaining), **scores_so_far()) as screen:
+                   total=total_buildings, done=total_buildings - len(remaining), **scores_so_far(),
+                   # Parallel windows do not report single answers
+                   **({'last_answer': None} if args.parallel_windows > 1 else {})) as screen:
         for building_idx, building_id in enumerate(all_buildings):
             if int(building_id) in completed_buildings:
                 continue
@@ -2726,6 +2728,8 @@ def main():
             def window_callback(idx, total, status):
                 calls = planned.get(int(building_id), ())
                 done = calls[min(idx, len(calls)) - 1] if idx and len(calls) else 0
+                if status.startswith('F1='):  # Not a skipped window
+                    screen.answered()
                 screen.update(window_index=int(idx), windows=int(total), time_left=time_left.text(done))
             
             building_log = process_building(

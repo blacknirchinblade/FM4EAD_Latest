@@ -27,11 +27,12 @@ from rich.table import Table
 from rich.text import Text
 
 from energy_anomaly_detection import menu
+from energy_anomaly_detection.utils import tmux
 from energy_anomaly_detection.utils.run_screen import read_state, run_panel
 
 WIDE = 110  # Columns needed to show two columns of panels
-KEYS = {"r": ("run", "new run"), "c": ("resume", "continue"), "a": ("add", "add model"),
-        "v": ("results", "results"), "s": ("stop", "stop"), "m": ("menu", "menu"), "q": (None, "close")}
+KEYS = {"m": ("menu", "menu"), "w": ("watch", "watch run"), "r": ("run", "new run"), "c": ("resume", "continue"), "a": ("add", "add model"),
+        "v": ("results", "results"), "s": ("stop", "stop"), "q": (None, "close")}
 
 
 @dataclass
@@ -42,6 +43,7 @@ class Snapshot:
     scores: list[tuple[menu.SavedRun, float | None, int]] = field(default_factory=list)
     stopped: list[menu.SavedRun] = field(default_factory=list)
     computer: list[tuple[str, str]] = field(default_factory=list)
+    can_watch: bool = False  # The run has a window in this tmux session
 
 
 def read_gpus() -> list[tuple[str, str]]:
@@ -73,7 +75,7 @@ class Reader:
 
     def read(self) -> Snapshot:
         runs = [run for root in menu.saved_roots() for run in menu.find_runs(root)]
-        snapshot = Snapshot()
+        snapshot = Snapshot(can_watch=tmux.find_window("running") is not None)
         for run in runs:
             if run.running:
                 config = run.config
@@ -162,6 +164,8 @@ def draw(snapshot: Snapshot | None, console: Console) -> Layout:
     header.add_row(Text(" Energy Anomaly Detection", "bold cyan"), Text(f"{datetime.now():%a %d %b %H:%M:%S} ", "dim"))
     footer = Text(" ", no_wrap=True, overflow="ellipsis")
     for key, (_, name) in KEYS.items():
+        if key == "w" and not (snapshot and snapshot.can_watch):
+            continue
         footer.append(key, "bold cyan").append(f" {name}   ", "dim")
 
     room = max(3, height - 2)
@@ -225,11 +229,13 @@ def show(refresh: float = 2.0) -> str | None:
     try:
         tty.setcbreak(descriptor)
         worker.start()
-        with Live(get_renderable=lambda: draw(state["snapshot"], console), console=console, screen=True, refresh_per_second=4):
+        with Live(get_renderable=lambda: draw(state["snapshot"], console), console=console, screen=True, refresh_per_second=5):
             while True:
                 if select.select([descriptor], [], [], 0.5)[0]:
                     key = os.read(descriptor, 32).decode(errors="ignore").lower()
-                    if key in KEYS:
+                    if key == "w":
+                        tmux.show_window("running")
+                    elif key in KEYS:
                         return KEYS[key][0]
                     if key in ("\x1b", "\x04", ""):  # Esc, Ctrl+D or a closed terminal
                         return None
