@@ -939,6 +939,8 @@ def process_window(window: pd.DataFrame, window_index: int, building_id: int,
             temperature=current_temperature
         )
         
+        window_log.retry_count = response.get('retry_count', 0)
+
         if response['success']:
             parsing_result = model.parse_response_robust(
                 response_content=response['content'],
@@ -950,6 +952,7 @@ def process_window(window: pd.DataFrame, window_index: int, building_id: int,
             retry_attempted = False
             if not parsing_result.success or (parsing_result.predictions and len(parsing_result.predictions) != len(true_labels)):
                 retry_attempted = True
+                window_log.retry_count += 1
                 if parsing_result.error_feedback:
                     logger.warning(f"  Misalignment detected (Building {building_id}, Window {window_index}). Retrying with error feedback...")
                     
@@ -971,9 +974,12 @@ def process_window(window: pd.DataFrame, window_index: int, building_id: int,
                         # Log retry response
                         llm_log.raw_response = retry_response.get('content', '')
                         llm_log.thinking = retry_response.get('thinking', '')
-                        llm_log.inference_time = retry_response.get('inference_time', 0)
-                        llm_log.completion_tokens = retry_response.get('completion_tokens', 0)
-                        logger.info(f" Retry successful for Building {building_id}, Window {window_index}")
+                        llm_log.inference_time += retry_response.get('inference_time', 0)
+                        llm_log.prompt_tokens += retry_response.get('prompt_tokens', 0)
+                        llm_log.completion_tokens += retry_response.get('completion_tokens', 0)
+                        llm_log.total_tokens += retry_response.get('total_tokens', 0)
+                        outcome = "successful" if parsing_result.success else "failed"
+                        logger.info(f" Retry {outcome} for Building {building_id}, Window {window_index}")
             
             # Track if response was misaligned
             is_misaligned = False
@@ -1279,9 +1285,23 @@ def process_windows_parallel(
                     logger.error(f"Window {window_idx} failed with exception: {e}")
                     batch_failed.append(window_idx)
                     # Create error result
+                    failed_window = windows[window_idx]
                     error_log = WindowLog(
                         building_id=building_id,
                         window_index=window_idx,
+                        timestamp_start=pd.Timestamp(failed_window['timestamp'].iloc[0]).isoformat(),
+                        timestamp_end=pd.Timestamp(failed_window['timestamp'].iloc[-1]).isoformat(),
+                        window_size_hours=window_size,
+                        total_points=len(failed_window),
+                        timestamps=[pd.Timestamp(ts).isoformat() for ts in failed_window['timestamp']],
+                        true_labels=failed_window['anomaly'].tolist(),
+                        true_anomaly_count=int(failed_window['anomaly'].sum()),
+                        true_anomaly_ratio=float(failed_window['anomaly'].mean()),
+                        predictions=[0] * len(failed_window),
+                        llm_model=model.model_name,
+                        prompt_technique=prompt_technique,
+                        prompt_profile=prompt_profile,
+                        thinking_mode=getattr(model, 'thinking', 'default'),
                         normal_sample=window_idx in normal_windows,
                         success=False,
                         error_message=str(e)
