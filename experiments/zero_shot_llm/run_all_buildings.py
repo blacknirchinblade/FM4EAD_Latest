@@ -86,7 +86,8 @@ from energy_anomaly_detection.data.temporal_filter import TemporalFilter
 from energy_anomaly_detection.models.ollama_models import OllamaModel, get_thinking_modes, model_is_available
 from energy_anomaly_detection.models import model_names
 from energy_anomaly_detection.models.api_models import APIModel
-from energy_anomaly_detection.prompts.prompt_builder import PromptBuilder
+from energy_anomaly_detection.prompts.prompt_builder import METER_PROFILES, PromptBuilder
+from energy_anomaly_detection.schemas.response_schemas import anomaly_indices_schema
 from energy_anomaly_detection.utils.enhanced_experiment_logger import (
     EnhancedExperimentLogger, WindowLog, BuildingLog, LLMInteractionLog
 )
@@ -760,7 +761,7 @@ def process_window(window: pd.DataFrame, window_index: int, building_id: int,
         explanation_needed: If True, use explanation prompt and extract explanations
         num_few_shot: Number of few-shot examples to include (0=zero-shot)
         reasoning_variant: Reasoning variant for reasoning models (universal/compact/structured)
-        prompt_profile: Versioned prompt profile (standard/meter_indices_v1)
+        prompt_profile: Versioned prompt profile (standard or one of METER_PROFILES)
         test_normal: Send the window to the model even if it has no labeled anomalies
         saved: An earlier good answer to reuse instead of asking the model, from ``load_saved_answers``
     """
@@ -846,6 +847,10 @@ def process_window(window: pd.DataFrame, window_index: int, building_id: int,
             prompt_profile=prompt_profile
         )
         
+        # The second prompt version also makes Ollama return valid JSON; the first stays as it was
+        answer_schema = (anomaly_indices_schema(len(window), explanation_needed)
+                         if prompt_profile.startswith('meter_indices_v2') else None)
+
         # Set temperature based on prompt technique (CoT needs slightly higher for reasoning)
         current_temperature = TEMPERATURE_COT if prompt_technique == 'chain_of_thought' else TEMPERATURE_BASE
         
@@ -862,7 +867,8 @@ def process_window(window: pd.DataFrame, window_index: int, building_id: int,
                 prompt=prompt,
                 expected_length=len(window),
                 base_temperature=current_temperature,
-                max_retries=3
+                max_retries=3,
+                answer_schema=answer_schema
             )
         
         llm_log = LLMInteractionLog(
@@ -910,7 +916,8 @@ def process_window(window: pd.DataFrame, window_index: int, building_id: int,
                         expected_length=len(window),
                         base_temperature=current_temperature,
                         error_feedback=parsing_result.error_feedback,
-                        max_tokens_override=None
+                        max_tokens_override=None,
+                        answer_schema=answer_schema
                     )
                     
                     if retry_response['success']:
@@ -2250,9 +2257,9 @@ def main():
                        choices=available_techniques,
                        help=f'Prompt technique (default: base)')
     
-    parser.add_argument('--prompt-profile', choices=['standard', 'meter_indices_v1'],
+    parser.add_argument('--prompt-profile', choices=['standard', *METER_PROFILES],
                        default='standard',
-                       help='Versioned prompt profile. meter_indices_v1 uses meter readings only and sparse index output.')
+                       help='Versioned prompt profile. The meter_indices profiles use meter readings only and ask for the anomalous hours.')
 
     parser.add_argument('--thinking', choices=['default', 'on', 'off', 'both'], default='default',
                        help='Ollama thinking mode. both runs off then on as separate experiments, or only '
@@ -2356,13 +2363,13 @@ def main():
     # Parse settings
     selected_features = FeatureRegistry.parse_feature_selection(args.features)
     
-    if args.prompt_profile == 'meter_indices_v1':
+    if args.prompt_profile in METER_PROFILES:
         if args.prompt_technique != 'base':
-            parser.error('--prompt-profile meter_indices_v1 requires --prompt-technique base')
+            parser.error(f'--prompt-profile {args.prompt_profile} requires --prompt-technique base')
         if selected_features:
-            parser.error('--prompt-profile meter_indices_v1 uses meter readings only; set --features none')
+            parser.error(f'--prompt-profile {args.prompt_profile} uses meter readings only; set --features none')
         if args.num_few_shot:
-            parser.error('--prompt-profile meter_indices_v1 is zero-shot; set --num-few-shot 0')
+            parser.error(f'--prompt-profile {args.prompt_profile} is zero-shot; set --num-few-shot 0')
 
     if args.redo_failed:
         args.resume = True

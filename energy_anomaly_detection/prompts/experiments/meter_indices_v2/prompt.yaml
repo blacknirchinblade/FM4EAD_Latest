@@ -1,0 +1,27 @@
+author: Ganesh
+affiliation: Edge Intelligence Lab, IISc
+profile: meter_indices_v2
+version: 2.0.0
+description: Zero-shot detection from hourly meter readings, without any sample answer.
+# What the prompt says about anomalies. The main prompt names no types, so it does not steer the model.
+variants:
+  meter_indices_v2: ""
+  meter_indices_v2_general: >-
+    An hour is anomalous if its reading clearly does not fit the other readings in this window,
+    whether it is a single hour or part of several unusual hours in a row.
+  meter_indices_v2_types: >-
+    An anomaly can be a spike, a drop, a reading at or near zero, a reading that stays constant,
+    a sudden change to a higher or lower level, several unusual hours in a row, a break in the
+    daily pattern, or anything else that does not fit this window.
+template: |
+  You are an energy analyst. Below is the electricity use of one building, one reading
+  per hour, written as hour:reading, from hour 0 to hour {last_index}.
+
+  {indexed_readings}
+
+  Read the values yourself and decide which hours are anomalous, using only these readings.
+  {anomaly_description}
+  Answer with one JSON object:
+  - "anomaly_indices": the anomalous hours, as a list of whole numbers from 0 to {last_index}, or an empty list if there are none
+  {explanation_instruction}
+  Do not write code, calculations or any other text.

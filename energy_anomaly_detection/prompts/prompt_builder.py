@@ -54,6 +54,9 @@ import pandas as pd
 
 from energy_anomaly_detection.prompts.prompt_loader import PromptConfigLoader
 
+# Zero-shot profiles that show only the meter readings and ask for the anomalous hours
+METER_PROFILES = ("meter_indices_v1", "meter_indices_v2", "meter_indices_v2_general", "meter_indices_v2_types")
+
 
 class PromptBuilder:
     """
@@ -325,6 +328,8 @@ Engineered Features (GTE):
         else:  # base
             if prompt_profile == "meter_indices_v1":
                 prompt = self._build_meter_indices_prompt(meter_readings, include_explanation)
+            elif prompt_profile in METER_PROFILES:
+                prompt = self._build_meter_indices_v2_prompt(meter_readings, include_explanation, prompt_profile)
             else:
                 prompt = self._build_base_prompt(
                     building_id, window_size, formatted_readings, feature_context, feature_data,
@@ -369,6 +374,21 @@ Engineered Features (GTE):
             output_example=output_example,
         )
     
+    def _build_meter_indices_v2_prompt(self, meter_readings: List[float], include_explanation: bool, variant: str) -> str:
+        """Render the zero-shot prompt, which has no sample answer that a model could copy."""
+        if not self.loader:
+            raise RuntimeError("Experimental prompt profiles require the YAML prompt loader")
+        profile = self.loader.get_experimental_prompt("meter_indices_v2")
+        prompt = profile["template"].format(
+            last_index=max(0, len(meter_readings) - 1),
+            indexed_readings=", ".join(f"{hour}:{float(value):g}" for hour, value in enumerate(meter_readings)),
+            anomaly_description=f"{profile['variants'][variant]}\n",
+            explanation_instruction=(
+                '- "explanations": for each anomalous hour, its "index" and a short "reason" based on its reading'
+                if include_explanation else ""),
+        )
+        return re.sub(r"\n{3,}", "\n\n", prompt)
+
     def _build_feature_context(
         self,
         selected_categories: List[str],

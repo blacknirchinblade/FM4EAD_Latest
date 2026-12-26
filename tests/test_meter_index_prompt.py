@@ -10,7 +10,7 @@ from types import SimpleNamespace
 import pytest
 
 from energy_anomaly_detection.models.llm_interface import LLMInterface
-from energy_anomaly_detection.prompts.prompt_builder import PromptBuilder
+from energy_anomaly_detection.prompts.prompt_builder import METER_PROFILES, PromptBuilder
 
 
 def test_meter_prompt_uses_indexed_readings_and_optional_explanations():
@@ -150,3 +150,15 @@ def test_standard_retry_feedback_is_unchanged():
         "Return building_1_status", expected_length=24, error_feedback="Need 24 values"
     )
     assert "Need 24 values" in model.prompts[0]
+
+
+@pytest.mark.parametrize("hours", [6, 24])
+@pytest.mark.parametrize("profile", [name for name in METER_PROFILES if name != "meter_indices_v1"])
+def test_zero_shot_prompts_have_no_sample_answer(profile, hours):
+    prompt = PromptBuilder().build_prompt(
+        building_id=1, meter_readings=[10] * hours, selected_categories=[], window_size=hours,
+        prompt_technique="base", include_explanation=True, prompt_profile=profile)
+    assert "[" not in prompt and "Brief reason" not in prompt and "{" not in prompt
+    assert f"{hours - 1}:10\n" in prompt and f"from 0 to {hours - 1}" in prompt
+    assert '"anomaly_indices"' in prompt and '"explanations"' in prompt and "Do not write code" in prompt
+    assert ("spike" in prompt) == profile.endswith("_types")
