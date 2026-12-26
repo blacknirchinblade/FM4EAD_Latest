@@ -45,6 +45,9 @@ SMALL_MODELS_WITH_LENGTH_ISSUES = [
 ]
 
 
+# Signs that a model wrote a program instead of an answer
+PROGRAM_CODE = re.compile(r"```(?:python|py)\b|^\s*(?:import|from) \w+|^\s*def \w+\(|\benumerate\(|\bnp\.", re.MULTILINE)
+
 warnings.filterwarnings("ignore", category=UserWarning)
 
 @lru_cache(maxsize=512)
@@ -233,8 +236,10 @@ class LLMInterface:
                     'attempt': attempt + 1,
                     'temperature': temperature,
                     'max_tokens': dynamic_max_tokens,  # Log the dynamic token count
-                    'response_snippet': response.get('content', '')[:200] + '...' if response.get('content') else 'No content',
-                    'tokens_used': response.get('total_tokens', 0)
+                    'seconds': round(gen_time, 3),
+                    'completion_tokens': response.get('completion_tokens', 0),
+                    'problem': '',
+                    'raw_response': response.get('content', '')
                 }
                 all_responses.append(response_debug)
                 
@@ -251,7 +256,8 @@ class LLMInterface:
                     successful_response['dynamic_max_tokens'] = dynamic_max_tokens  # Track token count used
                     return successful_response
                 
-                self.logger.warning(f"Attempt {attempt + 1}/{max_retries} failed - invalid response format. Temperature: {temperature:.2f}, Tokens: {dynamic_max_tokens}")
+                response_debug['problem'] = self.describe_problem(response, expected_length)
+                self.logger.warning(f"Attempt {attempt + 1}/{max_retries} failed: {response_debug['problem']}. Temperature: {temperature:.2f}, Tokens: {dynamic_max_tokens}")
                 self.logger.debug(f"Raw response snippet: {response.get('content', '')[:200]}...")
                 
                 # Add delay before retry
@@ -274,7 +280,8 @@ class LLMInterface:
             'generation_time': total_generation_time,
             'retry_count': max_retries,
             'success': False,
-            'error_message': f"Maximum retries ({max_retries}) exceeded",
+            'error_message': f"No usable answer in {max_retries} attempts; the last one "
+                             f"{all_responses[-1]['problem'] if all_responses else 'could not be sent'}",
             'dynamic_max_tokens_used': dynamic_max_tokens,
             'all_attempts': all_responses
         }
@@ -372,6 +379,53 @@ class LLMInterface:
             
             return prompt + f"\n\nEXAMPLE OUTPUT FORMAT:\n{{\"building_{building_id}_status\": {example_list}}}\n\nIMPORTANT:\n- Copy EXACTLY this format\n- Replace values with your predictions\n- Keep list length EXACTLY {window_size}\n- ONLY output the JSON - NO other text"
     
+    def _read_answer(self, text: str) -> Optional[Dict]:
+        """Return the JSON of an answer. Text that mentions anomaly_indices is only ever read from that list."""
+        parsed = self._extract_and_clean_json(text)
+        if not text or "anomaly_indices" not in text or isinstance(parsed, dict) and isinstance(parsed.get("anomaly_indices"), list):
+            return parsed
+
+        # Another list, such as the meter readings, came first. A list inside program code is no answer.
+        prose = re.sub(r"```(?:python|py)\b[\s\S]*?(?:```|\Z)", " ", text)
+        found, position, decoder = None, prose.find("{"), json.JSONDecoder(strict=False)
+        while position >= 0:
+            try:
+                value, length = decoder.raw_decode(prose[position:])
+            except json.JSONDecodeError:
+                length = 1
+            else:
+                if isinstance(value, dict) and isinstance(value.get("anomaly_indices"), list):
+                    found = value  # The last one is the final answer
+            position = prose.find("{", position + length)
+        if found:
+            return found
+
+        # Broken JSON after a complete list, such as a missing bracket in the explanations. The answer must have
+        # ended by itself, because a cut-off one can miss indices.
+        lists = re.findall(r'"anomaly_indices"\s*:\s*\[([\d,\s]*)\]', prose)
+        if len(lists) == 1 and prose.rstrip("` \n").endswith("}") and not PROGRAM_CODE.search(prose):
+            self.logger.debug(" Read the index list from an answer with broken JSON")
+            reasons = re.findall(r'"index"\s*:\s*(\d+)\s*,\s*"reason"\s*:\s*"((?:[^"\\]|\\.)*)"', prose)
+            return {"anomaly_indices": [int(number) for number in re.findall(r"\d+", lists[0])],
+                    "explanations": [{"index": int(index), "reason": reason} for index, reason in reasons]}
+        return None
+
+    def describe_problem(self, response: Dict[str, Any], expected_length: int) -> str:
+        """Say in a few words why an answer cannot be used."""
+        text = response.get("content") or ""
+        if response.get("endless"):
+            return "did not end its answer"
+        if response.get("error_message"):
+            return f"request failed: {response['error_message']}"
+        if not text.strip():
+            return "empty answer"
+        parsed = self._read_answer(text)
+        if isinstance(parsed, dict) and isinstance(parsed.get("anomaly_indices"), list):
+            return f"index outside 0 to {expected_length - 1}, or not a whole number"
+        if PROGRAM_CODE.search(text):
+            return "wrote program code instead of an answer"
+        return "broken JSON" if "anomaly_indices" in text else "no answer in the requested format"
+
     def _contains_valid_predictions(self, text: str, expected_length: Optional[int] = None) -> bool:
         """Check if response contains valid prediction structure
         
@@ -388,7 +442,9 @@ class LLMInterface:
                 self.logger.debug(f" Using extracted answer from reasoning model for validation")
                 text = answer_text
 
-        parsed = self._extract_and_clean_json(text)
+        parsed = self._read_answer(text)
+        if "anomaly_indices" in text and not (isinstance(parsed, dict) and "anomaly_indices" in parsed):
+            return False  # Positions must never be read as 0/1 labels
         if isinstance(parsed, dict) and "anomaly_indices" in parsed:
             indices = parsed["anomaly_indices"]
             return isinstance(indices, list) and all(
@@ -625,7 +681,7 @@ class LLMInterface:
         try:
             # Clean and extract JSON from response
             self.logger.info(f"\n--- Step 2: Extracting JSON ---")
-            cleaned_json = self._extract_and_clean_json(working_content)
+            cleaned_json = self._read_answer(working_content)
             
             if not cleaned_json:
                 self.logger.info(f" No JSON structure found, trying text extraction")
@@ -1235,7 +1291,8 @@ ERROR DETECTED: Your response could not be parsed successfully.
             if isinstance(value, list):
                 numeric_values = [v for v in value if isinstance(v, (int, float))]
                 self.logger.debug(f" Key '{key}' has list with {len(numeric_values)} numeric values")
-                if len(numeric_values) == expected_length:  # EXACT MATCH REQUIRED
+                # Values outside 0 to 1 are readings, not labels
+                if len(numeric_values) == expected_length and all(0 <= v <= 1 for v in numeric_values):
                     self.logger.debug(f" Found matching list under key '{key}'")
                     return [1 if float(v) > 0.5 else 0 for v in numeric_values]
         

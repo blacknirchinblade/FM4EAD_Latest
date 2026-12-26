@@ -102,11 +102,7 @@ def test_retry_validation_accepts_sparse_output_with_explanations():
     ],
 )
 def test_retry_validation_checks_sparse_index_bounds(response, expected_length, valid):
-    parser = SimpleNamespace(
-        is_reasoning_model=False,
-        logger=logging.getLogger(__name__),
-        _extract_and_clean_json=lambda text: json.loads(text),
-    )
+    parser = LLMInterface("fake")
 
     result = LLMInterface._contains_valid_predictions(parser, response, expected_length)
 
