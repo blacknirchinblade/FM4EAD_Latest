@@ -10,7 +10,7 @@ from types import SimpleNamespace
 import pytest
 
 from energy_anomaly_detection.models.llm_interface import LLMInterface
-from energy_anomaly_detection.prompts.prompt_builder import METER_PROFILES, PromptBuilder
+from energy_anomaly_detection.prompts.prompt_builder import METER_PROFILES, PromptBuilder, format_readings, short_number
 
 
 def test_meter_prompt_uses_indexed_readings_and_optional_explanations():
@@ -152,13 +152,62 @@ def test_standard_retry_feedback_is_unchanged():
     assert "Need 24 values" in model.prompts[0]
 
 
+V2_PROFILES = [name for name in METER_PROFILES if name != "meter_indices_v1"]
+
+
 @pytest.mark.parametrize("hours", [6, 24])
-@pytest.mark.parametrize("profile", [name for name in METER_PROFILES if name != "meter_indices_v1"])
+@pytest.mark.parametrize("profile", V2_PROFILES)
 def test_zero_shot_prompts_have_no_sample_answer(profile, hours):
-    prompt = PromptBuilder().build_prompt(
+    builder = PromptBuilder()
+    rules = builder.build_system_prompt(profile, include_explanation=True)
+    data = builder.build_prompt(
         building_id=1, meter_readings=[10] * hours, selected_categories=[], window_size=hours,
         prompt_technique="base", include_explanation=True, prompt_profile=profile)
-    assert "[" not in prompt and "Brief reason" not in prompt and "{" not in prompt
-    assert f"{hours - 1}:10\n" in prompt and f"from 0 to {hours - 1}" in prompt
-    assert '"anomaly_indices"' in prompt and '"explanations"' in prompt and "Do not write code" in prompt
-    assert ("spike" in prompt) == profile.endswith("_types")
+    assert not set("[]{}") & set(rules + data) and "Brief reason" not in rules
+    assert [line for line in rules.splitlines() if line.startswith("#")] == ["# Role", "# Task", "# Output"]
+    assert '"anomaly_indices"' in rules and '"explanations"' in rules and "Do not write code" in rules
+    assert ("spike" in rules) == profile.endswith("_types")
+    assert data.startswith("# Readings\n") and f"hour 0 to hour {hours - 1}." in data
+    assert '"explanations"' not in builder.build_system_prompt(profile, include_explanation=False)
+
+
+def test_first_prompt_version_has_no_system_prompt():
+    assert PromptBuilder().build_system_prompt("meter_indices_v1", include_explanation=True) == ""
+
+
+@pytest.mark.parametrize("style, expected", [
+    ("line", "0:38.411, 1:1234.56, 2:0"),
+    ("short", "0:38.41, 1:1235, 2:0"),
+    ("scaled", "0:31, 1:1000, 2:0"),
+    ("rows", "hour 0: 38.411\nhour 1: 1234.56\nhour 2: 0"),
+    ("time", "hour | day | time | reading\n0 | 1 | 23:00 | 38.411\n1 | 2 | 00:00 | 1234.56\n2 | 2 | 01:00 | 0"),
+    ("change", "hour | reading | change\n0 | 38.411 | -\n1 | 1234.56 | +1196.149\n2 | 0 | -1234.56"),
+])
+def test_formats_of_the_readings(style, expected):
+    assert format_readings([38.411, 1234.56, 0.0], style, start_hour=23) == expected
+
+
+@pytest.mark.parametrize("value, text", [(79769.0, "79769"), (100, "100"), (0.012345, "0.01235"), (0, "0"), (9.99996, "10")])
+def test_short_numbers_keep_four_digits(value, text):
+    assert short_number(value) == text
+
+
+def test_scaled_readings_of_a_window_without_any_use():
+    assert format_readings([0, 0], "scaled") == "0:0, 1:0"
+
+
+def test_rules_in_the_system_prompt_are_kept_when_asked_again(monkeypatch):
+    monkeypatch.setattr("time.sleep", lambda seconds: None)
+    sent = []
+
+    class Model(LLMInterface):
+        def generate_response(self, prompt, max_tokens=-1, temperature=0.0, **options):
+            sent.append((prompt, options["system"]))
+            return {"success": True, "content": "no"}
+
+    model, rules = Model("fake"), 'Answer with "anomaly_indices"'
+    model.generate_response_with_retry("data", 6, max_retries=2, system=rules)
+    model.generate_response_with_error_feedback("data", 6, error_feedback="wrong", system=rules)
+    assert [system for _, system in sent] == [rules] * 3
+    assert "anomaly_indices" in sent[1][0] and "building_" not in sent[1][0]
+    assert "0 to 5" in sent[2][0]

@@ -35,7 +35,7 @@ class DeepSeekModel(LLMInterface):
         self.logger.info(f"Initialized DeepSeek interface with model: {model_name}")
     
     def generate_response(self, prompt: str, max_tokens: int = -1, 
-                         temperature: float = 0.1, **kwargs) -> Dict[str, Any]:
+                         temperature: float = 0.1, system: str = "", **kwargs) -> Dict[str, Any]:
         """
         Generate response from DeepSeek API
         
@@ -48,6 +48,7 @@ class DeepSeekModel(LLMInterface):
         Returns:
             Dictionary with response data including content, tokens, timing, etc.
         """
+        prompt = f"{system}\n\n{prompt}" if system else prompt
         start_time = time.time()
         
         # Check if this is a reasoning model (deepseek-reasoner, R1, etc.)

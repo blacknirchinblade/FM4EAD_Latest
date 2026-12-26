@@ -243,7 +243,7 @@ class PromptConfigLoader:
             raise ValueError(f"Invalid experimental prompt profile: {profile!r}")
         filename = f"../experiments/{profile}/prompt.yaml"
         prompt = self._load_yaml(filename)
-        if not isinstance(prompt, dict) or not isinstance(prompt.get("template"), str):
+        if not isinstance(prompt, dict) or not isinstance(prompt.get("template", prompt.get("user")), str):
             raise ValueError(f"Experimental prompt is missing a template: {filename}")
         return prompt
     

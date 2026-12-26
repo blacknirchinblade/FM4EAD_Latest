@@ -478,8 +478,10 @@ def process_window(window: pd.DataFrame, window_index: int, building_id: int,
             num_few_shot=num_few_shot,  # Few-shot examples from YAML
             include_explanation=explanation_needed,  # Request explanations in output
             reasoning_variant=reasoning_variant,  # Reasoning prompt variant
-            prompt_profile=prompt_profile
+            prompt_profile=prompt_profile,
+            start_hour=pd.Timestamp(window['timestamp'].iloc[0]).hour
         )
+        system = prompt_builder.build_system_prompt(prompt_profile, explanation_needed)
         
         # Store prompt configuration in window log
         window_log.prompt_technique = prompt_technique
@@ -497,8 +499,7 @@ def process_window(window: pd.DataFrame, window_index: int, building_id: int,
             expected_length=len(window),
             base_temperature=0.2,
             max_retries=max_retries,
-            answer_schema=(anomaly_indices_schema(len(window), explanation_needed)
-                           if prompt_profile.startswith('meter_indices_v2') else None)
+            **({'system': system, 'answer_schema': anomaly_indices_schema(len(window), explanation_needed)} if system else {})
         )
         
         # Track retry count
@@ -511,7 +512,7 @@ def process_window(window: pd.DataFrame, window_index: int, building_id: int,
             window_index=window_index,
             model_name=model.model_name,
             timestamp=datetime.now().isoformat(),
-            full_prompt=prompt,
+            full_prompt=f"{system}\n\n{prompt}" if system else prompt,
             prompt_tokens=response.get('prompt_tokens', 0),
             raw_response=response.get('content', ''),
             completion_tokens=response.get('completion_tokens', 0),

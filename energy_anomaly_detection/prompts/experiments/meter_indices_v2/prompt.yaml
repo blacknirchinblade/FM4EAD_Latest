@@ -1,27 +1,43 @@
 author: Ganesh
 affiliation: Edge Intelligence Lab, IISc
 profile: meter_indices_v2
-version: 2.0.0
+version: 2.1.0
 description: Zero-shot detection from hourly meter readings, without any sample answer.
-# What the prompt says about anomalies. The main prompt names no types, so it does not steer the model.
-variants:
-  meter_indices_v2: ""
-  meter_indices_v2_general: >-
+# The rules, which are the same for every window
+system: |
+  # Role
+  You are an energy analyst who checks the hourly electricity readings of buildings.
+
+  # Task
+  Read the values yourself and decide which hours are anomalous, using only the given readings.
+  {anomaly_description}
+  # Output
+  Answer with one JSON object:
+  - "anomaly_indices": the anomalous hours, as a list of whole numbers, or an empty list if there are none
+  {explanation_instruction}
+  Do not write code, calculations or any other text.
+# The data of one window
+user: |
+  # Readings
+  One building, {hours} hours, from hour 0 to hour {last_index}. {format_description}
+
+  {readings}
+
+  Which hours are anomalous?
+# What the rules say about anomalies. The plain wording names no types, so it does not steer the model.
+descriptions:
+  plain: ""
+  general: >-
     An hour is anomalous if its reading clearly does not fit the other readings in this window,
     whether it is a single hour or part of several unusual hours in a row.
-  meter_indices_v2_types: >-
+  types: >-
     An anomaly can be a spike, a drop, a reading at or near zero, a reading that stays constant,
     a sudden change to a higher or lower level, several unusual hours in a row, a break in the
     daily pattern, or anything else that does not fit this window.
-template: |
-  You are an energy analyst. Below is the electricity use of one building, one reading
-  per hour, written as hour:reading, from hour 0 to hour {last_index}.
-
-  {indexed_readings}
-
-  Read the values yourself and decide which hours are anomalous, using only these readings.
-  {anomaly_description}
-  Answer with one JSON object:
-  - "anomaly_indices": the anomalous hours, as a list of whole numbers from 0 to {last_index}, or an empty list if there are none
-  {explanation_instruction}
-  Do not write code, calculations or any other text.
+formats:
+  line: "Written as hour:reading."
+  short: "Written as hour:reading."
+  scaled: "Written as hour:reading. The readings are scaled so that the highest one is 1000."
+  rows: "One hour per line."
+  time: "Each line has the hour, the day, the time of the day and the reading."
+  change: "Each line has the hour, the reading and its change from the hour before."

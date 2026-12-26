@@ -844,18 +844,20 @@ def process_window(window: pd.DataFrame, window_index: int, building_id: int,
             num_few_shot=num_few_shot,
             include_explanation=explanation_needed,
             reasoning_variant=reasoning_variant,
-            prompt_profile=prompt_profile
+            prompt_profile=prompt_profile,
+            start_hour=pd.Timestamp(window['timestamp'].iloc[0]).hour
         )
         
-        # The second prompt version also makes Ollama return valid JSON; the first stays as it was
-        answer_schema = (anomaly_indices_schema(len(window), explanation_needed)
-                         if prompt_profile.startswith('meter_indices_v2') else None)
+        # The second prompt version has its rules in a system prompt and makes Ollama return valid JSON
+        system = prompt_builder.build_system_prompt(prompt_profile, explanation_needed)
+        options = {'system': system, 'answer_schema': anomaly_indices_schema(len(window), explanation_needed)} if system else {}
+        full_prompt = f"{system}\n\n{prompt}" if system else prompt
 
         # Set temperature based on prompt technique (CoT needs slightly higher for reasoning)
         current_temperature = TEMPERATURE_COT if prompt_technique == 'chain_of_thought' else TEMPERATURE_BASE
         
         if saved:
-            if saved['full_prompt'] != prompt:
+            if saved['full_prompt'] != full_prompt:
                 # Not an Exception, so that it ends the run instead of counting as one more failed window
                 Console(stderr=True).print("[red]The prompt or the data has changed since this experiment ran, so its "
                                            "failed windows cannot be redone.[/red] The saved results are unchanged.")
@@ -868,7 +870,7 @@ def process_window(window: pd.DataFrame, window_index: int, building_id: int,
                 expected_length=len(window),
                 base_temperature=current_temperature,
                 max_retries=3,
-                answer_schema=answer_schema
+                **options
             )
         
         llm_log = LLMInteractionLog(
@@ -876,7 +878,7 @@ def process_window(window: pd.DataFrame, window_index: int, building_id: int,
             window_index=window_index,
             model_name=model.model_name,
             timestamp=saved['timestamp'] if saved else datetime.now().isoformat(),
-            full_prompt=prompt,  # COMPLETE - NO TRUNCATION
+            full_prompt=full_prompt,  # COMPLETE - NO TRUNCATION
             prompt_tokens=response.get('prompt_tokens', 0),
             raw_response=response.get('content', ''),  # COMPLETE - NO TRUNCATION
             completion_tokens=response.get('completion_tokens', 0),
@@ -917,7 +919,7 @@ def process_window(window: pd.DataFrame, window_index: int, building_id: int,
                         base_temperature=current_temperature,
                         error_feedback=parsing_result.error_feedback,
                         max_tokens_override=None,
-                        answer_schema=answer_schema
+                        **options
                     )
                     
                     if retry_response['success']:

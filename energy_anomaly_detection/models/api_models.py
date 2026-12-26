@@ -239,8 +239,9 @@ class APIModel(LLMInterface):
         self.logger.info(f"Initialized {provider} API interface with model: {model_name}")
     
     def generate_response(self, prompt: str, max_tokens: int = 8192, 
-                         temperature: float = 0.2, **kwargs) -> Dict[str, Any]:
+                         temperature: float = 0.2, system: str = "", **kwargs) -> Dict[str, Any]:
         """Generate response from the API"""
+        prompt = f"{system}\n\n{prompt}" if system else prompt
         start_time = time.time()
         
         try:

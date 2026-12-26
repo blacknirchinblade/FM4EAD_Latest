@@ -189,7 +189,7 @@ class LLMInterface:
                                     max_retries: int = 5, 
                                     retry_delay: float = 1.0,
                                     temperature_decay: float = 0.03,
-                                    answer_schema: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
+                                    **options) -> Dict[str, Any]:
         """
         Generate response with retry logic and dynamic token calculation
         
@@ -200,7 +200,7 @@ class LLMInterface:
             max_retries: Maximum number of retries
             retry_delay: Delay between retries in seconds
             temperature_decay: Amount to decrease temperature per retry (default 0.03)
-            answer_schema: JSON schema that Ollama makes the answer follow (optional)
+            options: Passed on to generate_response, such as system or answer_schema
             
         Returns:
             Dictionary with response data including success flag
@@ -226,10 +226,10 @@ class LLMInterface:
                 # Generate response with dynamic token count
                 gen_start = time.time()
                 response = self.generate_response(
-                    prompt=self._apply_retry_strategy(prompt, attempt),
+                    prompt=self._apply_retry_strategy(prompt, attempt, options.get('system', '')),
                     max_tokens=dynamic_max_tokens,  # DYNAMIC TOKEN COUNT
                     temperature=temperature,
-                    **({'answer_schema': answer_schema} if answer_schema else {})
+                    **options
                 )
                 gen_time = time.time() - gen_start
                 total_generation_time += gen_time
@@ -295,7 +295,7 @@ class LLMInterface:
                                             base_temperature: float = 0.2,
                                             error_feedback: Optional[str] = None,
                                             max_tokens_override: Optional[int] = None,
-                                            answer_schema: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
+                                            **options) -> Dict[str, Any]:
         """
         Generate response with specific error feedback and dynamic token handling
         
@@ -305,7 +305,7 @@ class LLMInterface:
             base_temperature: Base temperature for generation (default 0.2)
             error_feedback: Specific error feedback from previous attempts
             max_tokens_override: Override calculated max_tokens (optional)
-            answer_schema: JSON schema that Ollama makes the answer follow (optional)
+            options: Passed on to generate_response, such as system or answer_schema
             
         Returns:
             Dictionary with response data
@@ -314,7 +314,7 @@ class LLMInterface:
         dynamic_max_tokens = max_tokens_override or self.calculate_dynamic_max_tokens(expected_length)
         
         # Parser feedback describes full binary arrays, which contradicts sparse-index prompts
-        if error_feedback and '"anomaly_indices"' in prompt:
+        if error_feedback and '"anomaly_indices"' in options.get('system', '') + prompt:
             error_feedback = (
                 "Your previous response could not be parsed. Return only valid JSON with an "
                 '"anomaly_indices" list of unique integer positions from '
@@ -341,12 +341,12 @@ class LLMInterface:
             prompt=enhanced_prompt,
             max_tokens=dynamic_max_tokens,  # Use dynamic token count
             temperature=correction_temperature,
-            **({'answer_schema': answer_schema} if answer_schema else {})
+            **options
         )
     
-    def _apply_retry_strategy(self, prompt: str, attempt: int) -> str:
+    def _apply_retry_strategy(self, prompt: str, attempt: int, system: str = "") -> str:
         """Apply different strategies based on retry attempt"""
-        if '"anomaly_indices"' in prompt:
+        if '"anomaly_indices"' in system + prompt:
             if attempt == 0:
                 return prompt
             return prompt + (

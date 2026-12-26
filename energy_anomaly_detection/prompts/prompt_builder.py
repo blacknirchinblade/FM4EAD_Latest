@@ -44,6 +44,7 @@ __affiliation__ = "Edge Intelligence Lab, IISc"
 
 
 import json
+import math
 import re
 import hashlib
 import logging
@@ -54,8 +55,47 @@ import pandas as pd
 
 from energy_anomaly_detection.prompts.prompt_loader import PromptConfigLoader
 
-# Zero-shot profiles that show only the meter readings and ask for the anomalous hours
-METER_PROFILES = ("meter_indices_v1", "meter_indices_v2", "meter_indices_v2_general", "meter_indices_v2_types")
+# Zero-shot profiles that show only the meter readings and ask for the anomalous hours.
+# The second version has a description of anomalies and a format of the readings; see its prompt.yaml.
+METER_PROFILES = {
+    "meter_indices_v1": None,
+    "meter_indices_v2": ("plain", "line"),
+    "meter_indices_v2_general": ("general", "line"),
+    "meter_indices_v2_types": ("types", "line"),
+    "meter_indices_v2_short": ("plain", "short"),
+    "meter_indices_v2_scaled": ("plain", "scaled"),
+    "meter_indices_v2_rows": ("plain", "rows"),
+    "meter_indices_v2_time": ("plain", "time"),
+    "meter_indices_v2_change": ("plain", "change"),
+}
+
+
+def short_number(value: float) -> str:
+    """Write a reading with four significant digits, and never drop digits before the decimal point."""
+    decimals = max(0, 3 - math.floor(math.log10(abs(value)))) if value else 0
+    return f"{value:.{decimals}f}".rstrip("0").rstrip(".") if decimals else f"{value:.0f}"
+
+
+def format_readings(readings: List[float], style: str, start_hour: int = 0) -> str:
+    """Write the readings of a window; start_hour is the time of the day of the first one."""
+    values = [float(value) for value in readings]
+    if style == "scaled":
+        highest = max(values) or 1.0
+        return ", ".join(f"{hour}:{value / highest * 1000:.0f}" for hour, value in enumerate(values))
+    if style in ("line", "short"):
+        write = short_number if style == "short" else "{:.10g}".format
+        return ", ".join(f"{hour}:{write(value)}" for hour, value in enumerate(values))
+    if style == "rows":
+        return "\n".join(f"hour {hour}: {value:.10g}" for hour, value in enumerate(values))
+    if style == "time":
+        rows = [f"{hour} | {(start_hour + hour) // 24 + 1} | {(start_hour + hour) % 24:02d}:00 | {value:.10g}"
+                for hour, value in enumerate(values)]
+        return "\n".join(["hour | day | time | reading", *rows])
+    if style == "change":
+        changes = ["-", *(f"{round(new - old, 3):+.10g}" for old, new in zip(values, values[1:]))]
+        return "\n".join(["hour | reading | change", *(f"{hour} | {value:.10g} | {change}"
+                                                       for hour, (value, change) in enumerate(zip(values, changes)))])
+    raise ValueError(f"Unknown format of the readings: {style!r}")
 
 
 class PromptBuilder:
@@ -225,12 +265,13 @@ Engineered Features (GTE):
         prompt_technique: str,
         num_few_shot: int = 0,
         include_explanation: bool = True,
-        prompt_profile: str = "standard"
+        prompt_profile: str = "standard",
+        start_hour: int = 0
     ) -> str:
         """Compute a cache key for the prompt."""
         readings_hash = hashlib.sha1(str(meter_readings).encode()).hexdigest()[:16]
         categories_key = ",".join(sorted(selected_categories))
-        return f"{building_id}:{readings_hash}:{window_size}:{prompt_technique}:{categories_key}:{num_few_shot}:{include_explanation}:{prompt_profile}"
+        return f"{building_id}:{readings_hash}:{window_size}:{prompt_technique}:{categories_key}:{num_few_shot}:{include_explanation}:{prompt_profile}:{start_hour}"
     
     # MAIN BUILD METHODS
     
@@ -246,7 +287,8 @@ Engineered Features (GTE):
         num_few_shot: int = 0,
         include_explanation: bool = True,
         reasoning_variant: str = "universal",
-        prompt_profile: str = "standard"
+        prompt_profile: str = "standard",
+        start_hour: int = 0
     ) -> str:
         """
         Build a prompt with selected feature categories.
@@ -263,6 +305,7 @@ Engineered Features (GTE):
             num_few_shot: Number of few-shot examples (0 for zero-shot)
             include_explanation: Whether to request explanation in output
             reasoning_variant: For reasoning technique: 'universal', 'compact', 'structured'
+            start_hour: Time of the day of the first reading, for the profile that shows the time
             
         Returns:
             Formatted prompt string
@@ -274,7 +317,7 @@ Engineered Features (GTE):
         cache_key = self._compute_cache_key(
             building_id, meter_readings, selected_categories,
             window_size, prompt_technique, num_few_shot, include_explanation,
-            prompt_profile
+            prompt_profile, start_hour
         )
         cached = self._cache_get(cache_key)
         if cached is not None:
@@ -329,7 +372,7 @@ Engineered Features (GTE):
             if prompt_profile == "meter_indices_v1":
                 prompt = self._build_meter_indices_prompt(meter_readings, include_explanation)
             elif prompt_profile in METER_PROFILES:
-                prompt = self._build_meter_indices_v2_prompt(meter_readings, include_explanation, prompt_profile)
+                prompt = self._build_meter_indices_v2_prompt(meter_readings, prompt_profile, start_hour)
             else:
                 prompt = self._build_base_prompt(
                     building_id, window_size, formatted_readings, feature_context, feature_data,
@@ -374,20 +417,32 @@ Engineered Features (GTE):
             output_example=output_example,
         )
     
-    def _build_meter_indices_v2_prompt(self, meter_readings: List[float], include_explanation: bool, variant: str) -> str:
-        """Render the zero-shot prompt, which has no sample answer that a model could copy."""
+    def _meter_indices_v2(self) -> Dict[str, Any]:
         if not self.loader:
             raise RuntimeError("Experimental prompt profiles require the YAML prompt loader")
-        profile = self.loader.get_experimental_prompt("meter_indices_v2")
-        prompt = profile["template"].format(
-            last_index=max(0, len(meter_readings) - 1),
-            indexed_readings=", ".join(f"{hour}:{float(value):g}" for hour, value in enumerate(meter_readings)),
-            anomaly_description=f"{profile['variants'][variant]}\n",
+        return self.loader.get_experimental_prompt("meter_indices_v2")
+
+    def build_system_prompt(self, prompt_profile: str, include_explanation: bool) -> str:
+        """Return the rules that go to the model as system prompt, or nothing for profiles that have only one part."""
+        if not METER_PROFILES.get(prompt_profile):
+            return ""
+        profile = self._meter_indices_v2()
+        description = profile["descriptions"][METER_PROFILES[prompt_profile][0]]
+        prompt = profile["system"].format(
+            anomaly_description=f"{description}\n",
             explanation_instruction=(
                 '- "explanations": for each anomalous hour, its "index" and a short "reason" based on its reading'
                 if include_explanation else ""),
         )
-        return re.sub(r"\n{3,}", "\n\n", prompt)
+        return re.sub(r"\n{3,}", "\n\n", prompt).strip()
+
+    def _build_meter_indices_v2_prompt(self, meter_readings: List[float], prompt_profile: str, start_hour: int) -> str:
+        """Render the readings of one window; the rules are in the system prompt."""
+        profile, style = self._meter_indices_v2(), METER_PROFILES[prompt_profile][1]
+        return profile["user"].format(
+            hours=len(meter_readings), last_index=len(meter_readings) - 1,
+            format_description=profile["formats"][style], readings=format_readings(meter_readings, style, start_hour),
+        ).strip()
 
     def _build_feature_context(
         self,
