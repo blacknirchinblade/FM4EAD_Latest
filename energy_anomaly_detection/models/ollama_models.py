@@ -3,11 +3,14 @@ __author__ = "Ganesh"
 __affiliation__ = "Edge Intelligence Lab, IISc"
 
 
+import json
+import logging
 import os
 import time
-import requests
+from functools import cached_property
 from typing import Dict, List, Optional, Any
-import logging
+
+import requests
 
 from .llm_interface import LLMInterface
 from ..schemas.response_schemas import AnomalyDetectionResponse
@@ -65,16 +68,37 @@ def get_thinking_modes(model_name: str) -> List[str]:
     return ["on"] if still_thinks else ["off", "on"]
 
 
-THINKING_LIMIT = 32768
+SMALLEST_CONTEXT = 32768  # Never tried below this, also where the GPU is too small for it
+PROMPT_ROOM = 8192  # Tokens kept free for the prompt, which shares the context with the answer
 
 
-def answer_limit(expected_length: int, thinks: bool) -> int:
-    """Return the most tokens one answer may have.
+def largest_context(model_name: str, generate_url: str) -> int:
+    """Return the largest context in tokens that the model supports and that fits in GPU memory.
 
-    A model can get stuck repeating itself and, without a limit, never ends its answer. Normal answers
-    for 6 hours used up to about 1,000 tokens, so this limit leaves room for a long comment on every hour.
+    A context that does not fit moves a part of the model to the CPU, which is many times slower.
     """
-    return THINKING_LIMIT if thinks else 4096 + 40 * expected_length
+    api = generate_url[: -len("/generate")]
+    response = requests.post(f"{api}/show", json={"model": model_name}, timeout=30)
+    response.raise_for_status()
+    context = next((value for key, value in response.json().get("model_info", {}).items()
+                    if key.endswith(".context_length")), SMALLEST_CONTEXT)
+    while context > SMALLEST_CONTEXT:
+        # A request without a prompt only loads the model
+        loaded = requests.post(generate_url, json={"model": model_name, "options": {"num_ctx": context}}, timeout=600)
+        if loaded.ok:
+            running = requests.get(f"{api}/ps", timeout=30).json().get("models", [])
+            model = next((m for m in running if m.get("context_length") == context
+                          and m["name"] in (model_name, f"{model_name}:latest")), None)
+            if model and model["size_vram"] >= model["size"]:
+                break
+        context = max(context // 2, SMALLEST_CONTEXT)
+    return context
+
+
+def repeats_itself(text: str) -> bool:
+    """Tell if the end of a text is one passage again and again, so waiting longer brings nothing new."""
+    tail = text[-20000:]
+    return len(tail) == 20000 and tail.count(tail[-200:]) >= 8
 
 
 class OllamaModel(LLMInterface):
@@ -97,24 +121,63 @@ class OllamaModel(LLMInterface):
         self.base_url = base_url if base_url else get_ollama_base_url()
         self.logger.info(f"Initialized Ollama interface with model: {model_name}, URL: {self.base_url}")
     
+    @cached_property
+    def context_length(self) -> int:
+        context = largest_context(self.model_name, self.base_url)
+        self.logger.info(f"{self.model_name} uses a context of {context:,} tokens")
+        return context
+
     def calculate_dynamic_max_tokens(self, expected_length: int) -> int:
-        return answer_limit(expected_length, self.is_reasoning_model or self.thinking == "default")
+        """Return the most tokens one answer may have.
+
+        Thinking may use everything that the model supports. Normal answers for 6 hours used up to about 1,000
+        tokens, so their limit leaves room for a long comment on every hour. Without a limit, a model that
+        repeats itself never ends its answer.
+        """
+        if self.is_reasoning_model or self.thinking == "default":
+            return max(self.context_length - PROMPT_ROOM, self.context_length // 2)
+        return 4096 + 40 * expected_length
+
+    def _read_stream(self, response) -> Dict[str, Any]:
+        """Collect an answer as it is written, and stop it when it only repeats itself."""
+        result: Dict[str, Any] = {"response": "", "thinking": ""}
+        for pieces, line in enumerate(response.iter_lines(), 1):
+            piece = json.loads(line)
+            if "error" in piece:
+                raise RuntimeError(piece["error"])
+            result["response"] += piece.pop("response", "")
+            result["thinking"] += piece.pop("thinking", None) or ""
+            result.update(piece)
+            if pieces % 500 == 0 and repeats_itself(result["response"] or result["thinking"]):
+                response.close()  # Ollama then stops writing
+                return {**result, "done_reason": "repeating", "eval_count": pieces}
+        if not result.get("done"):
+            raise RuntimeError("Ollama ended the answer too early")
+        return result
 
     def generate_response(self, prompt: str, max_tokens: int = -1, 
-                         temperature: float = 0.2, **kwargs) -> Dict[str, Any]:
+                         temperature: float = 0.2, answer_schema: Optional[Dict[str, Any]] = None,
+                         **kwargs) -> Dict[str, Any]:
         start_time = time.time()
+        
+        thinks = self.is_reasoning_model or self.thinking == "default"
         
         try:
             data = {
                 "model": self.model_name,
                 "prompt": prompt,
-                "stream": False,
+                "stream": thinks,
                 "options": {
                     "temperature": temperature,
                     "num_predict": max_tokens  # -1 means unlimited
                 }
             }
             
+            if thinks:
+                # The server's own context may be smaller and would end the thinking early
+                data["options"]["num_ctx"] = self.context_length
+            if answer_schema:
+                data["format"] = answer_schema
             if self.seed is not None:
                 data["options"]["seed"] = self.seed
             if self.thinking != "default":
@@ -123,16 +186,17 @@ class OllamaModel(LLMInterface):
             response = requests.post(
                 self.base_url,
                 json=data,
-                timeout=120000
+                timeout=120000,
+                **({"stream": True} if thinks else {})
             )
             response.raise_for_status()
-            result = response.json()
+            result = self._read_stream(response) if thinks else response.json()
             
             content = result.get('response', '')
             prompt_eval_count = result.get('prompt_eval_count', 0)
             eval_count = result.get('eval_count', 0)
             # Cut off at the limit: the model was repeating itself, so its answer cannot be trusted
-            endless = result.get('done_reason') == 'length'
+            endless = result.get('done_reason') in ('length', 'repeating')
             
             return {
                 'content': content,
@@ -169,16 +233,3 @@ class OllamaModel(LLMInterface):
     # Expose parsing helper from base class for static checkers/callers
     def parse_response_robust(self, response_content: str, building_id: int, expected_length: int, attempt: int = 0, previous_errors: Optional[List[str]] = None):
         return super().parse_response_robust(response_content=response_content, building_id=building_id, expected_length=expected_length, attempt=attempt, previous_errors=previous_errors)
-
-    # Expose wrapped helpers from base class for static type checkers
-    def generate_response_with_retry(self, prompt: str, expected_length: int, 
-                                     base_temperature: float = 0.2, 
-                                     max_retries: int = 5, 
-                                     retry_delay: float = 1.0) -> Dict[str, Any]:
-        return super().generate_response_with_retry(prompt=prompt, expected_length=expected_length, base_temperature=base_temperature, max_retries=max_retries, retry_delay=retry_delay)
-
-    def generate_response_with_error_feedback(self, prompt: str, expected_length: int, 
-                                             base_temperature: float = 0.2, 
-                                             error_feedback: Optional[str] = None, 
-                                             max_tokens_override: Optional[int] = None) -> Dict[str, Any]:
-        return super().generate_response_with_error_feedback(prompt=prompt, expected_length=expected_length, base_temperature=base_temperature, error_feedback=error_feedback, max_tokens_override=max_tokens_override)

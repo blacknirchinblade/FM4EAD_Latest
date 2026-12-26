@@ -188,7 +188,8 @@ class LLMInterface:
                                     base_temperature: float = 0.2, 
                                     max_retries: int = 5, 
                                     retry_delay: float = 1.0,
-                                    temperature_decay: float = 0.03) -> Dict[str, Any]:
+                                    temperature_decay: float = 0.03,
+                                    answer_schema: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
         """
         Generate response with retry logic and dynamic token calculation
         
@@ -199,6 +200,7 @@ class LLMInterface:
             max_retries: Maximum number of retries
             retry_delay: Delay between retries in seconds
             temperature_decay: Amount to decrease temperature per retry (default 0.03)
+            answer_schema: JSON schema that Ollama makes the answer follow (optional)
             
         Returns:
             Dictionary with response data including success flag
@@ -226,7 +228,8 @@ class LLMInterface:
                 response = self.generate_response(
                     prompt=self._apply_retry_strategy(prompt, attempt),
                     max_tokens=dynamic_max_tokens,  # DYNAMIC TOKEN COUNT
-                    temperature=temperature
+                    temperature=temperature,
+                    **({'answer_schema': answer_schema} if answer_schema else {})
                 )
                 gen_time = time.time() - gen_start
                 total_generation_time += gen_time
@@ -291,7 +294,8 @@ class LLMInterface:
                                             expected_length: int,  # NEW: Required for dynamic tokens
                                             base_temperature: float = 0.2,
                                             error_feedback: Optional[str] = None,
-                                            max_tokens_override: Optional[int] = None) -> Dict[str, Any]:
+                                            max_tokens_override: Optional[int] = None,
+                                            answer_schema: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
         """
         Generate response with specific error feedback and dynamic token handling
         
@@ -301,6 +305,7 @@ class LLMInterface:
             base_temperature: Base temperature for generation (default 0.2)
             error_feedback: Specific error feedback from previous attempts
             max_tokens_override: Override calculated max_tokens (optional)
+            answer_schema: JSON schema that Ollama makes the answer follow (optional)
             
         Returns:
             Dictionary with response data
@@ -335,7 +340,8 @@ class LLMInterface:
         return self.generate_response(
             prompt=enhanced_prompt,
             max_tokens=dynamic_max_tokens,  # Use dynamic token count
-            temperature=correction_temperature
+            temperature=correction_temperature,
+            **({'answer_schema': answer_schema} if answer_schema else {})
         )
     
     def _apply_retry_strategy(self, prompt: str, attempt: int) -> str:

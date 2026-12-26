@@ -78,7 +78,9 @@ Each chosen GPU gets a private Ollama server that sees only that GPU and ends wi
 run. Models too large for one GPU run afterwards, one after another. The output of each
 GPU is in `gpu_0.log`, `gpu_1.log` and so on in the results folder. Ctrl+C stops all
 GPUs. Models on single GPUs use a context length of 32,768 tokens unless
-`OLLAMA_CONTEXT_LENGTH` is set.
+`OLLAMA_CONTEXT_LENGTH` is set. With thinking on, each model uses the longest context
+that it supports and that fits in GPU memory, so long thinking is not cut off. Thinking
+that only repeats the same text is stopped and asked again.
 
 ### Checks for wrong numbers
 

@@ -98,3 +98,13 @@ class PromptResponse(BaseModel):
     def validate_status_length(cls, v, values, **kwargs):
         # Validation will be done after parsing
         return v
+
+
+def anomaly_indices_schema(expected_length: int, explanations: bool) -> dict:
+    """Return the JSON schema of a sparse answer, so that Ollama allows only existing hours and valid JSON."""
+    index = {"type": "integer", "minimum": 0, "maximum": expected_length - 1}
+    properties = {"anomaly_indices": {"type": "array", "items": index, "maxItems": expected_length}}
+    if explanations:
+        properties["explanations"] = {"type": "array", "maxItems": expected_length, "items": {
+            "type": "object", "properties": {"index": index, "reason": {"type": "string"}}, "required": ["index", "reason"]}}
+    return {"type": "object", "properties": properties, "required": list(properties)}
