@@ -113,6 +113,8 @@ def _range_convers(label: np.ndarray) -> List[Tuple[int, int]]:
         List of (start, end) tuples for each anomaly segment
     """
     label = np.asarray(label).astype(float)
+    if len(label) and label.all():  # Without a change of label there is nothing to find below
+        return [(0, len(label) - 1)]
     anomaly_starts = np.where(np.diff(label) == 1)[0] + 1
     anomaly_ends = np.where(np.diff(label) == -1)[0]
     
