@@ -88,12 +88,13 @@ from energy_anomaly_detection.models import model_names
 from energy_anomaly_detection.models.api_models import APIModel
 from energy_anomaly_detection.prompts.prompt_builder import PromptBuilder
 from energy_anomaly_detection.utils.enhanced_experiment_logger import (
-    EnhancedExperimentLogger, WindowLog, BuildingLog, LLMInteractionLog, MisalignmentLog
+    EnhancedExperimentLogger, WindowLog, BuildingLog, LLMInteractionLog
 )
 from energy_anomaly_detection.data.feature_registry import (
     FeatureRegistry, PromptRegistry, print_available_options
 )
 # Import advanced metrics
+from energy_anomaly_detection import about
 from energy_anomaly_detection.utils import cpu_guard, notify
 from energy_anomaly_detection.utils.run_screen import RunScreen
 from energy_anomaly_detection.utils.time_left import TimeLeft, anomalous_windows, normal_sample_size
@@ -356,6 +357,11 @@ WINDOW_SIZES = {
 
 # BUILDING-SPECIFIC LOGGER CLASS (Like run_single_building.py)
 
+def window_status(window: WindowLog) -> str:
+    """Return skipped (no anomaly labels, so not asked), answered or failed."""
+    return 'skipped' if window.was_skipped else 'answered' if window.success else 'failed'
+
+
 class BuildingSpecificLogger:
     """
     Creates separate log directories and files for each building.
@@ -387,10 +393,12 @@ class BuildingSpecificLogger:
         self.window_log_path = self.building_dir / "window_predictions.jsonl"
         self.building_log_path = self.building_dir / "building_summary.json"
         self.llm_log_path = self.building_dir / "llm_interactions.jsonl"
-        self.error_log_path = self.building_dir / "errors_and_retries.log"
         self.config_path = self.building_dir / "building_config.json"
-        self.window_detail_log_path = self.building_dir / "window_details_readable.log"
         self.predictions_csv_path = self.building_dir / "predictions_detailed.csv"
+        self.windows_csv_path = self.building_dir / "windows.csv"
+        self.failures_path = self.building_dir / "failed_windows.txt"
+        self.readings: Dict[int, List[float]] = {}  # Meter readings by window, for the CSV
+        self.rejected: Dict[int, List[Dict[str, Any]]] = {}  # Attempts without a usable answer, by window
         
         # Initialize log files
         self._initialize_log_files()
@@ -398,8 +406,7 @@ class BuildingSpecificLogger:
         # Stats tracking
         self.stats = {
             'windows_logged': 0,
-            'llm_interactions_logged': 0,
-            'errors_logged': 0
+            'llm_interactions_logged': 0
         }
         
         # Store all window logs for CSV export
@@ -407,31 +414,9 @@ class BuildingSpecificLogger:
     
     def _initialize_log_files(self):
         """Create/clear all log files"""
-        # JSONL files
         for path in [self.window_log_path, self.llm_log_path]:
             path.write_text("")
-        
-        # Text log files
-        self.error_log_path.write_text("")
-        
-        # Human-readable window details log with header
-        header = f"""
-────────────────────────────────────────────────────────────────────────
-                    BUILDING {self.building_id} - WINDOW-BY-WINDOW PROCESSING LOG
-────────────────────────────────────────────────────────────────────────
-Model: {self.model_name}
-Window Size: {self.window_size} hours
-Smart Selection: ALWAYS ON (skip non-anomalous windows)
-F1 Calculation: Building-wise (aggregated, not per-window)
-
-NO LIMITS APPLIED:
-- Full precision for all metrics (no formatting truncation)
-- Complete LLM input/output logging (no character limits)
-- All windows processed (no maximum count)
-────────────────────────────────────────────────────────────────────────
-
-"""
-        self.window_detail_log_path.write_text(header)
+        self.failures_path.unlink(missing_ok=True)  # Written again only if windows still fail
     
     def save_config(self, config: Dict[str, Any]):
         """Save building configuration"""
@@ -453,96 +438,10 @@ NO LIMITS APPLIED:
         """Log LLM prompt and response - COMPLETE, NO TRUNCATION"""
         with open(self.llm_log_path, 'a') as f:
             f.write(json.dumps(llm_log.to_dict(), default=str) + '\n')
+        if llm_log.attempts:
+            self.rejected[llm_log.window_index] = llm_log.attempts
         
         self.stats['llm_interactions_logged'] += 1
-    
-    def log_misalignment(self, misalignment_log: MisalignmentLog):
-        """Log response misalignment details"""
-        # Create misalignment log file if not exists
-        misalignment_log_path = self.building_dir / "misalignment_tracking.jsonl"
-        with open(misalignment_log_path, 'a') as f:
-            f.write(json.dumps(misalignment_log.to_dict(), default=str) + '\n')
-        
-        # Also log to main logger for visibility
-        self.main_logger.warning(
-            f" MISALIGNMENT: Building {misalignment_log.building_id} | "
-            f"Window {misalignment_log.window_index} | "
-            f"Expected {misalignment_log.expected_length} predictions, got {misalignment_log.received_length}"
-        )
-    
-    def log_window_detail(self, 
-                          window_index: int,
-                          window_start: str,
-                          window_end: str,
-                          true_anomaly_count: int,
-                          total_points: int,
-                          llm_needed: bool,
-                          feature_mode: str = "",
-                          llm_input: str = "",
-                          llm_output: str = "",
-                          predicted_anomaly_count: int = 0,
-                          processing_time: float = 0.0):
-        """
-        Log human-readable window details - NO TRUNCATION, FULL DATA
-        """
-        with open(self.window_detail_log_path, 'a') as f:
-            f.write(f"\n{'─'*100}\n")
-            f.write(f"WINDOW {window_index} | Building {self.building_id}\n")
-            f.write(f"{'─'*100}\n")
-            f.write(f"Time Range: {window_start} → {window_end}\n")
-            f.write(f"Total Points: {total_points}\n")
-            f.write(f"True Anomalies: {true_anomaly_count} ({100*true_anomaly_count/total_points}%)\n")
-            f.write(f"\n")
-            
-            if llm_needed:
-                f.write(f"┌{'─'*98}┐\n")
-                f.write(f"│ LLM NEEDED: YES - Anomalies detected in true labels{' '*45}│\n")
-                f.write(f"└{'─'*98}┘\n")
-                f.write(f"\n")
-                f.write(f"Feature Mode: {feature_mode}\n")
-                f.write(f"Processing Time: {processing_time}s\n")
-                f.write(f"Predicted Anomalies: {predicted_anomaly_count}\n")
-                f.write(f"\n")
-                
-                # LLM Input - COMPLETE, NO TRUNCATION
-                f.write(f"┌─ LLM INPUT (COMPLETE - {len(llm_input)} characters) {'─'*50}┐\n")
-                if llm_input:
-                    for line in llm_input.split('\n'):
-                        f.write(f"│ {line}\n")
-                f.write(f"└{'─'*98}┘\n")
-                f.write(f"\n")
-                
-                # LLM Output - COMPLETE, NO TRUNCATION
-                f.write(f"┌─ LLM OUTPUT (COMPLETE - {len(llm_output)} characters) {'─'*49}┐\n")
-                if llm_output:
-                    for line in llm_output.split('\n'):
-                        f.write(f"│ {line}\n")
-                f.write(f"└{'─'*98}┘\n")
-            else:
-                f.write(f"┌{'─'*98}┐\n")
-                f.write(f"│ LLM NEEDED: NO - No anomalies in true labels{' '*52}│\n")
-                f.write(f"│ Action: Predictions set to all 0 (same as true labels){' '*42}│\n")
-                f.write(f"└{'─'*98}┘\n")
-            
-            f.write(f"\n")
-    
-    def log_error(self, window_index: int, error_msg: str, 
-                  retry_attempt: int = 0, context: Optional[Dict] = None):
-        """Log an error with context"""
-        timestamp = datetime.now().isoformat()
-        
-        with open(self.error_log_path, 'a') as f:
-            f.write(f"\n{'─'*100}\n")
-            f.write(f"[{timestamp}] ERROR\n")
-            f.write(f"Building: {self.building_id} | Window: {window_index} | Retry: {retry_attempt}\n")
-            f.write(f"Error: {error_msg}\n")
-            
-            if context:
-                f.write(f"Context: {json.dumps(context, indent=2, default=str)}\n")
-            
-            f.write(f"{'─'*100}\n")
-        
-        self.stats['errors_logged'] += 1
     
     def log_building_summary(self, building_log: BuildingLog):
         """Save building summary as JSON - FULL PRECISION"""
@@ -553,82 +452,86 @@ NO LIMITS APPLIED:
         os.replace(temporary_path, self.building_log_path)
     
     def export_predictions_csv(self) -> Path:
-        """
-        Export all window predictions to CSV - FULL DATA, NO LIMITS
-        """
-        rows = []
-        
-        for window_log in self.window_logs:
-            timestamps = window_log.timestamps or []
-            true_labels = window_log.true_labels or []
-            predictions = window_log.predictions or []
-            
-            # Generate timestamps if not present
-            if not timestamps and true_labels:
-                try:
-                    base = datetime.fromisoformat(window_log.timestamp_start)
-                    timestamps = [(base + timedelta(hours=i)).isoformat() for i in range(len(true_labels))]
-                except:
-                    timestamps = [f"hour_{i}" for i in range(len(true_labels))]
-            
-            # Create a row for each timestamp - FULL PRECISION with all metrics
-            for i, ts in enumerate(timestamps):
-                true_label = true_labels[i] if i < len(true_labels) else 0
-                pred_label = predictions[i] if predictions and i < len(predictions) else 0
-                
-                rows.append({
-                    'timestamp': ts,
+        """Write one row for every hour, with everything needed to calculate any other metric later"""
+        def rows():
+            for window in self.window_logs:
+                reasons = {e.get('index'): e.get('reason', '') for e in window.explanations or [] if isinstance(e, dict)}
+                readings = self.readings.get(window.window_index, [])
+                predictions = window.predictions or []
+                for hour, (timestamp, true_label) in enumerate(zip(window.timestamps, window.true_labels)):
+                    yield {
+                        'timestamp': timestamp,
+                        'building_id': self.building_id,
+                        'window_index': window.window_index,
+                        'hour_in_window': hour,
+                        'meter_reading': readings[hour] if hour < len(readings) else '',
+                        'true_label': true_label,
+                        'predicted_label': predictions[hour] if hour < len(predictions) else 0,
+                        'status': window_status(window),
+                        'explanation': reasons.get(hour, ''),
+                        'normal_sample': window.normal_sample,
+                        'window_size_hours': window.window_size_hours,
+                        'llm_model': window.llm_model,
+                        'prompt_technique': window.prompt_technique,
+                        'prompt_profile': window.prompt_profile,
+                        'thinking_mode': window.thinking_mode,
+                    }
+        self._write_csv(self.predictions_csv_path, rows())
+        return self.predictions_csv_path
+
+    def export_windows_csv(self) -> None:
+        """Write one row for every window: its status, scores, attempts and cost"""
+        scores = ('f1_score', 'precision', 'recall', 'accuracy', 'range_precision', 'range_recall', 'range_f_score',
+                  'auc_pr', 'auc_roc', 'vus_pr', 'vus_roc')
+
+        def rows():
+            for window in self.window_logs:
+                status = window_status(window)
+                scored = status == 'answered' and window.true_anomaly_count > 0
+                rejected = self.rejected.get(window.window_index, [])
+                yield {
                     'building_id': self.building_id,
-                    'window_index': window_log.window_index,
-                    'hour_in_window': i,
-                    'true_label': true_label,
-                    'predicted_label': pred_label,
-                    'correct': 1 if true_label == pred_label else 0,
-                    # is_skipped with Yes/No for easy filtering
-                    'is_skipped': "Yes" if window_log.was_skipped else "No",
-                    'skip_reason': window_log.skip_reason,
-                    'window_size_hours': window_log.window_size_hours,
-                    # Standard window metrics (4 decimal precision)
-                    'window_f1_score': format_metric_value(window_log.f1_score, 'window_f1_score'),
-                    'window_precision': format_metric_value(window_log.precision, 'window_precision'),
-                    'window_recall': format_metric_value(window_log.recall, 'window_recall'),
-                    'window_accuracy': format_metric_value(window_log.accuracy, 'window_accuracy'),
-                    # AUC window metrics (4 decimal precision)
-                    'window_auc_pr': format_metric_value(window_log.auc_pr, 'window_auc_pr'),
-                    'window_auc_roc': format_metric_value(window_log.auc_roc, 'window_auc_roc'),
-                    # Advanced window metrics (4 decimal precision)
-                    'window_vus_pr': format_metric_value(window_log.vus_pr, 'window_vus_pr'),
-                    'window_vus_roc': format_metric_value(window_log.vus_roc, 'window_vus_roc'),
-                    'window_range_precision': format_metric_value(window_log.range_precision, 'window_range_precision'),
-                    'window_range_recall': format_metric_value(window_log.range_recall, 'window_range_recall'),
-                    'window_range_f_score': format_metric_value(window_log.range_f_score, 'window_range_f_score'),
-                    # Resource usage (full precision)
-                    'processing_time_seconds': window_log.processing_time_seconds,
-                    'prompt_tokens': window_log.prompt_tokens,
-                    'completion_tokens': window_log.completion_tokens,
-                    'total_tokens': window_log.total_tokens,
-                    'llm_model': window_log.llm_model,
-                    # Experiment configuration columns (for filtering/analysis)
-                    'prompt_technique': window_log.prompt_technique,
-                    'prompt_profile': window_log.prompt_profile,
-                    'thinking_mode': window_log.thinking_mode,
-                    'normal_sample': window_log.normal_sample,
-                    'num_few_shot': window_log.num_few_shot,
-                    'feature_categories': ','.join(window_log.feature_categories) if window_log.feature_categories else ''
-                })
-        
-        # Write CSV with all metrics (formatted)
-        if rows:
-            fieldnames = list(rows[0].keys())
-            
-            with open(self.predictions_csv_path, 'w', newline='') as f:
-                writer = csv.DictWriter(f, fieldnames=fieldnames)
-                writer.writeheader()
-                writer.writerows(rows)
-        
-        return self.predictions_csv_path
-        
-        return self.predictions_csv_path
+                    'window_index': window.window_index,
+                    'start': window.timestamp_start,
+                    'end': window.timestamp_end,
+                    'hours': window.total_points,
+                    'status': status,
+                    'true_anomalies': window.true_anomaly_count,
+                    'predicted_anomalies': window.predicted_anomaly_count,
+                    # Empty, not 0, where the model gave no answer to score
+                    **{name: format_metric_value(getattr(window, name), name) if scored else '' for name in scores},
+                    'rejected_attempts': len(rejected),
+                    'problems': '; '.join(attempt['problem'] for attempt in rejected),
+                    'seconds': round(window.processing_time_seconds, 3),
+                    'prompt_tokens': window.prompt_tokens,
+                    'completion_tokens': window.completion_tokens,
+                }
+        self._write_csv(self.windows_csv_path, rows())
+
+    def export_failures(self) -> None:
+        """Write the failed windows for reading: what was wrong with every attempt, and what the model said"""
+        failed = [window for window in self.window_logs if window_status(window) == 'failed']
+        if not failed:
+            return
+        with open(self.failures_path, 'w') as f:
+            f.write(f"Building {self.building_id}, {self.model_name}, {self.window_size}h: {len(failed)} failed windows\n"
+                    "The scores count a failed window as nothing found.\n")
+            for window in failed:
+                f.write(f"\n{'=' * 80}\nWindow {window.window_index}, {window.timestamp_start} to {window.timestamp_end}\n"
+                        f"Problem: {window.error_message}\n")
+                for attempt in self.rejected.get(window.window_index, []):
+                    f.write(f"\n--- Attempt {attempt['attempt']}: {attempt['problem']} "
+                            f"({attempt['completion_tokens']} tokens, {attempt['seconds']:.1f} s)\n{attempt['raw_response']}\n")
+
+    @staticmethod
+    def _write_csv(path: Path, rows) -> None:
+        writer = None
+        with open(path, 'w', newline='') as f:
+            for row in rows:
+                if writer is None:
+                    writer = csv.DictWriter(f, fieldnames=list(row))
+                    writer.writeheader()
+                writer.writerow(row)
     
     def get_stats(self) -> Dict[str, int]:
         """Get current logging statistics"""
@@ -657,6 +560,9 @@ def setup_logging(experiment_name: str, log_dir: Path, console: Optional[Console
     ch = RichHandler(console=console, show_path=False, markup=False)
     ch.setLevel(logging.INFO if verbose else logging.ERROR)
     logger.addHandler(ch)
+
+    # How each answer is read, step by step: about 30 lines for every window
+    logger.getChild('steps').setLevel(logging.DEBUG if verbose else logging.ERROR)
     
     return logger
 
@@ -901,19 +807,10 @@ def process_window(window: pd.DataFrame, window_index: int, building_id: int,
         window_log.predicted_anomaly_ratio = 0.0
         window_log.processing_time_seconds = time.time() - start_time
         
-        building_logger.log_window_detail(
-            window_index=window_index,
-            window_start=timestamp_start,
-            window_end=timestamp_end,
-            true_anomaly_count=0,
-            total_points=len(window),
-            llm_needed=False
-        )
-        return window_log, False, None
+        return window_log, False
     
-    # Initialize misalignment tracking
     is_misaligned = False
-    misalignment_log = None
+    rejected: List[Dict[str, Any]] = []
     
     # Process with LLM
     try:
@@ -983,6 +880,8 @@ def process_window(window: pd.DataFrame, window_index: int, building_id: int,
             thinking=response.get('thinking', ''),
             temperature=current_temperature
         )
+        rejected = saved.get('attempts', []) if saved else [a for a in response.get('all_attempts', []) if a['problem']]
+        llm_log.attempts = rejected
         
         window_log.retry_count = response.get('retry_count', 0)
 
@@ -999,8 +898,12 @@ def process_window(window: pd.DataFrame, window_index: int, building_id: int,
                 retry_attempted = True
                 window_log.retry_count += 1
                 if parsing_result.error_feedback:
-                    logger.warning(f"  Misalignment detected (Building {building_id}, Window {window_index}). Retrying with error feedback...")
-                    
+                    rejected.append({
+                        'attempt': len(rejected) + 1, 'temperature': current_temperature,
+                        'seconds': round(response.get('inference_time', 0), 3),
+                        'completion_tokens': response.get('completion_tokens', 0),
+                        'problem': model.describe_problem(response, len(window)), 'raw_response': response['content'],
+                    })
                     # Retry with error feedback
                     retry_response = model.generate_response_with_error_feedback(
                         prompt=prompt,
@@ -1023,8 +926,14 @@ def process_window(window: pd.DataFrame, window_index: int, building_id: int,
                         llm_log.prompt_tokens += retry_response.get('prompt_tokens', 0)
                         llm_log.completion_tokens += retry_response.get('completion_tokens', 0)
                         llm_log.total_tokens += retry_response.get('total_tokens', 0)
-                        outcome = "successful" if parsing_result.success else "failed"
-                        logger.info(f" Retry {outcome} for Building {building_id}, Window {window_index}")
+                    if not parsing_result.success or not retry_response['success']:
+                        rejected.append({
+                            'attempt': len(rejected) + 1, 'temperature': current_temperature,
+                            'seconds': round(retry_response.get('inference_time', 0), 3),
+                            'completion_tokens': retry_response.get('completion_tokens', 0),
+                            'problem': model.describe_problem(retry_response, len(window)),
+                            'raw_response': retry_response.get('content', ''),
+                        })
             
             # Track if response was misaligned
             is_misaligned = False
@@ -1042,36 +951,10 @@ def process_window(window: pd.DataFrame, window_index: int, building_id: int,
                     predictions = [0] * len(window)  # Fallback only if no predictions at all
                 
                 window_log.success = False
-                window_log.error_message = f"Response misaligned after retry: {parsing_result.error_message}"
+                window_log.error_message = f"No usable answer, also after a correction request: {parsing_result.error_message}"
                 window_log.response_aligned = False
                 window_log.expected_length = len(true_labels)
                 window_log.received_length = len(predictions) if predictions else 0
-                
-                # Log misalignment for tracking
-                misalignment_log = MisalignmentLog(
-                    building_id=building_id,
-                    window_index=window_index,
-                    model_name=model.model_name,
-                    timestamp=datetime.now().isoformat(),
-                    prompt_technique=prompt_technique,
-                    feature_categories=feature_categories if feature_categories else [],
-                    expected_length=len(true_labels),
-                    received_length=len(predictions) if predictions else 0,
-                    difference=(len(predictions) if predictions else 0) - len(true_labels),
-                    full_prompt=prompt[:500],  # Truncate for log storage
-                    raw_response=response['content'][:500] if response['content'] else "",
-                    retry_attempted=retry_attempted,
-                    retry_successful=False if retry_attempted else False,
-                    retry_error_feedback=parsing_result.error_feedback or "",
-                    filled_with_zeros=(parsing_result.predictions is None),
-                    metrics_set_to_zero=True,
-                    parsing_error=parsing_result.error_message or "",
-                    parsing_strategy_used=parsing_result.strategy_used or "",
-                    prompt_tokens=response.get('prompt_tokens', 0),
-                    completion_tokens=response.get('completion_tokens', 0),
-                    total_tokens=response.get('total_tokens', 0),
-                    inference_time=response.get('inference_time', 0)
-                )
                 
             llm_log.parsed_predictions = predictions if predictions is not None else []
         else:
@@ -1118,35 +1001,19 @@ def process_window(window: pd.DataFrame, window_index: int, building_id: int,
         
         building_logger.log_llm_interaction(llm_log)
         
-        feature_mode_name = "no_features" if not feature_categories else "with_features"
-        building_logger.log_window_detail(
-            window_index=window_index,
-            window_start=timestamp_start,
-            window_end=timestamp_end,
-            true_anomaly_count=true_anomaly_count,
-            total_points=len(window),
-            llm_needed=True,
-            feature_mode=feature_mode_name,
-            llm_input=prompt,  # COMPLETE - NO TRUNCATION
-            llm_output=response.get('content', ''),  # COMPLETE - NO TRUNCATION
-            predicted_anomaly_count=window_log.predicted_anomaly_count,
-            processing_time=time.time() - start_time
-        )
-        
     except Exception as e:
-        logger.error(f"Error processing window {window_index}: {str(e)}")
+        logger.exception(f"Building {building_id}, window {window_index}: error in the program")
         window_log.success = False
         window_log.error_message = str(e)
         window_log.predictions = [0] * len(window)
         
-        building_logger.log_error(
-            window_index=window_index,
-            error_msg=str(e),
-            context={'window_size': window_size}
-        )
-    
     window_log.processing_time_seconds = time.time() - start_time
-    return window_log, is_misaligned, misalignment_log
+    problems = [f"attempt {attempt['attempt']} {attempt['problem']}" for attempt in rejected]
+    logger.log(logging.INFO if window_log.success else logging.WARNING, ', '.join([
+        f"Building {building_id}, window {window_index}: {'reused' if saved else window_status(window_log)}",
+        f"{window_log.predicted_anomaly_count} of {len(window)} hours flagged",
+        f"{window_log.processing_time_seconds:.1f} s", *problems]))
+    return window_log, is_misaligned
 
 
 # PARALLEL WINDOW PROCESSING (for DeepSeek API)
@@ -1161,14 +1028,14 @@ def process_window_parallel(args: Tuple) -> Tuple:
     This is a wrapper for process_window that unpacks arguments from a tuple.
     
     Returns:
-        Tuple of (window_index, window_log, is_misaligned, misalignment_log)
+        Tuple of (window_index, window_log, is_misaligned)
     """
     (window, window_index, building_id, model, prompt_builder, 
      feature_categories, prompt_technique, window_size, building_logger,
      logger, explanation_needed, num_few_shot, reasoning_variant,
      prompt_profile, test_normal) = args
     
-    window_log, is_misaligned, misalignment_log = process_window(
+    window_log, is_misaligned = process_window(
         window=window,
         window_index=window_index,
         building_id=building_id,
@@ -1186,7 +1053,7 @@ def process_window_parallel(args: Tuple) -> Tuple:
         test_normal=test_normal
     )
     
-    return (window_index, window_log, is_misaligned, misalignment_log)
+    return (window_index, window_log, is_misaligned)
 
 
 def process_windows_parallel(
@@ -1238,7 +1105,7 @@ def process_windows_parallel(
         console: Rich console for output
         
     Returns:
-        List of (window_index, window_log, is_misaligned, misalignment_log) tuples
+        List of (window_index, window_log, is_misaligned) tuples
     """
     if console is None:
         console = Console()
@@ -1279,7 +1146,7 @@ def process_windows_parallel(
             window_log.prompt_technique = prompt_technique
             window_log.num_few_shot = num_few_shot
             window_log.feature_categories = feature_categories if feature_categories else []
-            results[idx] = (idx, window_log, False, None)
+            results[idx] = (idx, window_log, False)
         else:
             window_args.append((
                 window, idx, building_id, model, prompt_builder,
@@ -1351,7 +1218,7 @@ def process_windows_parallel(
                         success=False,
                         error_message=str(e)
                     )
-                    batch_results.append((window_idx, error_log, False, None))
+                    batch_results.append((window_idx, error_log, False))
         
         return batch_results, batch_failed
     
@@ -1460,6 +1327,7 @@ def process_building(building_id: int, building_data: pd.DataFrame,
     
     total_windows = len(windows)
     normal_sample = select_normal_windows(windows, normal_windows, building_id)
+    building_logger.readings = {index: window['meter_reading'].tolist() for index, window in enumerate(windows)}
     
     # Save building config
     building_config = {
@@ -1539,11 +1407,7 @@ def process_building(building_id: int, building_data: pd.DataFrame,
             if result is None:
                 continue
             
-            window_idx, window_log, is_misaligned, misalignment_log = result
-            
-            # Log misalignment if detected
-            if is_misaligned and misalignment_log is not None:
-                building_logger.log_misalignment(misalignment_log)
+            window_idx, window_log, is_misaligned = result
             
             building_logger.log_window(window_log)
             
@@ -1581,7 +1445,7 @@ def process_building(building_id: int, building_data: pd.DataFrame,
                 status = f"Window {idx+1}/{total_windows}"
                 window_progress_callback(idx, total_windows, status)
             
-            window_log, is_misaligned, misalignment_log = process_window(
+            window_log, is_misaligned = process_window(
                 window=window,
                 window_index=idx,
                 building_id=building_id,
@@ -1603,10 +1467,6 @@ def process_building(building_id: int, building_data: pd.DataFrame,
             # Sleep between API requests to avoid rate limiting (only if not skipped)
             if api_sleep > 0 and not window_log.was_skipped:
                 time.sleep(api_sleep)
-            
-            # Log misalignment if detected
-            if is_misaligned and misalignment_log is not None:
-                building_logger.log_misalignment(misalignment_log)
             
             building_logger.log_window(window_log)
             
@@ -1780,6 +1640,8 @@ def process_building(building_id: int, building_data: pd.DataFrame,
     
     # The summary marks the building as complete, so write it last
     building_logger.export_predictions_csv()
+    building_logger.export_windows_csv()
+    building_logger.export_failures()
     building_logger.log_building_summary(building_log)
     
     return building_log
@@ -2659,6 +2521,8 @@ def main():
         console.print(f"[green]✓[/green] Using the {args.provider} API")
     
     config_path = experiment_dir / "experiment_config.json"
+    # The code that made each part of the results
+    config['code_versions'] = list(dict.fromkeys([*(resumed_config or {}).get('code_versions', []), about.version()]))
     if not resumed_config:
         with open(config_path, 'w') as f:
             json.dump(config, f, indent=2)
@@ -2759,11 +2623,11 @@ def main():
         model_name=args.model,
         provider=args.provider,
         api_key=api_key,
-        logger=logger,
+        logger=logger.getChild('steps'),
         thinking=args.thinking,
         seed=args.seed
     )
-    prompt_builder = PromptBuilder(logger=logger)
+    prompt_builder = PromptBuilder(logger=logger.getChild('steps'))
     
     # Process all buildings
     # Results already in the folder stay in the summaries, whatever is selected now
@@ -2844,6 +2708,10 @@ def main():
                 saved_answers=saved_answers
             )
             
+            logger.info(f"Building {building_id} finished: {building_log.windows_processed} windows asked, "
+                        f"{building_log.total_errors} failed, F1 {building_log.overall_f1:.4f}, "
+                        f"range F1 {building_log.overall_range_f_score:.4f}")
+
             # Requests to a stopped server fail as all-normal predictions, so do not keep them
             if args.provider == 'ollama' and building_log.total_errors and not check_ollama_running():
                 set_aside_unfinished_building(work_dir, building_id)

@@ -242,6 +242,7 @@ class LLMInteractionLog:
     error_message: str = ""
     retry_attempt: int = 0
     temperature: float = 0.0
+    attempts: List[Dict[str, Any]] = field(default_factory=list)  # Rejected ones, with the reason and full text
     
     def to_dict(self) -> Dict[str, Any]:
         """Convert to dictionary for JSON serialization"""

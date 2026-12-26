@@ -217,6 +217,35 @@ needs about 250 GB of disk. Each model is checked for thinking support: a model
 with both modes runs twice, and a model with one mode runs once in that mode.
 Repeat a command to continue an interrupted experiment.
 
+### Result files
+
+Each run has its own folder under `results/`:
+
+| File | Content |
+| --- | --- |
+| `all_buildings_metrics.csv` | One row per building with every score |
+| `experiment_summary.json` | Averages over all buildings |
+| `experiment_config.json` | The settings, and the version of the code |
+| `building_<ID>/predictions_detailed.csv` | One row per hour |
+| `building_<ID>/windows.csv` | One row per window: status, scores, rejected attempts, time and tokens |
+| `building_<ID>/failed_windows.txt` | Every attempt of the failed windows, with the problem and the model's text; only if any failed |
+| `building_<ID>/llm_interactions.jsonl` | Full prompts and answers, also the rejected ones |
+| `building_<ID>/window_predictions.jsonl` | Every window for programs; used to continue and redo runs |
+
+The run log has one line for each window and building. Add `--verbose` to see how
+each answer was read.
+
+To calculate another metric, use `predictions_detailed.csv`: it has the timestamp,
+meter reading, true label and predicted label of every hour. `status` tells how to
+read a prediction of 0:
+
+- `answered`: the model's own answer
+- `failed`: the model gave no usable answer; the scores count this as nothing found
+- `skipped`: the window has no labelled anomaly, so the model was not asked
+
+Runs from before this change have no `meter_reading`, `status` or `explanation`
+column, and mark skipped windows with `is_skipped`.
+
 ### Metric definitions
 
 AUC-PR is average precision. VUS-PR and VUS-ROC follow the TSB-AD benchmark for

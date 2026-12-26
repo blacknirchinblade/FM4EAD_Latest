@@ -94,3 +94,49 @@ def test_leftover_hours_form_one_shorter_window(runner, tmp_path):
     )
     assert (log.true_positives, log.false_positives, log.false_negatives) == (3, 0, 0)
     assert log.true_negatives == 237
+
+
+def test_every_window_and_hour_is_saved_with_its_status(runner, tmp_path, caplog):
+    building = pd.DataFrame({
+        "building_id": 1, "timestamp": pd.date_range("2016-01-01", periods=96, freq="h"),
+        "meter_reading": [float(hour) for hour in range(96)], "anomaly": [int(hour in (3, 30, 50)) for hour in range(96)],
+    })
+    code = "```python\nimport numpy as np\n```"
+    model = Scripted('{"anomaly_indices": [3], "explanations": [{"index": 3, "reason": "Peak"}]}',
+                     code, '{"anomaly_indices": [6]}', code, "I cannot help", '{"anomaly_indices": [24]}')
+    caplog.set_level(logging.INFO, logger="test")
+    log = runner.process_building(
+        building_id=1, building_data=building, model=model, prompt_builder=PromptBuilder(), window_size=24,
+        feature_categories=[], prompt_technique="base", base_experiment_dir=tmp_path,
+        logger=logging.getLogger("test"), prompt_profile="meter_indices_v1",
+    )
+    assert log.total_errors == 1
+    folder = tmp_path / "building_1"
+    assert {path.name for path in folder.iterdir()} == {
+        "building_config.json", "building_summary.json", "failed_windows.txt", "llm_interactions.jsonl",
+        "predictions_detailed.csv", "window_predictions.jsonl", "windows.csv"}
+
+    hours = pd.read_csv(folder / "predictions_detailed.csv", keep_default_na=False)
+    assert hours["meter_reading"].tolist() == building["meter_reading"].tolist()
+    assert hours["true_label"].tolist() == building["anomaly"].tolist()
+    assert pd.to_datetime(hours["timestamp"]).tolist() == building["timestamp"].tolist()
+    assert hours[hours["predicted_label"] == 1].index.tolist() == [3, 30]
+    assert hours["status"][::24].tolist() == ["answered", "answered", "failed", "skipped"]
+    assert hours["explanation"][3] == "Peak"
+
+    windows = pd.read_csv(folder / "windows.csv")
+    assert windows["status"].tolist() == ["answered", "answered", "failed", "skipped"]
+    assert windows["rejected_attempts"].tolist() == [0, 1, 3, 0]
+    assert windows["f1_score"].isna().tolist() == [False, False, True, True]
+    text = (folder / "failed_windows.txt").read_text()
+    for expected in ("Window 2,", "wrote program code", "no answer in the requested format", "index outside 0 to 23", "I cannot help"):
+        assert expected in text
+    lines = [record.getMessage() for record in caplog.records if "window" in record.getMessage()]
+    assert "Building 1, window 1: answered, 1 of 24 hours flagged" in lines[1] and "attempt 1 wrote program code" in lines[1]
+
+
+def test_vus_of_a_window_that_is_anomalous_all_the_time():
+    from energy_anomaly_detection.evaluation.advanced_metrics import compute_vus_pr
+
+    assert compute_vus_pr([1] * 6, [1] * 6) == pytest.approx(1)
+    assert 0 < compute_vus_pr([1] * 6, [0, 0, 0, 1, 0, 0]) <= 1
