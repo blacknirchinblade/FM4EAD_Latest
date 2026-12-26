@@ -294,7 +294,8 @@ def run_watched(command: Sequence[str], **options) -> int:
 
     The script calls ``mark_started`` once its libraries are loaded. Later on, slow is normal.
     """
-    with tempfile.TemporaryDirectory() as folder:
+    state_folder().mkdir(parents=True, exist_ok=True)
+    with tempfile.TemporaryDirectory(dir=state_folder()) as folder:
         started = Path(folder) / "started"
         environment = {**(options.pop("env", None) or os.environ), STARTED_FILE: str(started)}
         with subprocess.Popen(command, env=environment, **options) as process:
