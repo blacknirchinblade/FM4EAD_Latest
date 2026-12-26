@@ -112,6 +112,14 @@ def test_thinking_uses_the_longest_context_that_fits_the_gpu(fake_ollama, larges
     assert options["num_ctx"] == chosen and chosen // 2 <= options["num_predict"] < chosen
 
 
+def test_reasoning_models_keep_a_normal_context_with_thinking_off(fake_ollama):
+    fake_ollama.context, fake_ollama.reply = 262144, {"response": "{}"}
+    model = ollama_models.OllamaModel("qwen3:8b", thinking="off")
+    model.generate_response("prompt", max_tokens=model.calculate_dynamic_max_tokens(24))
+    body = fake_ollama.requests[-1][1]
+    assert "num_ctx" not in body["options"] and body["stream"] is False
+
+
 def test_thinking_that_repeats_itself_is_stopped(fake_ollama):
     model = ollama_models.OllamaModel("gemma4:e2b", thinking="on")
     useful = [{"thinking": f"Hour {number} looks normal. "} for number in range(5000)]

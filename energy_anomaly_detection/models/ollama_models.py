@@ -134,9 +134,10 @@ class OllamaModel(LLMInterface):
         tokens, so their limit leaves room for a long comment on every hour. Without a limit, a model that
         repeats itself never ends its answer.
         """
-        if self.is_reasoning_model or self.thinking == "default":
+        if self.thinking != "off":
             return max(self.context_length - PROMPT_ROOM, self.context_length // 2)
-        return 4096 + 40 * expected_length
+        # Some reasoning models still think a little when thinking is off
+        return SMALLEST_CONTEXT if self.is_reasoning_model else 4096 + 40 * expected_length
 
     def _read_stream(self, response) -> Dict[str, Any]:
         """Collect an answer as it is written, and stop it when it only repeats itself."""
@@ -156,11 +157,11 @@ class OllamaModel(LLMInterface):
         return result
 
     def generate_response(self, prompt: str, max_tokens: int = -1, 
-                         temperature: float = 0.2, answer_schema: Optional[Dict[str, Any]] = None,
-                         **kwargs) -> Dict[str, Any]:
+                         temperature: float = 0.2, system: str = "",
+                         answer_schema: Optional[Dict[str, Any]] = None, **kwargs) -> Dict[str, Any]:
         start_time = time.time()
         
-        thinks = self.is_reasoning_model or self.thinking == "default"
+        thinks = self.thinking != "off"
         
         try:
             data = {
@@ -176,6 +177,8 @@ class OllamaModel(LLMInterface):
             if thinks:
                 # The server's own context may be smaller and would end the thinking early
                 data["options"]["num_ctx"] = self.context_length
+            if system:
+                data["system"] = system
             if answer_schema:
                 data["format"] = answer_schema
             if self.seed is not None:
