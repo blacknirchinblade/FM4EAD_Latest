@@ -146,6 +146,14 @@ def test_answer_schema_reaches_ollama_also_when_asked_again(fake_ollama, monkeyp
     assert "explanations" not in anomaly_indices_schema(6, explanations=False)["properties"]
 
 
+def test_answers_with_thinking_are_not_forced_into_a_format(fake_ollama):
+    fake_ollama.capabilities = ["thinking"]
+    fake_ollama.reply = [{"thinking": "Hour 3 is high."}, {"response": "{}", "done": True, "done_reason": "stop"}]
+    model = ollama_models.OllamaModel("qwen3.8", thinking="on")
+    model.generate_response("p", answer_schema=anomaly_indices_schema(6, explanations=True))
+    assert fake_ollama.requests[-1][1]["think"] is True and "format" not in fake_ollama.requests[-1][1]
+
+
 @pytest.mark.parametrize("thinking, hours, limit", [("off", 6, 4336), ("off", 168, 10816)])
 def test_every_answer_has_a_limit(thinking, hours, limit):
     assert ollama_models.OllamaModel("gemma4:e2b", thinking=thinking).calculate_dynamic_max_tokens(hours) == limit

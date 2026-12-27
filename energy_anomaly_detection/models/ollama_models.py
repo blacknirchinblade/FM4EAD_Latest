@@ -179,7 +179,8 @@ class OllamaModel(LLMInterface):
                 data["options"]["num_ctx"] = self.context_length
             if system:
                 data["system"] = system
-            if answer_schema:
+            if answer_schema and not thinks:
+                # A forced format makes some models skip the thinking or write the answer inside it
                 data["format"] = answer_schema
             if self.seed is not None:
                 data["options"]["seed"] = self.seed
