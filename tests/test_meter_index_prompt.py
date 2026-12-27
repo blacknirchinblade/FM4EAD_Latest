@@ -230,3 +230,52 @@ def test_explanations_in_another_shape_do_not_lose_the_answer(written, expected)
     assert model._contains_valid_predictions(answer, 6)
     result = model.parse_response_robust(answer, 1, 6)
     assert result.success and result.predictions == [0, 0, 0, 1, 0, 1] and result.explanations == expected
+
+
+class Reader(LLMInterface):
+    """Gives prepared answers, one for each question."""
+
+    def __init__(self, *replies):
+        super().__init__("fake")
+        self.replies, self.asked = list(replies), []
+
+    def generate_response(self, prompt, max_tokens=-1, temperature=0.0, **options):
+        self.asked.append((prompt, temperature))
+        return dict(self.replies.pop(0))
+
+
+CUT_OFF = '{"anomaly_indices": [1, 4], "explanations": [{"index": 1, "reason": "Spike"}, {"index": 4, "reason": "then 56 at 15:00, then 58'
+
+
+@pytest.mark.parametrize("answer, hours, reasons", [
+    ('[{"index": 1, "reason": "Spike"}, {"index": 4, "reason": "Drop"}]', [0, 1, 0, 0, 1, 0], ["Spike", "Drop"]),
+    ('```json\n[{"index": 4, "reason": "Drop"}]\n```', [0, 0, 0, 0, 1, 0], ["Drop"]),
+    (CUT_OFF, [0, 1, 0, 0, 1, 0], ["Spike"]),
+])
+def test_an_answer_with_all_hours_is_read(answer, hours, reasons):
+    model = Reader()
+    assert model._contains_valid_predictions(answer, 6)
+    result = model.parse_response_robust(answer, 1, 6)
+    assert result.predictions == hours and [item["reason"] for item in result.explanations] == reasons
+
+
+@pytest.mark.parametrize("answer", [
+    '[{"index": 9, "reason": "Outside of the window"}]',
+    '[{"index": 1, "reason": "Spike"}, {"hour": 4}]',
+    '[{"index": 1, "reading": 5.0}, {"index": 2, "reading": 6.0}]',  # The readings, not an answer
+    '{"anomaly_indices": [1, 4',
+    'I start with {"anomaly_indices": [1], "explanations": [{"index": 1, "reason": "but wait',
+])
+def test_an_unclear_answer_is_still_refused(answer):
+    assert not Reader()._contains_valid_predictions(answer, 6)
+
+
+def test_endless_explanations_after_all_hours_do_not_lose_the_window(monkeypatch):
+    monkeypatch.setattr("time.sleep", lambda seconds: None)
+    rules = 'Answer with "anomaly_indices"'
+    model = Reader({"success": False, "endless": True, "content": CUT_OFF})
+    response = model.generate_response_with_retry("data", 6, max_retries=3, system=rules)
+    assert response["success"] and len(model.asked) == 1
+    assert model.parse_response_robust(response["content"], 1, 6).predictions == [0, 1, 0, 0, 1, 0]
+    model = Reader(*[{"success": False, "endless": True, "content": ""}] * 3)
+    assert not model.generate_response_with_retry("data", 6, max_retries=3, system=rules)["success"]
