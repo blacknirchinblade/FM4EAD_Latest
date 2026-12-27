@@ -58,7 +58,7 @@ def test_an_answer_is_found_behind_other_text(answer, expected):
 @pytest.mark.parametrize("answer, problem", [
     (f'```json\n{{"readings": [{READINGS}]}}\n```', "requested format"),  # Readings are not labels
     (f'```python\nreadings = [{READINGS}]\nresult = {{"anomaly_indices": [], "explanations": []}}\n```', "program code"),
-    ('{"anomaly_indices": [1, 2, 3], "explanations": [{"index": 1, "reason": "cut o', "broken JSON"),
+    ('{"anomaly_indices": [1, 2, 3', "broken JSON"),
     ('{"anomaly_indices": [3, 17]}', "index outside 0 to 5"),
     ("", "empty"),
 ])

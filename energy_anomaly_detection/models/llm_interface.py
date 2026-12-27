@@ -69,6 +69,25 @@ def explanation_list(written: Any) -> Optional[List[Any]]:
     return written if isinstance(written, list) else None
 
 
+FINISHED_LIST = re.compile(r'\s*(?:```(?:json)?\s*)?\{\s*"anomaly_indices"\s*:\s*\[([\d,\s]*)\]\s*,\s*"explanations"')
+
+
+def begins_with_all_hours(answer: str) -> bool:
+    """Tell if an answer begins with its complete list of hours, so that a cut-off explanation cannot change it.
+
+    The hours must rise, because a list such as 0, 1, 0, 1 holds labels instead of hours.
+    """
+    begin = FINISHED_LIST.match(answer or "")
+    hours = [int(number) for number in re.findall(r"\d+", begin[1])] if begin else []
+    return bool(begin) and all(first < second for first, second in zip(hours, hours[1:]))
+
+
+def hours_with_reasons(answer: Any) -> bool:
+    """Tell if an answer is only the list of the anomalous hours with a reason for each."""
+    return isinstance(answer, list) and bool(answer) and all(
+        isinstance(item, dict) and set(item) == {"index", "reason"} and type(item["index"]) is int for item in answer)
+
+
 class LLMInterface:
     """Abstract base class for LLM interfaces with dynamic token handling and scientific integrity
     
@@ -258,7 +277,7 @@ class LLMInterface:
                 all_responses.append(response_debug)
                 
                 # Check if response contains valid anomaly predictions
-                if response.get('endless'):
+                if response.get('endless') and not begins_with_all_hours(response.get('content')):
                     self.logger.warning(f"The model did not end its answer within {dynamic_max_tokens:,} tokens")
                 elif self._contains_valid_predictions(response.get('content', ''), expected_length):
                     successful_response = response
@@ -401,6 +420,8 @@ class LLMInterface:
     def _read_answer(self, text: str) -> Optional[Dict]:
         """Return the JSON of an answer. Text that mentions anomaly_indices is only ever read from that list."""
         parsed = self._extract_and_clean_json(text)
+        if hours_with_reasons(parsed) and "anomaly_indices" not in text:
+            return {"anomaly_indices": sorted({item["index"] for item in parsed}), "explanations": parsed}
         if not text or "anomaly_indices" not in text or isinstance(parsed, dict) and isinstance(parsed.get("anomaly_indices"), list):
             return parsed
 
@@ -419,10 +440,10 @@ class LLMInterface:
         if found:
             return found
 
-        # Broken JSON after a complete list, such as a missing bracket in the explanations. The answer must have
-        # ended by itself, because a cut-off one can miss indices.
+        # Broken JSON after a complete list, such as a missing bracket or explanations that never end. Otherwise the
+        # answer must have ended by itself, because a cut-off one can miss indices.
         lists = re.findall(r'"anomaly_indices"\s*:\s*\[([\d,\s]*)\]', prose)
-        if len(lists) == 1 and prose.rstrip("` \n").endswith("}") and not PROGRAM_CODE.search(prose):
+        if len(lists) == 1 and (prose.rstrip("` \n").endswith("}") or begins_with_all_hours(text)) and not PROGRAM_CODE.search(prose):
             self.logger.debug(" Read the index list from an answer with broken JSON")
             reasons = re.findall(r'"index"\s*:\s*(\d+)\s*,\s*"reason"\s*:\s*"((?:[^"\\]|\\.)*)"', prose)
             return {"anomaly_indices": [int(number) for number in re.findall(r"\d+", lists[0])],
