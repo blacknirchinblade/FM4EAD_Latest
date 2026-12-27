@@ -63,7 +63,7 @@ ui_field "Data" "building $BUILDING, three ${WINDOW}h windows"
 ui_field "Results" "$OUTPUT_BASE/"
 
 for model in "${MODELS[@]}"; do
-    test_model "$model" "meter index" --prompt-technique base --prompt-profile meter_indices_v1 \
+    test_model "$model" "meter index" --prompt-technique base --prompt-profile meter_indices_v2_types_time \
         --explanation-needed --thinking both
 done
 

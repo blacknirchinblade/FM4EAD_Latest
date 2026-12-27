@@ -2,7 +2,7 @@
 # Author: Ganesh | Edge Intelligence Lab, IISc
 # Check one model on two real windows.
 # Usage:   quick_test_model.sh [model] [prompt_technique] [runner options...]
-# Example: quick_test_model.sh qwen3.8:latest base --prompt-profile meter_indices_v1 --thinking both
+# Example: quick_test_model.sh qwen3.8:latest base --prompt-profile meter_indices_v2_types_time --thinking both
 
 set -euo pipefail
 

@@ -12,7 +12,7 @@ import pytest
 from energy_anomaly_detection import cleanup, menu
 from test_menu import CTRL_C, DOWN, ENTER, SPACE, keys, project, save_run  # noqa: F401
 
-COMMON = {"prompt_profile": "meter_indices_v1", "explanation_needed": True, "stride": 24}
+COMMON = {"prompt_profile": menu.PROMPT, "explanation_needed": True, "stride": 24}
 
 
 def settings_for(**changes):

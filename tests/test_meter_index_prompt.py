@@ -166,7 +166,7 @@ def test_zero_shot_prompts_have_no_sample_answer(profile, hours):
     assert not set("[]{}") & set(rules + data) and "Brief reason" not in rules
     assert [line for line in rules.splitlines() if line.startswith("#")] == ["# Role", "# Task", "# Output"]
     assert '"anomaly_indices"' in rules and '"explanations"' in rules and "Do not write code" in rules
-    assert ("spike" in rules) == profile.endswith("_types")
+    assert ("spike" in rules) == ("_types" in profile)
     assert data.startswith("# Readings\n") and f"hour 0 to hour {hours - 1}." in data
     assert '"explanations"' not in builder.build_system_prompt(profile, include_explanation=False)
 

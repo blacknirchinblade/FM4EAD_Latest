@@ -183,8 +183,8 @@ closing the terminal stops an experiment. `./start.sh setup` offers to install i
 ./start.sh experiment screen -- --quick
 ./start.sh experiment ablation -- --quick
 ./start.sh experiment single -- --building 1189 --model llama3:8b
-./start.sh experiment single -- --building 1 --model qwen3.8:latest --features none --prompt-profile meter_indices_v1 --no-explanation
-./start.sh experiment run -- --model qwen3.8:latest --window-size 24 --prompt-profile meter_indices_v1 --explanation-needed --thinking both --api-sleep 0 --resume
+./start.sh experiment single -- --building 1 --model qwen3.8:latest --features none --prompt-profile meter_indices_v2_types_time --no-explanation
+./start.sh experiment run -- --model qwen3.8:latest --window-size 24 --prompt-profile meter_indices_v2_types_time --explanation-needed --thinking both --api-sleep 0 --resume
 ./start.sh experiment validate -- --help
 ./start.sh commands                         # Browse workflow descriptions
 ./start.sh menu                             # The menu described above
@@ -200,7 +200,7 @@ closing the terminal stops an experiment. `./start.sh setup` offers to install i
 ./start.sh exec -- python -m pytest
 ```
 
-Experiments from the menu and `run_all_buildings.sh` answer several windows at the same time, as many as fit on the GPU with the whole model (`PARALLEL=1` for one at a time). `experiment run` does the same with `--parallel-windows auto`. A few answers can differ from a run with one window at a time, so use the same setting for every model that you compare. A window whose thinking needs more room is asked again alone with the largest context that fits. The settings used are saved in `experiment_config.json`. If a model needs a newer Ollama, it is updated first; `sudo` may ask for your password.
+Experiments from the menu and `run_all_buildings.sh` answer several windows at the same time, as many as fit on the GPU with the whole model (`PARALLEL=1` for one at a time). `experiment run` does the same with `--parallel-windows auto`. A few answers can differ from a run with one window at a time, so use the same setting for every model that you compare. A window whose thinking needs more room is asked again alone with the largest context that fits. With thinking on, Ollama can get stuck; if nothing arrives for 5 minutes, the program restarts its own Ollama server and asks the interrupted windows again. The settings used are saved in `experiment_config.json`. If a model needs a newer Ollama, it is updated first; `sudo` may ask for your password.
 
 The project uses zero-shot LLM inference and has no training workflow. `evaluate` runs the existing result-metric recalculation workflow.
 Experiment runners display building/window progress where work has a known count. `--debug` prints dispatcher diagnostics and the exact subprocess command; runner output and logs remain visible in the terminal.
@@ -288,8 +288,10 @@ logs/                           local runtime logs (not tracked)
 
 Generated datasets and splits are stored under ignored `data/derived/` and `data/splits/`.
 
-The `meter_indices_v1` profile tests meter-only input with sparse anomaly-index
-output. See [its experiment notes](energy_anomaly_detection/prompts/experiments/meter_indices_v1/README.md)
+`run_all_buildings.sh` and the menu use the `meter_indices_v2_types_time` prompt: the meter readings
+with their time of the day, a wide list of anomaly types, and no sample answer. Its text is in
+[prompt.yaml](energy_anomaly_detection/prompts/experiments/meter_indices_v2/prompt.yaml).
+The earlier `meter_indices_v1` prompt with a sample answer stays available for comparison. See [its experiment notes](energy_anomaly_detection/prompts/experiments/meter_indices_v1/README.md)
 for the protocol and comparison metrics. Ollama model categories include text,
 reasoning, lightweight, and multimodal models. Run
 `./start.sh experiment single -- --list-models` to inspect the configured names.

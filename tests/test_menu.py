@@ -133,7 +133,7 @@ def test_start_runs_the_script_with_the_shown_settings(project, keys):
     command, env = calls[0]
     assert command == [f"./{menu.RUN_SCRIPT}", "qwen3.8:latest", "24 48 72"]
     assert (env["THINKING"], env["NORMAL_WINDOWS"]) == ("both", "off")
-    assert env["OUTPUT_ROOT"] == "results/meter_indices_v1_explanations"
+    assert env["OUTPUT_ROOT"] == "results/meter_indices_v2_types_time"
 
 
 def test_typed_building_ids_reach_the_script_and_are_remembered(project, keys):
@@ -271,9 +271,19 @@ def test_rejected_mail_account_is_not_kept(project, keys, monkeypatch):
     assert "SMTP_PASSWORD" not in menu.notify.dotenv_values(menu.notify.ENV_FILE)
 
 
+def test_settings_of_the_earlier_prompt_get_the_new_folder():
+    assert menu.read_settings({"output_root": menu.OLD_RESULTS}).output_root == f"results/{menu.PROMPT}"
+    assert menu.read_settings({"output_root": "results/mine"}).output_root == "results/mine"
+
+
+def test_the_script_uses_the_prompt_of_the_menu():
+    script = (menu.PROJECT_ROOT / "experiments/zero_shot_llm/run_all_buildings.sh").read_text()
+    assert f"--prompt-profile {menu.PROMPT}\n" in script and f"results/{menu.PROMPT}}}" in script
+
+
 def test_added_model_uses_the_earlier_settings(project, keys):
     root, calls = project
-    common = {"prompt_profile": "meter_indices_v1", "explanation_needed": True, "stride": 24, "normal_windows": "10%",
+    common = {"prompt_profile": menu.PROMPT, "explanation_needed": True, "stride": 24, "normal_windows": "10%",
               "buildings": "1,18"}
     save_run(root, "a", **common)
     save_run(root, "b", **{**common, "thinking_mode": "on"})

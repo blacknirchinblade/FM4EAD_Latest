@@ -70,6 +70,8 @@ def get_thinking_modes(model_name: str) -> List[str]:
 
 SMALLEST_CONTEXT = 32768  # Never tried below this, also where the GPU is too small for it
 PROMPT_ROOM = 8192  # Tokens kept free for the prompt, which shares the context with the answer
+SILENCE = 300  # Seconds without any new text after which a server of this run counts as stuck
+RESTARTS = 3  # For one answer
 
 
 def model_context(model_name: str, generate_url: str) -> int:
@@ -100,6 +102,11 @@ def largest_context(model_name: str, generate_url: str) -> int:
     return context
 
 
+def went_silent(error: Exception) -> bool:
+    """Tell if a request ended because nothing arrived for too long, also in the middle of an answer."""
+    return isinstance(error, requests.exceptions.ReadTimeout) or "Read timed out" in str(error)
+
+
 def repeats_itself(text: str) -> bool:
     """Tell if the end of a text is one passage again and again, so waiting longer brings nothing new."""
     tail = text[-20000:]
@@ -125,6 +132,7 @@ class OllamaModel(LLMInterface):
         # Use provided base_url or get from environment
         self.base_url = base_url if base_url else get_ollama_base_url()
         self.more_room_later = False
+        self.server = None  # The Ollama server of this run only, which may be restarted
         self.ran_out_of_room = 0  # Answers that need a larger context than the one used now
         self.logger.info(f"Initialized Ollama interface with model: {model_name}, URL: {self.base_url}")
     
@@ -134,9 +142,9 @@ class OllamaModel(LLMInterface):
         self.logger.info(f"{self.model_name} uses a context of {context:,} tokens")
         return context
 
-    def use_server(self, base_url: str, context: int, more_room_later: bool) -> None:
+    def use_server(self, base_url: str, context: int, more_room_later: bool, server: Any = None) -> None:
         """Use another server, where each answer has ``context`` tokens. Later, a larger context may be possible."""
-        self.base_url, self.context_length, self.more_room_later = base_url, context, more_room_later
+        self.base_url, self.context_length, self.more_room_later, self.server = base_url, context, more_room_later, server
 
     def calculate_dynamic_max_tokens(self, expected_length: int) -> int:
         """Return the most tokens one answer may have.
@@ -166,6 +174,25 @@ class OllamaModel(LLMInterface):
         if not result.get("done"):
             raise RuntimeError("Ollama ended the answer too early")
         return result
+
+    def _ask(self, data: Dict[str, Any]) -> Dict[str, Any]:
+        """Send a request, and send it again when the server of this run had to be restarted.
+
+        Ollama can lose a place for an answer when a repeating answer is stopped. With no place
+        left it accepts requests but never answers them, until it is restarted.
+        """
+        streams = data["stream"]
+        for restarts_left in range(RESTARTS, -1, -1):
+            seen = self.server.restarts if self.server else 0
+            try:
+                response = requests.post(self.base_url, json=data, timeout=(30, SILENCE) if streams and self.server else 120000,
+                                         **({"stream": True} if streams else {}))
+                response.raise_for_status()
+                return self._read_stream(response) if streams else response.json()
+            except (requests.RequestException, RuntimeError, ValueError) as error:
+                if not self.server or not restarts_left or not self.server.renewed(seen, went_silent(error)):
+                    raise
+                self.logger.warning("Ollama stopped answering and was restarted; the window is asked again")
 
     def generate_response(self, prompt: str, max_tokens: int = -1, 
                          temperature: float = 0.2, system: str = "",
@@ -198,14 +225,7 @@ class OllamaModel(LLMInterface):
             if self.thinking != "default":
                 data["think"] = self.thinking == "on"
 
-            response = requests.post(
-                self.base_url,
-                json=data,
-                timeout=120000,
-                **({"stream": True} if thinks else {})
-            )
-            response.raise_for_status()
-            result = self._read_stream(response) if thinks else response.json()
+            result = self._ask(data)
             
             content = result.get('response', '')
             prompt_eval_count = result.get('prompt_eval_count', 0)
