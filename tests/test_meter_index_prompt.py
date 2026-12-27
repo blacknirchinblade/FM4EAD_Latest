@@ -211,3 +211,22 @@ def test_rules_in_the_system_prompt_are_kept_when_asked_again(monkeypatch):
     assert [system for _, system in sent] == [rules] * 3
     assert "anomaly_indices" in sent[1][0] and "building_" not in sent[1][0]
     assert "0 to 5" in sent[2][0]
+
+
+@pytest.mark.parametrize("written, expected", [
+    ('{"3": "Spike", "5": "Drop"}', [{"index": 3, "reason": "Spike"}, {"index": 5, "reason": "Drop"}]),
+    ('{3: "Spike"}', [{"index": 3, "reason": "Spike"}]),
+    ('{"index": 3, "reason": "Spike"}', [{"index": 3, "reason": "Spike"}]),
+    ('"Spike at hour 3"', ["Spike at hour 3"]),
+    ('null', None),
+    ('7', None),
+])
+def test_explanations_in_another_shape_do_not_lose_the_answer(written, expected):
+    class Model(LLMInterface):
+        def generate_response(self, prompt, **options):
+            raise NotImplementedError
+
+    model, answer = Model("fake"), f'```json\n{{"anomaly_indices": [3, 5], "explanations": {written}}}\n```'
+    assert model._contains_valid_predictions(answer, 6)
+    result = model.parse_response_robust(answer, 1, 6)
+    assert result.success and result.predictions == [0, 0, 0, 1, 0, 1] and result.explanations == expected

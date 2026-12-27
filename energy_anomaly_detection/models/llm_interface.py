@@ -58,6 +58,17 @@ def _cached_calculate_dynamic_max_tokens(expected_length: int) -> int:
     return -1
 
 
+def explanation_list(written: Any) -> Optional[List[Any]]:
+    """Return explanations as a list. Some models write a dictionary or one text, which must not lose their answer."""
+    if isinstance(written, dict):
+        if "index" in written:
+            return [written]
+        return [{"index": int(hour) if str(hour).isdecimal() else hour, "reason": reason} for hour, reason in written.items()]
+    if isinstance(written, str):
+        return [written]
+    return written if isinstance(written, list) else None
+
+
 class LLMInterface:
     """Abstract base class for LLM interfaces with dynamic token handling and scientific integrity
     
@@ -770,7 +781,7 @@ class LLMInterface:
             # Also extract explanations if present
             explanations = None
             if isinstance(cleaned_json, dict) and 'explanations' in cleaned_json:
-                explanations = cleaned_json.get('explanations', [])
+                explanations = explanation_list(cleaned_json['explanations'])
                 if explanations:
                     self.logger.info(f" Extracted {len(explanations)} explanations")
             
