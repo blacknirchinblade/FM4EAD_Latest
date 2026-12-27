@@ -239,6 +239,8 @@ class LLMInterface:
             - Start with base_temperature (0.2 for base, 0.3 for COT)
             - Decrease by temperature_decay each retry for more deterministic fallback
             - Example with 5 retries: 0.2 -> 0.17 -> 0.14 -> 0.11 -> 0.08 -> 0.05
+            - Thinking that never ended: the same prompt with 0.6, then 0.7. A low temperature keeps the model in
+              its loop: 15 of 26 such windows were answered with 0.17 and a reminder, 24 of 25 with 0.6
         """
         # Calculate dynamic max_tokens based on expected length
         dynamic_max_tokens = self.calculate_dynamic_max_tokens(expected_length)
@@ -247,16 +249,20 @@ class LLMInterface:
         total_generation_time = 0.0
         all_responses = []
         successful_response = None
+        endless_thinking = 0
         
         for attempt in range(max_retries):
             try:
                 # Calculate temperature for this attempt (decrease with each retry for more deterministic output)
                 temperature = max(0.0, base_temperature - (attempt * temperature_decay))
+                question = self._apply_retry_strategy(prompt, attempt, options.get('system', ''))
+                if endless_thinking:
+                    temperature, question = 0.5 + 0.1 * endless_thinking, prompt  # 0.6, then 0.7
                 
                 # Generate response with dynamic token count
                 gen_start = time.time()
                 response = self.generate_response(
-                    prompt=self._apply_retry_strategy(prompt, attempt, options.get('system', '')),
+                    prompt=question,
                     max_tokens=dynamic_max_tokens,  # DYNAMIC TOKEN COUNT
                     temperature=temperature,
                     **options
@@ -279,11 +285,13 @@ class LLMInterface:
                 # Check if response contains valid anomaly predictions
                 if response.get('endless') and not begins_with_all_hours(response.get('content')):
                     self.logger.warning(f"The model did not end its answer within {dynamic_max_tokens:,} tokens")
+                    endless_thinking += getattr(self, 'thinking', 'off') != 'off'
                 elif self._contains_valid_predictions(response.get('content', ''), expected_length):
                     successful_response = response
                     successful_response['inference_time'] = time.time() - start_time
                     successful_response['generation_time'] = total_generation_time
                     successful_response['retry_count'] = attempt
+                    successful_response['temperature'] = temperature
                     successful_response['all_attempts'] = all_responses
                     successful_response['success'] = True
                     successful_response['dynamic_max_tokens'] = dynamic_max_tokens  # Track token count used

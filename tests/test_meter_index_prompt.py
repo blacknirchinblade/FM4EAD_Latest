@@ -279,3 +279,23 @@ def test_endless_explanations_after_all_hours_do_not_lose_the_window(monkeypatch
     assert model.parse_response_robust(response["content"], 1, 6).predictions == [0, 1, 0, 0, 1, 0]
     model = Reader(*[{"success": False, "endless": True, "content": ""}] * 3)
     assert not model.generate_response_with_retry("data", 6, max_retries=3, system=rules)["success"]
+
+
+@pytest.mark.parametrize("thinking, temperatures, same_prompt", [("on", [0.2, 0.6, 0.7], True), ("off", [0.2, 0.17, 0.14], False)])
+def test_endless_thinking_is_asked_again_with_a_higher_temperature(monkeypatch, thinking, temperatures, same_prompt):
+    monkeypatch.setattr("time.sleep", lambda seconds: None)
+    endless = {"success": False, "endless": True, "content": ""}
+    model = Reader(endless, endless, {"success": True, "content": '{"anomaly_indices": [2]}'})
+    model.thinking = thinking
+    response = model.generate_response_with_retry("data", 6, max_retries=3, system='Answer with "anomaly_indices"')
+    assert response["success"] and [round(temperature, 2) for _, temperature in model.asked] == temperatures
+    assert ({prompt for prompt, _ in model.asked} == {"data"}) == same_prompt
+    assert response["temperature"] == pytest.approx(temperatures[-1])
+
+
+def test_a_thinking_answer_in_a_wrong_format_still_gets_the_reminder(monkeypatch):
+    monkeypatch.setattr("time.sleep", lambda seconds: None)
+    model = Reader({"success": True, "content": "no"}, {"success": True, "content": '{"anomaly_indices": []}'})
+    model.thinking = "on"
+    assert model.generate_response_with_retry("data", 6, max_retries=3, system='Answer with "anomaly_indices"')["success"]
+    assert "FORMAT REMINDER" in model.asked[1][0] and model.asked[1][1] == pytest.approx(0.17)
