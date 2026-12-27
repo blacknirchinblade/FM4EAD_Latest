@@ -5,10 +5,14 @@ __affiliation__ = "Edge Intelligence Lab, IISc"
 
 import argparse
 import json
+import logging
 import subprocess
 import sys
+import threading
+import time
 from types import SimpleNamespace
 
+import pandas as pd
 import pytest
 
 from energy_anomaly_detection import parallel
@@ -88,6 +92,20 @@ def test_a_model_partly_on_the_cpu_does_not_fit(monkeypatch, vram, held):
     monkeypatch.setattr(parallel.requests, "post", lambda *a, **k: SimpleNamespace(ok=True))
     monkeypatch.setattr(parallel.requests, "get", lambda *a, **k: SimpleNamespace(json=lambda: {"models": [{"size": 100, "size_vram": vram}]}))
     assert parallel.RunServer("m", 2, 8192).holds("m", 8192) is held
+
+
+@pytest.mark.parametrize("log, held", [
+    ("offloaded 49/49 layers to GPU\noffloaded 5/5 layers to GPU", True),
+    ("offloaded 1/49 layers to GPU\noffloaded 5/5 layers to GPU", False),
+    ("cannot meet free memory target of 1024 MiB, need to reduce device memory by 1972 MiB\noffloaded 25/25 layers to GPU", False),
+    ("", True)])
+def test_the_log_shows_a_model_that_ollama_wrongly_reports_on_the_gpu(monkeypatch, log, held):
+    monkeypatch.setattr(parallel.requests, "post", lambda *a, **k: SimpleNamespace(ok=True))
+    monkeypatch.setattr(parallel.requests, "get", lambda *a, **k: SimpleNamespace(json=lambda: {"models": [{"size": 100, "size_vram": 100}]}))
+    server = parallel.RunServer("m", 2, 8192)
+    server.output.write(log.encode())
+    server.output.flush()
+    assert server.holds("m", 8192) is held
 
 
 def test_the_server_uses_the_gpu_of_the_run(monkeypatch):
@@ -182,3 +200,26 @@ def test_auto_needs_ollama(local, tmp_path):
     result = subprocess.run([sys.executable, runner.__file__, "--provider", "deepseek", "--api-key", "x", "--parallel-windows", "auto",
                              "--output-dir", str(tmp_path / "none")], capture_output=True, text=True, timeout=60)
     assert result.returncode == 2 and "only with --provider ollama" in result.stderr
+
+
+def test_ctrl_c_does_not_wait_for_the_other_windows(workspace, monkeypatch):  # noqa: F811
+    runner, pause = workspace[0], threading.Event().wait  # time.sleep does nothing in this workspace
+    started = []
+
+    def slow(args):
+        started.append(args[1])
+        pause(0 if args[1] == 0 else 1.5)
+        return args[1], SimpleNamespace(success=True, was_skipped=False), False
+
+    def stop(_):
+        raise KeyboardInterrupt
+
+    monkeypatch.setattr(runner, "process_window_parallel", slow)
+    window = pd.DataFrame({"anomaly": [1], "timestamp": [pd.Timestamp("2016-01-01")]})
+    begin = time.monotonic()
+    with pytest.raises(KeyboardInterrupt):
+        runner.process_windows_parallel(
+            [window] * 12, 1, None, None, [], "base", 1, None, logging.getLogger("test"), max_parallel=2, answered=stop)
+    assert time.monotonic() - begin < 1
+    pause(1.8)
+    assert len(started) <= 4  # The waiting windows are never asked
