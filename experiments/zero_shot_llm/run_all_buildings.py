@@ -44,7 +44,7 @@ import json
 import csv
 from pathlib import Path
 from datetime import datetime, timedelta
-from typing import Dict, List, Optional, Any, Tuple
+from typing import Callable, Dict, List, Optional, Any, Tuple
 from dataclasses import dataclass, asdict, field
 import warnings
 import shutil
@@ -83,9 +83,12 @@ load_dotenv()
 
 from energy_anomaly_detection.data.data_loader import DataLoader
 from energy_anomaly_detection.data.temporal_filter import TemporalFilter
-from energy_anomaly_detection.models.ollama_models import OllamaModel, get_thinking_modes, model_is_available
+from energy_anomaly_detection.models.ollama_models import (
+    SMALLEST_CONTEXT, OllamaModel, get_ollama_base_url, get_thinking_modes, model_context, model_is_available
+)
 from energy_anomaly_detection.models import model_names
 from energy_anomaly_detection.models.api_models import APIModel
+from energy_anomaly_detection import parallel
 from energy_anomaly_detection.models import ollama_version
 from energy_anomaly_detection.prompts.prompt_builder import METER_PROFILES, PromptBuilder
 from energy_anomaly_detection.schemas.response_schemas import anomaly_indices_schema
@@ -223,8 +226,9 @@ def create_model(model_name: str, provider: str, api_key: str = None, logger=Non
         raise ValueError(f"Unsupported provider: {provider}. Supported: {SUPPORTED_PROVIDERS}")
 
 
-def check_ollama_running(port: int = OLLAMA_PORT, timeout: int = 5) -> bool:
-    """Check if Ollama is running on the specified port"""
+def check_ollama_running(port: Optional[int] = None, timeout: int = 5) -> bool:
+    """Check if Ollama is running on the specified port, or on the one that this run uses"""
+    port = port or get_ollama_port()
     try:
         response = requests.get(f"http://localhost:{port}/api/tags", timeout=timeout)
         return response.status_code == 200
@@ -1087,7 +1091,8 @@ def process_windows_parallel(
     max_parallel: int = 6,
     max_retries: int = 3,
     retry_delay: float = 2.0,
-    console: Optional[Console] = None
+    console: Optional[Console] = None,
+    answered: Optional[Callable[[int], None]] = None
 ) -> List[Tuple]:
     """
     Process multiple windows in parallel using ThreadPoolExecutor.
@@ -1116,6 +1121,7 @@ def process_windows_parallel(
         max_retries: Maximum retries for failed windows (default: 3)
         retry_delay: Base delay for retries in seconds (default: 2.0)
         console: Rich console for output
+        answered: Called after each answer with the number of windows answered so far
         
     Returns:
         List of (window_index, window_log, is_misaligned) tuples
@@ -1172,10 +1178,10 @@ def process_windows_parallel(
     windows_skipped = total_windows - windows_to_process
     
     if windows_to_process == 0:
-        console.print(f"  [dim]All {total_windows} windows skipped (no anomalies)[/dim]")
+        logger.info(f"All {total_windows} windows skipped (no anomalies)")
         return results
     
-    console.print(f"  [cyan]Processing {windows_to_process} windows in parallel (max {max_parallel}), {windows_skipped} skipped[/cyan]")
+    logger.info(f"Processing {windows_to_process} windows, {max_parallel} at once; {windows_skipped} skipped")
     
     # Process windows in parallel with retry logic
     completed = 0
@@ -1192,8 +1198,10 @@ def process_windows_parallel(
                 for args in batch_args
             }
             
-            for future in as_completed(future_to_idx):
+            for number, future in enumerate(as_completed(future_to_idx), 1):
                 window_idx = future_to_idx[future]
+                if answered and not attempt:
+                    answered(number)
                 try:
                     result = future.result()
                     window_log = result[1]
@@ -1251,7 +1259,7 @@ def process_windows_parallel(
         retry_count += len(batch_failed)
         wait_time = retry_delay * (2 ** (current_retry - 1))
         
-        console.print(f"  [yellow] {len(batch_failed)} windows failed. Retry {current_retry}/{max_retries} after {wait_time:.1f}s...[/yellow]")
+        logger.warning(f"{len(batch_failed)} windows failed. Retry {current_retry}/{max_retries} after {wait_time:.1f}s")
         time.sleep(wait_time)
         
         # Build retry args
@@ -1270,7 +1278,7 @@ def process_windows_parallel(
     success_count = sum(1 for r in results if r is not None and (r[1].success or r[1].was_skipped))
     fail_count = sum(1 for r in results if r is not None and not r[1].success and not r[1].was_skipped)
     
-    console.print(f"  [green] Completed: {success_count} success, {windows_skipped} skipped, {fail_count} failed, {retry_count} retries[/green]")
+    logger.info(f"Completed: {success_count} answered, {windows_skipped} skipped, {fail_count} failed, {retry_count} retries")
     
     return results
 
@@ -1295,7 +1303,8 @@ def process_building(building_id: int, building_data: pd.DataFrame,
                     parallel_windows: int = 1,
                     normal_windows: str = 'off',
                     console: Optional[Console] = None,
-                    saved_answers: Optional[Dict[int, Dict[str, Any]]] = None) -> BuildingLog:
+                    saved_answers: Optional[Dict[int, Dict[str, Any]]] = None,
+                    answered: Optional[Callable[[int], None]] = None) -> BuildingLog:
     """Process entire building with building-specific logging - NO LIMITS
     
     Args:
@@ -1319,6 +1328,7 @@ def process_building(building_id: int, building_data: pd.DataFrame,
         parallel_windows: Number of parallel API calls (default: 1 = sequential)
         console: Rich console for output
         saved_answers: Good answers to reuse, by window index (sequential mode only)
+        answered: Called after each answer with the number of windows answered so far (parallel mode only)
     """
     if console is None:
         console = Console()
@@ -1392,8 +1402,6 @@ def process_building(building_id: int, building_data: pd.DataFrame,
     # PARALLEL vs SEQUENTIAL PROCESSING
     if parallel_windows > 1:
         # PARALLEL PROCESSING MODE (for DeepSeek API)
-        console.print(f"[cyan]Building {building_id}: Parallel mode ({parallel_windows} concurrent)[/cyan]")
-        
         parallel_results = process_windows_parallel(
             windows=windows,
             building_id=building_id,
@@ -1410,9 +1418,11 @@ def process_building(building_id: int, building_data: pd.DataFrame,
             prompt_profile=prompt_profile,
             normal_windows=normal_sample,
             max_parallel=parallel_windows,
-            max_retries=3,
+            # Every window already has its own retries; a local model gets no more than with one window at a time
+            max_retries=0 if isinstance(model, OllamaModel) else 3,
             retry_delay=2.0,
-            console=console
+            console=console,
+            answered=answered
         )
         
         # Process results from parallel execution
@@ -2218,8 +2228,45 @@ def run_thinking_modes(model_name: str, cli_args: List[str]) -> int:
     return 1 if failed else 0
 
 
+run_server: Optional[parallel.RunServer] = None  # Of this run only, for several windows at the same time
+
+
+def fit_parallel(args: argparse.Namespace, model: OllamaModel, window_size: int, console: Console) -> Optional[parallel.Fit]:
+    """Start a server that answers several windows at once, if wanted and possible, and let ``model`` use it."""
+    if args.parallel_windows == 1:
+        return None
+    most = parallel.MOST if args.parallel_windows == 'auto' else args.parallel_windows
+    supported = model_context(args.model, model.base_url)
+    if args.thinking != 'off':
+        context = min(supported, parallel.THINKING_CONTEXT)
+    elif args.prompt_profile in METER_PROFILES:
+        context = min(supported, parallel.answer_context(window_size, model.calculate_dynamic_max_tokens(window_size)))
+    else:
+        context = min(supported, SMALLEST_CONTEXT)  # Prompts with features can be long
+    with console.status("Finding how many windows fit on the GPU at the same time"):
+        fitted = parallel.fit(args.model, context, most)
+    if not fitted:
+        console.print("[yellow]Only one answer at a time fits on the GPU.[/yellow]")
+        return None
+    os.environ['OLLAMA_HOST'] = fitted.server.environment['OLLAMA_HOST']
+    model.use_server(get_ollama_base_url(), context, more_room_later=context < supported)
+    global run_server
+    run_server = fitted.server
+    console.print(f"[green]✓[/green] {fitted.answers} windows at the same time, each with a context of {context:,} tokens")
+    return fitted
+
+
+def redo_with_more_room() -> int:
+    """Ask the windows again whose thinking did not fit, one at a time with the largest context that fits."""
+    console = Console()
+    console.print("\nSome answers needed more room for thinking. Asking these windows again, one at a time.")
+    options = [option for option in sys.argv[1:] if option != '--clean']  # The results so far are needed
+    command = [sys.executable, str(Path(__file__).resolve()), *options, '--parallel-windows', '1', '--redo-failed']
+    return cpu_guard.run_watched(command)
+
+
 def main():
-    """Main execution - process all buildings"""
+    """Main execution - process all buildings. Returns whether answers need more room for thinking."""
     cpu_guard.mark_started()
     parser = argparse.ArgumentParser(
         description='Run LLM Anomaly Detection on ALL Buildings - NO LIMITS',
@@ -2305,9 +2352,10 @@ def main():
                             'Default: 1.0. Set to 0 for no delay (not recommended for cloud APIs).')
     
     # Parallel processing (NEW v3.2) - for DeepSeek and other API providers
-    parser.add_argument('--parallel-windows', type=int, default=1,
-                       help='Number of parallel API calls per building (default: 1 = sequential). '
-                            'Recommended for DeepSeek: 6-10. Set to 1 for Ollama (local) models.')
+    parser.add_argument('--parallel-windows', type=parallel.parse_parallel, default=1,
+                       help='Windows to answer at the same time (default: 1). With Ollama, auto uses as many as fit '
+                            f'on the GPU with the whole model, up to {parallel.MOST}; a number is the most to use. '
+                            'For DeepSeek: 6-10.')
     
     parser.add_argument('--data-path', type=str, 
                        default='data/final/train_features_cleaned.csv',
@@ -2383,6 +2431,8 @@ def main():
         parser.error('--resume cannot be combined with --clean')
     if args.thinking != 'default' and args.provider != 'ollama':
         parser.error('--thinking is supported only with --provider ollama')
+    if args.parallel_windows == 'auto' and args.provider != 'ollama':
+        parser.error('--parallel-windows auto is supported only with --provider ollama; use a number')
     if args.thinking == 'both':
         if args.clean:
             parser.error('--thinking both cannot be combined with --clean; the second run would delete the first')
@@ -2466,8 +2516,9 @@ def main():
             config['experiment_name'] = experiment_name
             config['timestamp'] = resumed_config['timestamp']
             config['resumed_at'] = resumed_config.get('resumed_at', []) + [timestamp]
-            if 'redone' in resumed_config:
-                config['redone'] = resumed_config['redone']
+            for key in ('redone', 'parallel_windows_used', 'answer_context'):
+                if key in resumed_config:
+                    config[key] = resumed_config[key]
     experiment_dir = output_dir / experiment_name
     
     console = Console()
@@ -2517,8 +2568,8 @@ def main():
         settings.add_row("Few-shot", f"{args.num_few_shot} examples")
     if args.api_sleep:
         settings.add_row("Request pause", f"{args.api_sleep:g} s")
-    if args.parallel_windows > 1:
-        settings.add_row("Parallel", f"{args.parallel_windows} windows")
+    if args.parallel_windows != 1 and not args.redo_failed:
+        settings.add_row("At once", "as many windows as fit" if args.parallel_windows == 'auto' else f"up to {args.parallel_windows} windows")
     if args.time_range != 'all':
         settings.add_row("Time range", f"{args.time_range} windows only")
     settings.add_row("Results", str(output_dir))
@@ -2642,6 +2693,15 @@ def main():
         seed=args.seed
     )
     prompt_builder = PromptBuilder(logger=logger.getChild('steps'))
+    if args.provider == 'ollama':
+        fitted = None if redo else fit_parallel(args, model, window_size, console)
+        args.parallel_windows = fitted.answers if fitted else 1
+        context = fitted.context if fitted else getattr(model, 'context_length', None) if args.thinking == 'on' else None
+        # Windows asked again are described by their own entry
+        (rounds[-1] if redo else config).update(parallel_windows_used=args.parallel_windows, answer_context=context)
+        if not redo:  # A redo is saved with its first finished building
+            with open(config_path, 'w') as f:
+                json.dump(config, f, indent=2)
     
     # Process all buildings
     # Results already in the folder stay in the summaries, whatever is selected now
@@ -2669,9 +2729,7 @@ def main():
         }
 
     with RunScreen(console, experiment_dir, model=args.model, window_size=window_size, thinking=args.thinking,
-                   total=total_buildings, done=total_buildings - len(remaining), **scores_so_far(),
-                   # Parallel windows do not report single answers
-                   **({'last_answer': None} if args.parallel_windows > 1 else {})) as screen:
+                   total=total_buildings, done=total_buildings - len(remaining), **scores_so_far()) as screen:
         for building_idx, building_id in enumerate(all_buildings):
             if int(building_id) in completed_buildings and not redo:
                 continue
@@ -2697,6 +2755,11 @@ def main():
                     screen.answered()
                 screen.update(window_index=int(idx), windows=int(total), time_left=time_left.text(done))
             
+            def answered(done):
+                screen.answered()
+                screen.update(window_index=done, windows=len(calls_here) and int(calls_here[-1]), time_left=time_left.text(done))
+
+            calls_here = planned.get(int(building_id), ())
             building_log = process_building(
                 building_id=building_id,
                 building_data=building_data,
@@ -2719,7 +2782,8 @@ def main():
                 parallel_windows=1 if redo else args.parallel_windows,
                 normal_windows=args.normal_windows,
                 console=console,
-                saved_answers=saved_answers
+                saved_answers=saved_answers,
+                answered=answered
             )
             
             logger.info(f"Building {building_id} finished: {building_log.windows_processed} windows asked, "
@@ -2837,10 +2901,21 @@ def main():
     console.print(f"[dim]Folder[/dim]\n{experiment_dir}", soft_wrap=True)
 
     logger.info(f"Experiment completed: {experiment_dir}")
+    return bool(args.provider == 'ollama' and getattr(model, 'ran_out_of_room', 0))
 
 
 if __name__ == "__main__":
+    normal_server = os.environ.get('OLLAMA_HOST')
     try:
-        main()
+        try:
+            more_room_needed = main()
+        finally:
+            if run_server:
+                run_server.stop()
+        if more_room_needed:
+            os.environ.pop('OLLAMA_HOST', None)
+            if normal_server is not None:
+                os.environ['OLLAMA_HOST'] = normal_server
+            sys.exit(redo_with_more_room())
     except KeyboardInterrupt:
         sys.exit(130)

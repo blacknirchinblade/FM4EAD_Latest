@@ -72,16 +72,21 @@ SMALLEST_CONTEXT = 32768  # Never tried below this, also where the GPU is too sm
 PROMPT_ROOM = 8192  # Tokens kept free for the prompt, which shares the context with the answer
 
 
+def model_context(model_name: str, generate_url: str) -> int:
+    """Return the largest context in tokens that the model supports."""
+    response = requests.post(f"{generate_url[: -len('/generate')]}/show", json={"model": model_name}, timeout=30)
+    response.raise_for_status()
+    return next((value for key, value in response.json().get("model_info", {}).items()
+                 if key.endswith(".context_length")), SMALLEST_CONTEXT)
+
+
 def largest_context(model_name: str, generate_url: str) -> int:
     """Return the largest context in tokens that the model supports and that fits in GPU memory.
 
     A context that does not fit moves a part of the model to the CPU, which is many times slower.
     """
     api = generate_url[: -len("/generate")]
-    response = requests.post(f"{api}/show", json={"model": model_name}, timeout=30)
-    response.raise_for_status()
-    context = next((value for key, value in response.json().get("model_info", {}).items()
-                    if key.endswith(".context_length")), SMALLEST_CONTEXT)
+    context = model_context(model_name, generate_url)
     while context > SMALLEST_CONTEXT:
         # A request without a prompt only loads the model
         loaded = requests.post(generate_url, json={"model": model_name, "options": {"num_ctx": context}}, timeout=600)
@@ -119,6 +124,8 @@ class OllamaModel(LLMInterface):
             self.is_reasoning_model = True
         # Use provided base_url or get from environment
         self.base_url = base_url if base_url else get_ollama_base_url()
+        self.more_room_later = False
+        self.ran_out_of_room = 0  # Answers that need a larger context than the one used now
         self.logger.info(f"Initialized Ollama interface with model: {model_name}, URL: {self.base_url}")
     
     @cached_property
@@ -126,6 +133,10 @@ class OllamaModel(LLMInterface):
         context = largest_context(self.model_name, self.base_url)
         self.logger.info(f"{self.model_name} uses a context of {context:,} tokens")
         return context
+
+    def use_server(self, base_url: str, context: int, more_room_later: bool) -> None:
+        """Use another server, where each answer has ``context`` tokens. Later, a larger context may be possible."""
+        self.base_url, self.context_length, self.more_room_later = base_url, context, more_room_later
 
     def calculate_dynamic_max_tokens(self, expected_length: int) -> int:
         """Return the most tokens one answer may have.
@@ -202,8 +213,13 @@ class OllamaModel(LLMInterface):
             # Cut off at the limit: the model was repeating itself, so its answer cannot be trusted
             endless = result.get('done_reason') in ('length', 'repeating')
             
+            # More tries with the same context would end the same way
+            wait_for_room = bool(thinks and self.more_room_later and result.get('done_reason') == 'length')
+            self.ran_out_of_room += wait_for_room
+            
             return {
                 'content': content,
+                'wait_for_room': wait_for_room,
                 'thinking': result.get('thinking') or '',
                 'prompt_tokens': prompt_eval_count,
                 'completion_tokens': eval_count,

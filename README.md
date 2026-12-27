@@ -200,6 +200,8 @@ closing the terminal stops an experiment. `./start.sh setup` offers to install i
 ./start.sh exec -- python -m pytest
 ```
 
+Add `--parallel-windows auto` to answer several windows at the same time. The program then uses as many as fit on the GPU with the whole model. A window whose thinking needs more room is asked again alone with the largest context that fits. The settings used are saved in `experiment_config.json`. If a model needs a newer Ollama, it is updated first; `sudo` may ask for your password.
+
 The project uses zero-shot LLM inference and has no training workflow. `evaluate` runs the existing result-metric recalculation workflow.
 Experiment runners display building/window progress where work has a known count. `--debug` prints dispatcher diagnostics and the exact subprocess command; runner output and logs remain visible in the terminal.
 The single-building runner keeps per-window parsing details and full model responses in its log files by default. Add `--verbose` after `--` to print those details in the terminal as well.

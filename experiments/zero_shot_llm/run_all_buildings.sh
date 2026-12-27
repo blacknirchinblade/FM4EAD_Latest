@@ -23,6 +23,8 @@ Examples
   NORMAL_WINDOWS=10 run_all_buildings.sh            Also test 10 normal windows per building
                                                     (or 10%, or all; default: off)
   SEED=none run_all_buildings.sh                    No fixed random seed (default: 42)
+  PARALLEL=auto run_all_buildings.sh                Answer as many windows at once as fit on the GPU
+                                                    (or a number; default: 1)
   BUILDINGS="1,18" run_all_buildings.sh             Chosen building IDs
   ALERT_EMAIL=me@example.com run_all_buildings.sh   Email when a window size fails or the model finishes
                                                     (needs a sending account: ./start.sh alerts)
@@ -50,6 +52,7 @@ THINKING="${THINKING:-both}"
 NORMAL_WINDOWS="${NORMAL_WINDOWS:-off}"
 BUILDINGS="${BUILDINGS:-}"
 SEED="${SEED:-42}"
+PARALLEL="${PARALLEL:-1}"
 OUTPUT_ROOT="${OUTPUT_ROOT:-results/meter_indices_v1_explanations}"
 
 ui_title "Meter-only prompt on all buildings"
@@ -70,7 +73,7 @@ for i in "${!WINDOWS[@]}"; do
     command=("${PROJECT_ROOT}/start.sh" experiment run --
         --model "$MODEL" --provider ollama --window-size "$window"
         --features none --prompt-technique base --prompt-profile meter_indices_v1
-        --explanation-needed --thinking "$THINKING" --normal-windows "$NORMAL_WINDOWS" --seed "$SEED" --api-sleep 0 --resume
+        --explanation-needed --thinking "$THINKING" --normal-windows "$NORMAL_WINDOWS" --seed "$SEED" --parallel-windows "$PARALLEL" --api-sleep 0 --resume
         --output-dir "${OUTPUT_ROOT}/ws${window}")
     [[ -z "$MAX_BUILDINGS" ]] || command+=(--max-buildings "$MAX_BUILDINGS")
     [[ -z "$BUILDINGS" ]] || command+=(--buildings "$BUILDINGS")

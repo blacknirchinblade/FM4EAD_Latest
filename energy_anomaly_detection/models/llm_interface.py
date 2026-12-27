@@ -262,6 +262,8 @@ class LLMInterface:
                 response_debug['problem'] = self.describe_problem(response, expected_length)
                 self.logger.warning(f"Attempt {attempt + 1}/{max_retries} failed: {response_debug['problem']}. Temperature: {temperature:.2f}, Tokens: {dynamic_max_tokens}")
                 self.logger.debug(f"Raw response snippet: {response.get('content', '')[:200]}...")
+                if response.get('wait_for_room'):
+                    break
                 
                 # Add delay before retry
                 if attempt < max_retries - 1:
@@ -283,7 +285,7 @@ class LLMInterface:
             'generation_time': total_generation_time,
             'retry_count': max_retries,
             'success': False,
-            'error_message': f"No usable answer in {max_retries} attempts; the last one "
+            'error_message': f"No usable answer in {len(all_responses) or max_retries} attempts; the last one "
                              f"{all_responses[-1]['problem'] if all_responses else 'could not be sent'}",
             'dynamic_max_tokens_used': dynamic_max_tokens,
             'all_attempts': all_responses
@@ -419,6 +421,8 @@ class LLMInterface:
     def describe_problem(self, response: Dict[str, Any], expected_length: int) -> str:
         """Say in a few words why an answer cannot be used."""
         text = response.get("content") or ""
+        if response.get("wait_for_room"):
+            return "needs a larger context for its thinking"
         if response.get("endless"):
             return "did not end its answer"
         if response.get("error_message"):

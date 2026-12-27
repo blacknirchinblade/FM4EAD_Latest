@@ -1,0 +1,92 @@
+"""Answer several windows at the same time, as many as fit on the GPU with the whole model.
+
+Ollama reserves the same context for every answer when it loads a model, so the number of
+answers and their context are chosen together, on a private Ollama server for the run.
+"""
+
+from __future__ import annotations
+
+__author__ = "Ganesh"
+__affiliation__ = "Edge Intelligence Lab, IISc"
+
+import argparse
+import os
+from dataclasses import dataclass
+
+import requests
+
+from energy_anomaly_detection.gpus import Gpu, GpuServer, _model_folder
+
+MOST = 8  # More answers at once bring little, because they share the speed of one GPU
+THINKING_CONTEXT = 65536  # For each answer at first; an answer that needs more is asked again alone with the largest one
+STEP = 8192
+
+
+def parse_parallel(value: str) -> int | str:
+    """Validate a --parallel-windows value: auto, or a number."""
+    if value.strip().lower() == "auto":
+        return "auto"
+    if value.isdecimal() and int(value) > 0:
+        return int(value)
+    raise argparse.ArgumentTypeError("use auto, or a number from 1")
+
+
+def answer_context(hours: int, answer_tokens: int) -> int:
+    """Return a context with room for the prompt of a window, its longest answer and some spare tokens."""
+    needed = answer_tokens + 1024 + 24 * hours  # A reading takes up to about 20 tokens with its hour and time
+    return -(-needed // STEP) * STEP
+
+
+class RunServer(GpuServer):
+    """An Ollama server for one run, on the GPU given by CUDA_VISIBLE_DEVICES or on every GPU."""
+
+    def __init__(self, model: str, answers: int, context: int):
+        chosen = os.environ.get("CUDA_VISIBLE_DEVICES")
+        super().__init__(Gpu(0, chosen or "", "", 0, 0), _model_folder([model]))
+        if chosen is None:
+            del self.environment["CUDA_VISIBLE_DEVICES"]
+        self.environment.update(OLLAMA_NUM_PARALLEL=str(answers), OLLAMA_CONTEXT_LENGTH=str(context))
+
+    def holds(self, model: str, context: int) -> bool:
+        """Load the model and tell if all of it is in GPU memory."""
+        api = f"http://127.0.0.1:{self.port}/api"
+        try:
+            if not requests.post(f"{api}/generate", json={"model": model, "options": {"num_ctx": context}}, timeout=900).ok:
+                return False
+            loaded = requests.get(f"{api}/ps", timeout=30).json()["models"]
+            return bool(loaded) and all(entry["size_vram"] >= entry["size"] for entry in loaded)
+        except (requests.RequestException, ValueError, KeyError):
+            return False
+
+
+@dataclass
+class Fit:
+    server: RunServer
+    answers: int
+    context: int
+
+
+def unload(model: str) -> None:
+    """Free the GPU memory that the normal Ollama server uses for the model."""
+    from energy_anomaly_detection.models.ollama_models import get_ollama_base_url
+
+    try:
+        requests.post(get_ollama_base_url(), json={"model": model, "keep_alive": 0}, timeout=60)
+    except requests.RequestException:
+        pass
+
+
+def fit(model: str, context: int, most: int = MOST) -> Fit | None:
+    """Start a server with the most answers at once that fit, or return None when not even two do."""
+    unload(model)
+    for answers in range(most, 1, -1):
+        server = RunServer(model, answers, context)
+        try:
+            server.start()
+            if server.wait() and server.holds(model, context):
+                return Fit(server, answers, context)
+        except BaseException:
+            server.stop()
+            raise
+        server.stop()
+    return None
