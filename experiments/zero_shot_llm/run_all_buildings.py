@@ -86,6 +86,7 @@ from energy_anomaly_detection.data.temporal_filter import TemporalFilter
 from energy_anomaly_detection.models.ollama_models import OllamaModel, get_thinking_modes, model_is_available
 from energy_anomaly_detection.models import model_names
 from energy_anomaly_detection.models.api_models import APIModel
+from energy_anomaly_detection.models import ollama_version
 from energy_anomaly_detection.prompts.prompt_builder import METER_PROFILES, PromptBuilder
 from energy_anomaly_detection.schemas.response_schemas import anomaly_indices_schema
 from energy_anomaly_detection.utils.enhanced_experiment_logger import (
@@ -328,6 +329,9 @@ def ensure_ollama_ready(model_name: str) -> bool:
             console.print(f"[red]Could not start Ollama on port {OLLAMA_PORT}.[/red] Start it with: ollama serve")
             return False
 
+    if not ollama_version.update_if_too_old(model_name, f"http://localhost:{OLLAMA_PORT}/api"):
+        console.print(f"[red]Ollama is too old for {model_name} and was not updated.[/red] Run: ./start.sh setup --update")
+        return False
     if not model_is_available(model_name, get_available_models(OLLAMA_PORT)):
         console.print(f"Downloading [bold]{model_name}[/bold]")
     if not pull_model(model_name, OLLAMA_PORT):
@@ -2427,6 +2431,7 @@ def main():
         'seed': args.seed,
         'gpu': os.environ.get('RUN_GPU'),
         'context_length': os.environ.get('OLLAMA_CONTEXT_LENGTH'),
+        'ollama_version': ollama_version.server_version(f"http://localhost:{OLLAMA_PORT}/api") if args.provider == 'ollama' else None,
         'f1_calculation': 'building_wise',
         'max_windows': args.max_windows,
         'max_buildings': args.max_buildings,

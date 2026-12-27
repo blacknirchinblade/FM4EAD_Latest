@@ -108,3 +108,32 @@ def test_running_experiment_blocks_updates(computer):
         result, calls = run("--update")
     assert "an experiment is running" in result.stdout
     assert "install.sh" not in calls and "ollama pull" not in calls
+
+
+INSTALLER = '''while (( $# )); do [[ $1 == -o ]] && echo 'touch updated' > "$2"; shift; done'''
+
+
+def test_only_ollama_is_updated(computer):
+    project, tool, run = computer
+    install_everything(project, tool)
+    tool("curl", INSTALLER)
+    result, calls = run("--update-ollama")
+    assert result.returncode == 0, result.stderr
+    assert (project / "updated").exists() and "https://ollama.com/install.sh" in calls
+    assert "uv" not in calls and "ollama pull" not in calls
+
+
+def test_ollama_is_not_updated_during_an_experiment_or_without_a_password(computer):
+    project, tool, run = computer
+    install_everything(project, tool)
+    tool("curl", INSTALLER)
+    folder = project / "results" / "study" / "run"
+    folder.mkdir(parents=True)
+    with open(folder / ".run.lock", "w") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        result, _ = run("--update-ollama")
+    assert result.returncode == 1 and "An experiment is running" in result.stderr
+    tool("sudo", "exit 1")
+    result, _ = run("--update-ollama")
+    assert result.returncode == 1 and "needs your password" in result.stderr
+    assert not (project / "updated").exists()
