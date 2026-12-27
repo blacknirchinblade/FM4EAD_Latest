@@ -894,7 +894,7 @@ def process_window(window: pd.DataFrame, window_index: int, building_id: int,
             inference_time=response.get('inference_time', 0),
             parsing_success=response.get('success', False),
             thinking=response.get('thinking', ''),
-            temperature=current_temperature
+            temperature=response.get('temperature', current_temperature)
         )
         rejected = saved.get('attempts', []) if saved else [a for a in response.get('all_attempts', []) if a['problem']]
         llm_log.attempts = rejected
