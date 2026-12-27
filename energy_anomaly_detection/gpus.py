@@ -154,11 +154,12 @@ class GpuServer:
             "OLLAMA_KEEP_ALIVE": "48h", "OLLAMA_NUM_PARALLEL": "1",
         }
         self.process: subprocess.Popen | None = None
+        self.output = subprocess.DEVNULL  # Or an open file for the log of the server
 
     def start(self) -> None:
         self.process = subprocess.Popen(
             ["ollama", "serve"], env={**os.environ, **self.environment}, stdin=subprocess.DEVNULL,
-            stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True, preexec_fn=_end_with_parent)
+            stdout=self.output, stderr=self.output, start_new_session=True, preexec_fn=_end_with_parent)
 
     def models(self) -> list[str] | None:
         try:

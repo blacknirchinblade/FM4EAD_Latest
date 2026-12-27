@@ -90,6 +90,20 @@ def test_a_model_partly_on_the_cpu_does_not_fit(monkeypatch, vram, held):
     assert parallel.RunServer("m", 2, 8192).holds("m", 8192) is held
 
 
+@pytest.mark.parametrize("log, held", [
+    ("offloaded 49/49 layers to GPU\noffloaded 5/5 layers to GPU", True),
+    ("offloaded 1/49 layers to GPU\noffloaded 5/5 layers to GPU", False),
+    ("cannot meet free memory target of 1024 MiB, need to reduce device memory by 1972 MiB\noffloaded 25/25 layers to GPU", False),
+    ("", True)])
+def test_the_log_shows_a_model_that_ollama_wrongly_reports_on_the_gpu(monkeypatch, log, held):
+    monkeypatch.setattr(parallel.requests, "post", lambda *a, **k: SimpleNamespace(ok=True))
+    monkeypatch.setattr(parallel.requests, "get", lambda *a, **k: SimpleNamespace(json=lambda: {"models": [{"size": 100, "size_vram": 100}]}))
+    server = parallel.RunServer("m", 2, 8192)
+    server.output.write(log.encode())
+    server.output.flush()
+    assert server.holds("m", 8192) is held
+
+
 def test_the_server_uses_the_gpu_of_the_run(monkeypatch):
     monkeypatch.setenv("CUDA_VISIBLE_DEVICES", "GPU-7")
     environment = parallel.RunServer("m", 6, 16384).environment

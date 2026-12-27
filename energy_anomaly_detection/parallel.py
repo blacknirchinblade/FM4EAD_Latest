@@ -11,6 +11,8 @@ __affiliation__ = "Edge Intelligence Lab, IISc"
 
 import argparse
 import os
+import re
+import tempfile
 from dataclasses import dataclass
 
 import requests
@@ -20,6 +22,15 @@ from energy_anomaly_detection.gpus import Gpu, GpuServer, _model_folder
 MOST = 8  # More answers at once bring little, because they share the speed of one GPU
 THINKING_CONTEXT = 65536  # For each answer at first; an answer that needs more is asked again alone with the largest one
 STEP = 8192
+
+
+def partly_on_cpu(log: str) -> bool:
+    """Tell from the log of an Ollama server if a model did not fit the GPU.
+
+    Ollama can report such a model as completely on the GPU, so its own numbers are not enough.
+    """
+    layers = re.findall(r"offloaded (\d+)/(\d+) layers to GPU", log)
+    return "need to reduce device memory" in log or any(loaded != total for loaded, total in layers)
 
 
 def parse_parallel(value: str) -> int | str:
@@ -45,6 +56,7 @@ class RunServer(GpuServer):
         super().__init__(Gpu(0, chosen or "", "", 0, 0), _model_folder([model]))
         if chosen is None:
             del self.environment["CUDA_VISIBLE_DEVICES"]
+        self.output = tempfile.TemporaryFile()  # Disappears by itself with the program
         self.environment.update(OLLAMA_NUM_PARALLEL=str(answers), OLLAMA_CONTEXT_LENGTH=str(context))
 
     def holds(self, model: str, context: int) -> bool:
@@ -54,7 +66,11 @@ class RunServer(GpuServer):
             if not requests.post(f"{api}/generate", json={"model": model, "options": {"num_ctx": context}}, timeout=900).ok:
                 return False
             loaded = requests.get(f"{api}/ps", timeout=30).json()["models"]
-            return bool(loaded) and all(entry["size_vram"] >= entry["size"] for entry in loaded)
+            if not loaded or any(entry["size_vram"] < entry["size"] for entry in loaded):
+                return False
+            # pread leaves the position alone, because the server writes to the same open file
+            log = os.pread(self.output.fileno(), os.fstat(self.output.fileno()).st_size, 0)
+            return not partly_on_cpu(log.decode(errors="replace"))
         except (requests.RequestException, ValueError, KeyError):
             return False
 
