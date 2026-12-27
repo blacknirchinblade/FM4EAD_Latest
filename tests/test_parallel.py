@@ -5,10 +5,14 @@ __affiliation__ = "Edge Intelligence Lab, IISc"
 
 import argparse
 import json
+import logging
 import subprocess
 import sys
+import threading
+import time
 from types import SimpleNamespace
 
+import pandas as pd
 import pytest
 
 from energy_anomaly_detection import parallel
@@ -196,3 +200,26 @@ def test_auto_needs_ollama(local, tmp_path):
     result = subprocess.run([sys.executable, runner.__file__, "--provider", "deepseek", "--api-key", "x", "--parallel-windows", "auto",
                              "--output-dir", str(tmp_path / "none")], capture_output=True, text=True, timeout=60)
     assert result.returncode == 2 and "only with --provider ollama" in result.stderr
+
+
+def test_ctrl_c_does_not_wait_for_the_other_windows(workspace, monkeypatch):  # noqa: F811
+    runner, pause = workspace[0], threading.Event().wait  # time.sleep does nothing in this workspace
+    started = []
+
+    def slow(args):
+        started.append(args[1])
+        pause(0 if args[1] == 0 else 1.5)
+        return args[1], SimpleNamespace(success=True, was_skipped=False), False
+
+    def stop(_):
+        raise KeyboardInterrupt
+
+    monkeypatch.setattr(runner, "process_window_parallel", slow)
+    window = pd.DataFrame({"anomaly": [1], "timestamp": [pd.Timestamp("2016-01-01")]})
+    begin = time.monotonic()
+    with pytest.raises(KeyboardInterrupt):
+        runner.process_windows_parallel(
+            [window] * 12, 1, None, None, [], "base", 1, None, logging.getLogger("test"), max_parallel=2, answered=stop)
+    assert time.monotonic() - begin < 1
+    pause(1.8)
+    assert len(started) <= 4  # The waiting windows are never asked

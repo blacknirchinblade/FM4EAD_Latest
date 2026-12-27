@@ -1192,7 +1192,8 @@ def process_windows_parallel(
         batch_results = []
         batch_failed = []
         
-        with ThreadPoolExecutor(max_workers=min(max_parallel, len(batch_args))) as executor:
+        executor = ThreadPoolExecutor(max_workers=min(max_parallel, len(batch_args)))
+        try:
             future_to_idx = {
                 executor.submit(process_window_parallel, args): args[1]  # args[1] is window_index
                 for args in batch_args
@@ -1240,6 +1241,10 @@ def process_windows_parallel(
                         error_message=str(e)
                     )
                     batch_results.append((window_idx, error_log, False))
+        except BaseException:  # Ctrl+C: leave the waiting windows and do not wait for the current answers
+            executor.shutdown(wait=False, cancel_futures=True)
+            raise
+        executor.shutdown()
         
         return batch_results, batch_failed
     
@@ -2918,4 +2923,7 @@ if __name__ == "__main__":
                 os.environ['OLLAMA_HOST'] = normal_server
             sys.exit(redo_with_more_room())
     except KeyboardInterrupt:
-        sys.exit(130)
+        logging.shutdown()
+        sys.stdout.flush()
+        sys.stderr.flush()
+        os._exit(130)  # sys.exit would wait for answers that other threads still ask for
