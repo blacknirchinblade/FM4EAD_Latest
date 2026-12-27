@@ -2253,12 +2253,29 @@ def fit_parallel(args: argparse.Namespace, model: OllamaModel, window_size: int,
     if not fitted:
         console.print("[yellow]Only one answer at a time fits on the GPU.[/yellow]")
         return None
-    os.environ['OLLAMA_HOST'] = fitted.server.environment['OLLAMA_HOST']
-    model.use_server(get_ollama_base_url(), context, more_room_later=context < supported)
-    global run_server
-    run_server = fitted.server
+    use_run_server(fitted, model, more_room_later=context < supported)
     console.print(f"[green]✓[/green] {fitted.answers} windows at the same time, each with a context of {context:,} tokens")
     return fitted
+
+
+def use_run_server(fitted: parallel.Fit, model: OllamaModel, more_room_later: bool) -> None:
+    global run_server
+    run_server = fitted.server
+    os.environ['OLLAMA_HOST'] = fitted.server.environment['OLLAMA_HOST']
+    model.use_server(get_ollama_base_url(), fitted.context, more_room_later, fitted.server)
+
+
+def think_on_own_server(args: argparse.Namespace, model: OllamaModel, console: Console) -> None:
+    """Let one answer at a time use a server of this run too, because Ollama can get stuck with thinking models.
+
+    Only a server of this run may be restarted. A model that needs several GPUs or the CPU keeps the normal server.
+    """
+    with console.status("Starting an Ollama server for this run"):
+        fitted = parallel.fit(args.model, model.context_length, most=1, least=1)
+    if fitted:
+        use_run_server(fitted, model, more_room_later=False)
+    else:
+        console.print("[yellow]The model does not fit on the GPU alone, so it uses the normal Ollama server.[/yellow]")
 
 
 def redo_with_more_room() -> int:
@@ -2701,6 +2718,8 @@ def main():
     if args.provider == 'ollama':
         fitted = None if redo else fit_parallel(args, model, window_size, console)
         args.parallel_windows = fitted.answers if fitted else 1
+        if not fitted and isinstance(model, OllamaModel) and model.thinking != 'off':
+            think_on_own_server(args, model, console)
         context = fitted.context if fitted else getattr(model, 'context_length', None) if args.thinking == 'on' else None
         # Windows asked again are described by their own entry
         (rounds[-1] if redo else config).update(parallel_windows_used=args.parallel_windows, answer_context=context)

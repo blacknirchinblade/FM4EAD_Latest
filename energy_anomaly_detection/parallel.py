@@ -13,6 +13,7 @@ import argparse
 import os
 import re
 import tempfile
+import threading
 from dataclasses import dataclass
 
 import requests
@@ -57,6 +58,8 @@ class RunServer(GpuServer):
         if chosen is None:
             del self.environment["CUDA_VISIBLE_DEVICES"]
         self.output = tempfile.TemporaryFile()  # Disappears by itself with the program
+        self.model, self.context = model, context
+        self.restarts, self.renewing = 0, threading.Lock()
         self.environment.update(OLLAMA_NUM_PARALLEL=str(answers), OLLAMA_CONTEXT_LENGTH=str(context))
 
     def holds(self, model: str, context: int) -> bool:
@@ -73,6 +76,18 @@ class RunServer(GpuServer):
             return not partly_on_cpu(log.decode(errors="replace"))
         except (requests.RequestException, ValueError, KeyError):
             return False
+
+    def renewed(self, seen: int, silent: bool) -> bool:
+        """Tell if the server was restarted since ``seen`` restarts. A silent one is restarted now, once for all windows."""
+        with self.renewing:
+            if self.restarts != seen:
+                return True
+            if not silent:
+                return False
+            self.stop()
+            self.start()
+            self.restarts += 1
+            return self.wait() and self.holds(self.model, self.context)
 
 
 @dataclass
@@ -92,10 +107,10 @@ def unload(model: str) -> None:
         pass
 
 
-def fit(model: str, context: int, most: int = MOST) -> Fit | None:
-    """Start a server with the most answers at once that fit, or return None when not even two do."""
+def fit(model: str, context: int, most: int = MOST, least: int = 2) -> Fit | None:
+    """Start a server with the most answers at once that fit, or return None when not even ``least`` do."""
     unload(model)
-    for answers in range(most, 1, -1):
+    for answers in range(most, least - 1, -1):
         server = RunServer(model, answers, context)
         try:
             server.start()
