@@ -22,6 +22,7 @@ Options
   --check            Report what is installed or missing; change nothing
   --update           Also update uv, Ollama and the installed experiment models
   --models "A B"     Also download these models ("all" for every model in scripts/models.sh)
+  --update-ollama    Only update Ollama, without asking. Experiments use this when a model needs it.
   --yes              Install what is missing without asking first
   -h, --help         Show this help
 
@@ -30,11 +31,12 @@ The password is never read or saved by this script.
 HELP
 }
 
-CHECK=false UPDATE=false YES=false MODELS=()
+CHECK=false UPDATE=false YES=false ONLY_OLLAMA=false MODELS=()
 while (( $# )); do
     case $1 in
         --check) CHECK=true ;;
         --update) UPDATE=true ;;
+        --update-ollama) UPDATE=true ONLY_OLLAMA=true ;;
         --yes|-y) YES=true ;;
         --models)
             [[ -n "${2:-}" ]] || { ui_fail '--models needs names, such as --models "gemma4:12b"'; exit 2; }
@@ -302,6 +304,18 @@ setup_models() {
     (( ${#failed[@]} == 0 )) ||
         stop "Not downloaded: ${failed[*]}" "Check the name, disk space and connection. An old Ollama may need: ./start.sh setup --update"
 }
+
+if $ONLY_OLLAMA; then
+    have ollama || stop "Ollama is not installed" "Run: ./start.sh setup"
+    ! experiment_is_running || stop "An experiment is running, so Ollama was not updated" "Start again after it finishes."
+    # sudo cannot ask for a password without a terminal
+    (( EUID == 0 )) || [[ -t 0 ]] || sudo -n true 2> /dev/null ||
+        stop "Updating Ollama needs your password" "Run this in a terminal: ./start.sh setup --update"
+    before=$(ollama_version)
+    run_installer ollama https://ollama.com/install.sh
+    ui_ok "Updated Ollama from ${before:-an unknown version} to $(ollama_version)"
+    exit 0
+fi
 
 ui_title "Setup"
 $CHECK && ui_note "Checking only; nothing is changed."

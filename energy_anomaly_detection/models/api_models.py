@@ -239,8 +239,9 @@ class APIModel(LLMInterface):
         self.logger.info(f"Initialized {provider} API interface with model: {model_name}")
     
     def generate_response(self, prompt: str, max_tokens: int = 8192, 
-                         temperature: float = 0.2, **kwargs) -> Dict[str, Any]:
+                         temperature: float = 0.2, system: str = "", **kwargs) -> Dict[str, Any]:
         """Generate response from the API"""
+        prompt = f"{system}\n\n{prompt}" if system else prompt
         start_time = time.time()
         
         try:
@@ -387,16 +388,3 @@ class APIModel(LLMInterface):
     # Expose parsing helper from base class for static checkers/callers
     def parse_response_robust(self, response_content: str, building_id: int, expected_length: int, attempt: int = 0, previous_errors: Optional[List[str]] = None):
         return super().parse_response_robust(response_content=response_content, building_id=building_id, expected_length=expected_length, attempt=attempt, previous_errors=previous_errors)
-
-    # Expose wrapped helpers from base class for static type checkers
-    def generate_response_with_retry(self, prompt: str, expected_length: int, 
-                                     base_temperature: float = 0.2, 
-                                     max_retries: int = 5, 
-                                     retry_delay: float = 1.0) -> Dict[str, Any]:
-        return super().generate_response_with_retry(prompt=prompt, expected_length=expected_length, base_temperature=base_temperature, max_retries=max_retries, retry_delay=retry_delay)
-
-    def generate_response_with_error_feedback(self, prompt: str, expected_length: int, 
-                                             base_temperature: float = 0.2, 
-                                             error_feedback: Optional[str] = None, 
-                                             max_tokens_override: Optional[int] = None) -> Dict[str, Any]:
-        return super().generate_response_with_error_feedback(prompt=prompt, expected_length=expected_length, base_temperature=base_temperature, error_feedback=error_feedback, max_tokens_override=max_tokens_override)

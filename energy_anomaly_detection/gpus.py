@@ -287,7 +287,10 @@ class Queue:
 
 def _download(models: list[str], host: str) -> None:
     from energy_anomaly_detection.models.ollama_models import model_is_available
+    from energy_anomaly_detection.models.ollama_version import update_if_too_old
 
+    for model in models:
+        update_if_too_old(model, f"http://{host}/api")
     try:
         installed = [model["name"] for model in requests.get(f"http://{host}/api/tags", timeout=5).json()["models"]]
     except (requests.RequestException, ValueError, KeyError):

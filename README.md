@@ -78,7 +78,9 @@ Each chosen GPU gets a private Ollama server that sees only that GPU and ends wi
 run. Models too large for one GPU run afterwards, one after another. The output of each
 GPU is in `gpu_0.log`, `gpu_1.log` and so on in the results folder. Ctrl+C stops all
 GPUs. Models on single GPUs use a context length of 32,768 tokens unless
-`OLLAMA_CONTEXT_LENGTH` is set.
+`OLLAMA_CONTEXT_LENGTH` is set. With thinking on, each model uses the longest context
+that it supports and that fits in GPU memory, so long thinking is not cut off. Thinking
+that only repeats the same text is stopped and asked again.
 
 ### Checks for wrong numbers
 
@@ -198,6 +200,8 @@ closing the terminal stops an experiment. `./start.sh setup` offers to install i
 ./start.sh exec -- python -m pytest
 ```
 
+Add `--parallel-windows auto` to answer several windows at the same time. The program then uses as many as fit on the GPU with the whole model. A window whose thinking needs more room is asked again alone with the largest context that fits. The settings used are saved in `experiment_config.json`. If a model needs a newer Ollama, it is updated first; `sudo` may ask for your password.
+
 The project uses zero-shot LLM inference and has no training workflow. `evaluate` runs the existing result-metric recalculation workflow.
 Experiment runners display building/window progress where work has a known count. `--debug` prints dispatcher diagnostics and the exact subprocess command; runner output and logs remain visible in the terminal.
 The single-building runner keeps per-window parsing details and full model responses in its log files by default. Add `--verbose` after `--` to print those details in the terminal as well.
@@ -216,6 +220,35 @@ Edit `scripts/models.sh` to change the models. The list fits a GPU with 32 GB an
 needs about 250 GB of disk. Each model is checked for thinking support: a model
 with both modes runs twice, and a model with one mode runs once in that mode.
 Repeat a command to continue an interrupted experiment.
+
+### Result files
+
+Each run has its own folder under `results/`:
+
+| File | Content |
+| --- | --- |
+| `all_buildings_metrics.csv` | One row per building with every score |
+| `experiment_summary.json` | Averages over all buildings |
+| `experiment_config.json` | The settings, and the version of the code |
+| `building_<ID>/predictions_detailed.csv` | One row per hour |
+| `building_<ID>/windows.csv` | One row per window: status, scores, rejected attempts, time and tokens |
+| `building_<ID>/failed_windows.txt` | Every attempt of the failed windows, with the problem and the model's text; only if any failed |
+| `building_<ID>/llm_interactions.jsonl` | Full prompts and answers, also the rejected ones |
+| `building_<ID>/window_predictions.jsonl` | Every window for programs; used to continue and redo runs |
+
+The run log has one line for each window and building. Add `--verbose` to see how
+each answer was read.
+
+To calculate another metric, use `predictions_detailed.csv`: it has the timestamp,
+meter reading, true label and predicted label of every hour. `status` tells how to
+read a prediction of 0:
+
+- `answered`: the model's own answer
+- `failed`: the model gave no usable answer; the scores count this as nothing found
+- `skipped`: the window has no labelled anomaly, so the model was not asked
+
+Runs from before this change have no `meter_reading`, `status` or `explanation`
+column, and mark skipped windows with `is_skipped`.
 
 ### Metric definitions
 

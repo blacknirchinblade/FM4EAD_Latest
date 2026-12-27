@@ -6,12 +6,14 @@ __affiliation__ = "Edge Intelligence Lab, IISc"
 import importlib.util
 import subprocess
 import sys
+from json import dumps
 from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
 
 from energy_anomaly_detection.models import ollama_models
+from energy_anomaly_detection.schemas.response_schemas import anomaly_indices_schema
 
 
 RUNNER_PATH = Path(__file__).resolve().parents[1] / "experiments" / "zero_shot_llm" / "run_all_buildings.py"
@@ -20,14 +22,26 @@ RUNNER_PATH = Path(__file__).resolve().parents[1] / "experiments" / "zero_shot_l
 @pytest.fixture
 def fake_ollama(monkeypatch):
     """Serve canned Ollama replies and record request bodies."""
-    state = SimpleNamespace(capabilities=[], reply={}, requests=[])
+    state = SimpleNamespace(capabilities=[], reply={}, requests=[], context=8192, fits=8192, loaded=0)
 
-    def post(url, json, timeout):
-        state.requests.append((url, json))
-        body = {"capabilities": state.capabilities} if url.endswith("/show") else state.reply
-        return SimpleNamespace(raise_for_status=lambda: None, json=lambda: body)
+    def post(url, json, timeout, stream=False):
+        if "prompt" not in json and not url.endswith("/show"):
+            state.loaded = json["options"]["num_ctx"]
+            return SimpleNamespace(ok=True)
+        if not url.endswith("/show") or state.capabilities:
+            state.requests.append((url, json))
+        body = ({"capabilities": state.capabilities, "model_info": {"llama.context_length": state.context}}
+                if url.endswith("/show") else state.reply)
+        lines = state.reply if isinstance(state.reply, list) else [{**state.reply, "done": True}]
+        return SimpleNamespace(raise_for_status=lambda: None, json=lambda: body, close=lambda: None,
+                               iter_lines=lambda: (dumps(line) for line in lines))
+
+    def get(url, timeout):
+        model = {"name": "gemma4:e2b", "context_length": state.loaded, "size": 10, "size_vram": 10 if state.loaded <= state.fits else 7}
+        return SimpleNamespace(json=lambda: {"models": [model]})
 
     monkeypatch.setattr(ollama_models.requests, "post", post)
+    monkeypatch.setattr(ollama_models.requests, "get", get)
     return state
 
 
@@ -62,7 +76,8 @@ def test_request_carries_the_seed(fake_ollama):
     assert [body["options"].get("seed") for _, body in fake_ollama.requests] == [42, None]
 
 
-def test_thinking_on_gets_the_reasoning_token_budget():
+def test_thinking_on_gets_the_reasoning_token_budget(fake_ollama):
+    fake_ollama.context = fake_ollama.fits = 131072
     on = ollama_models.OllamaModel("gemma4:e2b", thinking="on")
     off = ollama_models.OllamaModel("gemma4:e2b", thinking="off")
     assert on.calculate_dynamic_max_tokens(24) > off.calculate_dynamic_max_tokens(24)
@@ -87,7 +102,59 @@ def test_a_model_that_never_ends_becomes_a_failed_answer(fake_ollama, monkeypatc
     assert not result["success"] and len(fake_ollama.requests) == 3
 
 
-@pytest.mark.parametrize("thinking, hours, limit", [("off", 6, 4336), ("off", 168, 10816), ("on", 6, 32768), ("default", 6, 32768)])
+@pytest.mark.parametrize("largest, fits, chosen", [
+    (262144, 262144, 262144), (262144, 70000, 65536), (262144, 0, 32768), (40960, 0, 32768), (8192, 0, 8192)])
+def test_thinking_uses_the_longest_context_that_fits_the_gpu(fake_ollama, largest, fits, chosen):
+    fake_ollama.context, fake_ollama.fits, fake_ollama.reply = largest, fits, {"response": "{}"}
+    model = ollama_models.OllamaModel("gemma4:e2b", thinking="on")
+    model.generate_response("prompt", max_tokens=model.calculate_dynamic_max_tokens(24))
+    options = fake_ollama.requests[-1][1]["options"]
+    assert options["num_ctx"] == chosen and chosen // 2 <= options["num_predict"] < chosen
+
+
+def test_reasoning_models_keep_a_normal_context_with_thinking_off(fake_ollama):
+    fake_ollama.context, fake_ollama.reply = 262144, {"response": "{}"}
+    model = ollama_models.OllamaModel("qwen3:8b", thinking="off")
+    model.generate_response("prompt", max_tokens=model.calculate_dynamic_max_tokens(24))
+    body = fake_ollama.requests[-1][1]
+    assert "num_ctx" not in body["options"] and body["stream"] is False
+
+
+def test_thinking_that_repeats_itself_is_stopped(fake_ollama):
+    model = ollama_models.OllamaModel("gemma4:e2b", thinking="on")
+    useful = [{"thinking": f"Hour {number} looks normal. "} for number in range(5000)]
+    end = {"response": "{}", "done": True, "done_reason": "stop", "eval_count": 5001}
+    fake_ollama.reply = [*useful, end]
+    assert model.generate_response("prompt")["success"]
+    fake_ollama.reply = [*useful, *[{"thinking": "But wait, let me check hour 3 again. "}] * 5000, end]
+    stopped = model.generate_response("prompt")
+    assert stopped["endless"] and not stopped["success"] and stopped["completion_tokens"] < 7000
+    fake_ollama.reply = useful  # The connection ended before the answer did
+    assert "too early" in model.generate_response("prompt")["error_message"]
+
+
+def test_answer_schema_reaches_ollama_also_when_asked_again(fake_ollama, monkeypatch):
+    monkeypatch.setattr("time.sleep", lambda seconds: None)
+    schema = anomaly_indices_schema(6, explanations=True)
+    fake_ollama.reply = {"response": "no"}
+    model = ollama_models.OllamaModel("llama3.1:8b", thinking="off")
+    model.generate_response_with_retry("p", 6, max_retries=2, answer_schema=schema)
+    model.generate_response_with_error_feedback("p", 6, answer_schema=schema)
+    model.generate_response("p")
+    assert [body.get("format") for _, body in fake_ollama.requests] == [schema] * 3 + [None]
+    assert schema["properties"]["anomaly_indices"]["items"]["maximum"] == 5
+    assert "explanations" not in anomaly_indices_schema(6, explanations=False)["properties"]
+
+
+def test_answers_with_thinking_are_not_forced_into_a_format(fake_ollama):
+    fake_ollama.capabilities = ["thinking"]
+    fake_ollama.reply = [{"thinking": "Hour 3 is high."}, {"response": "{}", "done": True, "done_reason": "stop"}]
+    model = ollama_models.OllamaModel("qwen3.8", thinking="on")
+    model.generate_response("p", answer_schema=anomaly_indices_schema(6, explanations=True))
+    assert fake_ollama.requests[-1][1]["think"] is True and "format" not in fake_ollama.requests[-1][1]
+
+
+@pytest.mark.parametrize("thinking, hours, limit", [("off", 6, 4336), ("off", 168, 10816)])
 def test_every_answer_has_a_limit(thinking, hours, limit):
     assert ollama_models.OllamaModel("gemma4:e2b", thinking=thinking).calculate_dynamic_max_tokens(hours) == limit
 

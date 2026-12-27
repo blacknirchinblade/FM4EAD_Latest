@@ -58,7 +58,8 @@ from energy_anomaly_detection.data.temporal_filter import TemporalFilter
 from energy_anomaly_detection.models.ollama_models import OllamaModel
 from energy_anomaly_detection.models.ollama_models import model_is_available
 from energy_anomaly_detection.models.api_models import APIModel
-from energy_anomaly_detection.prompts.prompt_builder import PromptBuilder
+from energy_anomaly_detection.prompts.prompt_builder import METER_PROFILES, PromptBuilder
+from energy_anomaly_detection.schemas.response_schemas import anomaly_indices_schema
 from energy_anomaly_detection.utils.enhanced_experiment_logger import (
     EnhancedExperimentLogger, WindowLog, BuildingLog, LLMInteractionLog
 )
@@ -477,8 +478,10 @@ def process_window(window: pd.DataFrame, window_index: int, building_id: int,
             num_few_shot=num_few_shot,  # Few-shot examples from YAML
             include_explanation=explanation_needed,  # Request explanations in output
             reasoning_variant=reasoning_variant,  # Reasoning prompt variant
-            prompt_profile=prompt_profile
+            prompt_profile=prompt_profile,
+            start_hour=pd.Timestamp(window['timestamp'].iloc[0]).hour
         )
+        system = prompt_builder.build_system_prompt(prompt_profile, explanation_needed)
         
         # Store prompt configuration in window log
         window_log.prompt_technique = prompt_technique
@@ -495,7 +498,8 @@ def process_window(window: pd.DataFrame, window_index: int, building_id: int,
             prompt=prompt,
             expected_length=len(window),
             base_temperature=0.2,
-            max_retries=max_retries
+            max_retries=max_retries,
+            **({'system': system, 'answer_schema': anomaly_indices_schema(len(window), explanation_needed)} if system else {})
         )
         
         # Track retry count
@@ -508,7 +512,7 @@ def process_window(window: pd.DataFrame, window_index: int, building_id: int,
             window_index=window_index,
             model_name=model.model_name,
             timestamp=datetime.now().isoformat(),
-            full_prompt=prompt,
+            full_prompt=f"{system}\n\n{prompt}" if system else prompt,
             prompt_tokens=response.get('prompt_tokens', 0),
             raw_response=response.get('content', ''),
             completion_tokens=response.get('completion_tokens', 0),
@@ -1102,9 +1106,9 @@ def main():
                        choices=available_techniques,
                        help=f'Prompt technique (default: base). Available: {available_techniques}')
 
-    parser.add_argument('--prompt-profile', choices=['standard', 'meter_indices_v1'],
+    parser.add_argument('--prompt-profile', choices=['standard', *METER_PROFILES],
                        default='standard',
-                       help='Versioned prompt profile. meter_indices_v1 uses meter readings only and sparse index output.')
+                       help='Versioned prompt profile. The meter_indices profiles use meter readings only and ask for the anomalous hours.')
     
     # Explanation mode
     explanation_group = parser.add_mutually_exclusive_group()
@@ -1197,13 +1201,13 @@ def main():
     # Parse feature selection using registry
     selected_features = FeatureRegistry.parse_feature_selection(args.features)
 
-    if args.prompt_profile == 'meter_indices_v1':
+    if args.prompt_profile in METER_PROFILES:
         if args.prompt_technique != 'base':
-            parser.error('--prompt-profile meter_indices_v1 requires --prompt-technique base')
+            parser.error(f'--prompt-profile {args.prompt_profile} requires --prompt-technique base')
         if selected_features:
-            parser.error('--prompt-profile meter_indices_v1 uses meter readings only; set --features none')
+            parser.error(f'--prompt-profile {args.prompt_profile} uses meter readings only; set --features none')
         if args.num_few_shot:
-            parser.error('--prompt-profile meter_indices_v1 is zero-shot; set --num-few-shot 0')
+            parser.error(f'--prompt-profile {args.prompt_profile} is zero-shot; set --num-few-shot 0')
     
     # Validate prompt technique
     if not PromptRegistry.validate_technique(args.prompt_technique):

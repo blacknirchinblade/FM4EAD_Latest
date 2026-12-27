@@ -1216,9 +1216,10 @@ def show_run(run: SavedRun) -> None:
         ("all_buildings_metrics.csv", "One row per building with every score. Open this first."),
         ("experiment_summary.json", "Averages over all buildings."),
         ("experiment_config.json", "The settings of this run."),
-        ("building_<ID>/predictions_detailed.csv", "Every hour: true label and predicted label."),
-        ("building_<ID>/window_predictions.jsonl", "Every window: predictions and explanations."),
-        ("building_<ID>/llm_interactions.jsonl", "Full prompts and model answers."),
+        ("building_<ID>/predictions_detailed.csv", "Every hour: reading, true label, predicted label, reason."),
+        ("building_<ID>/windows.csv", "Every window: answered or failed, scores, time and tokens."),
+        ("building_<ID>/failed_windows.txt", "Why windows failed, with the model's text. Only if any failed."),
+        ("building_<ID>/llm_interactions.jsonl", "Full prompts and model answers, also the rejected ones."),
     ):
         files.add_row(name, purpose)
     console.print(files)
