@@ -39,19 +39,9 @@ explanation setting.
 
 ## All-building runs
 
-Run every building at 24, 48, and 72 hours with explanations on, and with thinking
-off and on:
-
-```bash
-./scripts/test_all_models.sh qwen3.8:latest                             # quick check first
-./experiments/zero_shot_llm/run_all_buildings.sh qwen3.8:latest "24 48 72" 2   # 2 buildings
-./experiments/zero_shot_llm/run_all_buildings.sh qwen3.8:latest         # all buildings
-./scripts/run_comprehensive_experiments.sh --exp6                       # every model
-```
-
-Models are listed in `scripts/models.sh`. Results go to
-`results/meter_indices_v1_explanations/ws<window>/`. `run_all_buildings.sh` runs this
-command for each window size:
+`run_all_buildings.sh`, the menu and the model checks now use the newer
+`meter_indices_v2_types_time` prompt. To run this earlier prompt on every building,
+use this command for each window size:
 
 ```bash
 ./start.sh experiment run -- \

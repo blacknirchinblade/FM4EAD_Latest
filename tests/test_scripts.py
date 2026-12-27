@@ -51,7 +51,7 @@ def test_all_buildings_script_runs_three_windows_in_both_modes(sandbox):
     assert code == 0
     assert [call.split("--window-size ")[1].split()[0] for call in calls] == ["24", "48", "72"]
     for call in calls:
-        assert "--prompt-profile meter_indices_v1" in call
+        assert "--prompt-profile meter_indices_v2_types_time" in call
         assert "--thinking both" in call
         assert "--normal-windows off" in call
         assert "--resume" in call
@@ -72,7 +72,7 @@ def test_a_crashed_window_size_is_started_again(sandbox, tmp_path, code, failure
     result, calls = sandbox("experiments/zero_shot_llm/run_all_buildings.sh", "gemma4:12b", "6")
     assert (result, len(calls)) == (expected_code, expected_calls)
     assert len(set(calls)) == 1 and "--resume" in calls[0]
-    log = tmp_path / "results/meter_indices_v1_explanations/restarts.log"
+    log = tmp_path / "results/meter_indices_v2_types_time/restarts.log"
     assert (len(log.read_text().splitlines()) if log.exists() else 0) == expected_calls - 1
 
 
@@ -121,7 +121,7 @@ def test_alerts_are_sent_only_with_an_address(sandbox, tmp_path, monkeypatch):
     (tmp_path / ".env").write_text("ALERT_EMAIL='me@example.com'\n")
     _, calls = sandbox(script, "good", "24 48")
     assert [call for call in calls if call.startswith("notify")] == [
-        "notify good: finished 24 48 hours --results results/meter_indices_v1_explanations --model good"]
+        "notify good: finished 24 48 hours --results results/meter_indices_v2_types_time --model good"]
     _, calls = sandbox("scripts/run_comprehensive_experiments.sh", "--exp6", "--models", "good")
     text = "\n".join(calls)
     assert "notify All selected experiments finished Results: " in text and "Log: " in text

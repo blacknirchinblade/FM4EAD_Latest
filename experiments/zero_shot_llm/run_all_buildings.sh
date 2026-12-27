@@ -1,6 +1,6 @@
 #!/bin/bash
 # Author: Ganesh | Edge Intelligence Lab, IISc
-# Run the meter-only prompt (meter_indices_v1) on all buildings for one model.
+# Run the meter-only prompt (meter_indices_v2_types_time) on all buildings for one model.
 
 set -euo pipefail
 
@@ -53,7 +53,7 @@ NORMAL_WINDOWS="${NORMAL_WINDOWS:-off}"
 BUILDINGS="${BUILDINGS:-}"
 SEED="${SEED:-42}"
 PARALLEL="${PARALLEL:-auto}"
-OUTPUT_ROOT="${OUTPUT_ROOT:-results/meter_indices_v1_explanations}"
+OUTPUT_ROOT="${OUTPUT_ROOT:-results/meter_indices_v2_types_time}"
 
 ui_title "Meter-only prompt on all buildings"
 ui_field "Model" "$MODEL"
@@ -72,7 +72,7 @@ for i in "${!WINDOWS[@]}"; do
     ui_step "Window ${window}h ($((i + 1)) of ${#WINDOWS[@]})"
     command=("${PROJECT_ROOT}/start.sh" experiment run --
         --model "$MODEL" --provider ollama --window-size "$window"
-        --features none --prompt-technique base --prompt-profile meter_indices_v1
+        --features none --prompt-technique base --prompt-profile meter_indices_v2_types_time
         --explanation-needed --thinking "$THINKING" --normal-windows "$NORMAL_WINDOWS" --seed "$SEED" --parallel-windows "$PARALLEL" --api-sleep 0 --resume
         --output-dir "${OUTPUT_ROOT}/ws${window}")
     [[ -z "$MAX_BUILDINGS" ]] || command+=(--max-buildings "$MAX_BUILDINGS")

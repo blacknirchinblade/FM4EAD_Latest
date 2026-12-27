@@ -67,6 +67,7 @@ METER_PROFILES = {
     "meter_indices_v2_rows": ("plain", "rows"),
     "meter_indices_v2_time": ("plain", "time"),
     "meter_indices_v2_change": ("plain", "change"),
+    "meter_indices_v2_types_time": ("types", "time"),  # The default: best average F1 on windows not used to write the prompts
 }
 
 

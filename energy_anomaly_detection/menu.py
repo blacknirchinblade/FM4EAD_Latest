@@ -57,6 +57,9 @@ STYLE = questionary.Style([
 ])
 console = Console()
 
+PROMPT = "meter_indices_v2_types_time"  # The prompt that run_all_buildings.sh uses
+OLD_RESULTS = "results/meter_indices_v1_explanations"  # The usual folder of the earlier prompt
+
 
 @dataclass
 class Settings:
@@ -68,7 +71,7 @@ class Settings:
     max_buildings: int | None = None
     buildings: list[int] = field(default_factory=list)
     normal_windows: str = "off"
-    output_root: str = "results/meter_indices_v1_explanations"
+    output_root: str = f"results/{PROMPT}"
     email: str = ""
     gpus: list[int] | None = None  # None: not chosen yet. Empty: one model after another, placed by Ollama
     seed: int | None = 42  # None continues experiments that were started without a seed
@@ -369,6 +372,8 @@ def read_settings(saved: Any) -> Settings | None:
         # The file can be edited by hand, so apply the same checks as typed input
         settings.models = [check_model_name(model) for model in settings.models]
         settings.output_root = check_folder(settings.output_root)
+        if settings.output_root == OLD_RESULTS:
+            settings.output_root = Settings().output_root
         if settings.normal_windows not in ("off", "all"):
             settings.normal_windows = check_normal_windows(settings.normal_windows)
         settings.email = check_optional_email(settings.email)
@@ -938,7 +943,7 @@ def runs_of(settings: Settings) -> list[SavedRun]:
     """Return the saved experiments that these settings start or continue."""
     root = (PROJECT_ROOT / settings.output_root).resolve()
     return [run for run in find_runs(root) if run.config.get("model") in settings.models
-            and run.config["window_size"] in settings.windows]
+            and run.config["window_size"] in settings.windows and run.config.get("prompt_profile", PROMPT) == PROMPT]
 
 
 def offer_to_continue() -> None:
@@ -1142,7 +1147,7 @@ def find_studies() -> list[tuple[Settings, set[str]]]:
         size = config["window_size"]
         fits = (
             run.folder.parent.name == f"ws{size}" and config.get("stride", size) == size
-            and config.get("provider") == "ollama" and config.get("prompt_profile") == "meter_indices_v1"
+            and config.get("provider") == "ollama" and config.get("prompt_profile") == PROMPT
             and config.get("explanation_needed") and not config.get("features") and not config.get("max_windows")
             and config.get("time_range", "all") == "all" and config.get("thinking_mode") in ("off", "on")
             and not any((config.get("temporal_filter") or {}).get(key) for key in ("last_months", "last_percent"))

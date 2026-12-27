@@ -123,6 +123,7 @@ def read_plan(runs: list[menu.SavedRun], score: Callable[[menu.SavedRun], Score]
     calls = {size: {building: buildings[building][0] + normal_sample_size(buildings[building][1], settings.normal_windows)
                     for building in menu.selected_buildings(settings, sorted(buildings))} for size, buildings in counts.items()}
     own = [run for run in runs if run.folder.resolve().is_relative_to(root) and run.config["window_size"] in settings.windows
+           and run.config.get("prompt_profile", menu.PROMPT) == menu.PROMPT
            and (not calls or run.total in (None, len(calls[run.config["window_size"]])))]
     cells, folders = [], set()
     for model in settings.models:

@@ -183,8 +183,8 @@ closing the terminal stops an experiment. `./start.sh setup` offers to install i
 ./start.sh experiment screen -- --quick
 ./start.sh experiment ablation -- --quick
 ./start.sh experiment single -- --building 1189 --model llama3:8b
-./start.sh experiment single -- --building 1 --model qwen3.8:latest --features none --prompt-profile meter_indices_v1 --no-explanation
-./start.sh experiment run -- --model qwen3.8:latest --window-size 24 --prompt-profile meter_indices_v1 --explanation-needed --thinking both --api-sleep 0 --resume
+./start.sh experiment single -- --building 1 --model qwen3.8:latest --features none --prompt-profile meter_indices_v2_types_time --no-explanation
+./start.sh experiment run -- --model qwen3.8:latest --window-size 24 --prompt-profile meter_indices_v2_types_time --explanation-needed --thinking both --api-sleep 0 --resume
 ./start.sh experiment validate -- --help
 ./start.sh commands                         # Browse workflow descriptions
 ./start.sh menu                             # The menu described above
@@ -288,8 +288,10 @@ logs/                           local runtime logs (not tracked)
 
 Generated datasets and splits are stored under ignored `data/derived/` and `data/splits/`.
 
-The `meter_indices_v1` profile tests meter-only input with sparse anomaly-index
-output. See [its experiment notes](energy_anomaly_detection/prompts/experiments/meter_indices_v1/README.md)
+`run_all_buildings.sh` and the menu use the `meter_indices_v2_types_time` prompt: the meter readings
+with their time of the day, a wide list of anomaly types, and no sample answer. Its text is in
+[prompt.yaml](energy_anomaly_detection/prompts/experiments/meter_indices_v2/prompt.yaml).
+The earlier `meter_indices_v1` prompt with a sample answer stays available for comparison. See [its experiment notes](energy_anomaly_detection/prompts/experiments/meter_indices_v1/README.md)
 for the protocol and comparison metrics. Ollama model categories include text,
 reasoning, lightweight, and multimodal models. Run
 `./start.sh experiment single -- --list-models` to inspect the configured names.

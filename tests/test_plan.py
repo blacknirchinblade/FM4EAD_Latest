@@ -29,7 +29,7 @@ def study(project, monkeypatch):  # noqa: F811
     settings = menu.Settings(models=["a:1", "b:1"], windows=[24, 48], thinking="off", output_root="results/study")
     menu.save_last_run(settings, finished=False)
 
-    def run(model, window, buildings, mode="off", failed=0, seconds=10, finished=None, total=2, stamp="1"):
+    def run(model, window, buildings, mode="off", failed=0, seconds=10, finished=None, total=2, stamp="1", **config):
         folder = root / "results" / "study" / f"ws{window}" / f"{model[0]}_{mode}_{stamp}"
         for building in buildings:
             (folder / f"building_{building}").mkdir(parents=True)
@@ -37,7 +37,7 @@ def study(project, monkeypatch):  # noqa: F811
                 {"overall_f1": 0.5, "overall_range_f_score": 0.625, "total_llm_calls": 10, "total_errors": failed, "total_processing_time": 10 * seconds}))
         folder.mkdir(parents=True, exist_ok=True)
         (folder / "experiment_config.json").write_text(json.dumps(
-            {"model": model, "window_size": window, "thinking_mode": mode, "buildings_selected": total, "timestamp": stamp}))
+            {"model": model, "window_size": window, "thinking_mode": mode, "buildings_selected": total, "timestamp": stamp, **config}))
         if len(buildings) == total if finished is None else finished:
             (folder / "experiment_summary.json").write_text("{}")
         return folder
@@ -67,6 +67,7 @@ def test_plan_shows_what_is_finished_running_and_waiting(study):
 
 def test_runs_with_other_buildings_or_folders_are_not_part_of_the_plan(study):
     study("a:1", 24, [1], total=1)
+    study("b:1", 24, [1, 18], prompt_profile="meter_indices_v1")
     assert {cell.state for cell in dashboard.Reader().read().plan.cells} == {"waiting"}
 
 

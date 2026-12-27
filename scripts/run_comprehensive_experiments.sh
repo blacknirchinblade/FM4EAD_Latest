@@ -411,7 +411,7 @@ main() {
     mkdir -p "$LOG_DIR"
     ui_title "LLM experiments"
     ui_field "Experiments" "${experiments[*]}"
-    ui_field "Results" "$OUTPUT_BASE/ (experiment 6: results/meter_indices_v1_explanations/)"
+    ui_field "Results" "$OUTPUT_BASE/ (experiment 6: results/meter_indices_v2_types_time/)"
     ui_field "Log" "$MAIN_LOG"
 
     # Run selected experiments
@@ -428,7 +428,7 @@ main() {
 
     echo
     local locations="Results: $PROJECT_ROOT/$OUTPUT_BASE
-Experiment 6: $PROJECT_ROOT/results/meter_indices_v1_explanations
+Experiment 6: $PROJECT_ROOT/results/meter_indices_v2_types_time
 Log: $PROJECT_ROOT/$MAIN_LOG"
     if (( ${#FAILED_RUNS[@]} )); then
         send_alert "Experiments ended: ${#FAILED_RUNS[@]} runs did not finish" \
