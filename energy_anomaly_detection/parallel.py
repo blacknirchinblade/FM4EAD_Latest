@@ -23,6 +23,7 @@ from energy_anomaly_detection.gpus import Gpu, GpuServer, _model_folder
 MOST = 8  # More answers at once bring little, because they share the speed of one GPU
 THINKING_CONTEXT = 65536  # For each answer at first; an answer that needs more is asked again alone with the largest one
 STEP = 8192
+NOT_ON_GPU = 4  # Exit code of a run whose model does not fit; trying again would end the same way
 
 
 def partly_on_cpu(log: str) -> bool:
@@ -31,7 +32,8 @@ def partly_on_cpu(log: str) -> bool:
     Ollama can report such a model as completely on the GPU, so its own numbers are not enough.
     """
     layers = re.findall(r"offloaded (\d+)/(\d+) layers to GPU", log)
-    return "need to reduce device memory" in log or any(loaded != total for loaded, total in layers)
+    too_large = "need to reduce device memory" in log or "cannot meet free memory targets on all devices" in log
+    return too_large or any(loaded != total for loaded, total in layers)
 
 
 def parse_parallel(value: str) -> int | str:
@@ -60,6 +62,7 @@ class RunServer(GpuServer):
         self.output = tempfile.TemporaryFile()  # Disappears by itself with the program
         self.model, self.context = model, context
         self.restarts, self.renewing = 0, threading.Lock()
+        self.checked = 0  # How much of the log ``still_on_gpu`` has read
         self.environment.update(OLLAMA_NUM_PARALLEL=str(answers), OLLAMA_CONTEXT_LENGTH=str(context))
 
     def holds(self, model: str, context: int) -> bool:
@@ -76,6 +79,19 @@ class RunServer(GpuServer):
             return not partly_on_cpu(log.decode(errors="replace"))
         except (requests.RequestException, ValueError, KeyError):
             return False
+
+    def still_on_gpu(self) -> bool:
+        """Tell if the model stayed in GPU memory. Ollama loads it again after a crash, maybe with less room than before."""
+        size = os.fstat(self.output.fileno()).st_size
+        start = max(self.checked - 500, 0)  # The last line may have been incomplete
+        if partly_on_cpu(os.pread(self.output.fileno(), size - start, start).decode(errors="replace")):
+            return False
+        self.checked = size
+        try:
+            loaded = requests.get(f"http://127.0.0.1:{self.port}/api/ps", timeout=30).json()["models"]
+            return all(entry["size_vram"] >= entry["size"] for entry in loaded)
+        except (requests.RequestException, ValueError, KeyError):
+            return True  # A stopped server is noticed elsewhere
 
     def renewed(self, seen: int, silent: bool) -> bool:
         """Tell if the server was restarted since ``seen`` restarts. A silent one is restarted now, once for all windows."""
@@ -121,3 +137,12 @@ def fit(model: str, context: int, most: int = MOST, least: int = 2) -> Fit | Non
             raise
         server.stop()
     return None
+
+
+def fit_alone(model: str, context: int, smallest: int) -> Fit | None:
+    """Start a server for one answer at a time, with a shorter context if needed but never below ``smallest``."""
+    while True:
+        fitted = fit(model, context, most=1, least=1)
+        if fitted or context <= smallest:
+            return fitted
+        context = max(context // 2, smallest)

@@ -100,19 +100,12 @@ def test_other_errors_do_not_restart_the_server(ollama, monkeypatch):
     assert not thinking_model(ollama).generate_response("p")["success"] and ollama.restarts == 0
 
 
-@pytest.mark.parametrize("thinking, started", [("on", [1]), ("off", [])])
-def test_thinking_one_window_at_a_time_has_its_own_server(local, servers, thinking, started):  # noqa: F811
+@pytest.mark.parametrize("thinking, started", [("on", [1]), ("off", [1])])
+def test_one_window_at_a_time_has_its_own_server(local, servers, thinking, started):  # noqa: F811
     _, run, tmp_path = local
     model = Local(thinking)
     run(model, "--thinking", thinking, "--parallel-windows", "1")
     config = json.loads((only_folder(tmp_path / "out") / "experiment_config.json").read_text())
     assert servers.started == started and config["parallel_windows_used"] == 1
-    if started:
-        assert model.base_url == "http://127.0.0.1:9001/api/generate" and config["answer_context"] == 262144
-
-
-def test_a_model_too_large_for_the_gpu_keeps_the_normal_server(local, servers):  # noqa: F811
-    servers.fits = 0
-    model = Local("on")
-    local[1](model, "--thinking", "on", "--parallel-windows", "auto")
-    assert model.base_url == "http://127.0.0.1:1/api/generate" and model.calls and not servers.running
+    assert model.base_url == "http://127.0.0.1:9001/api/generate"
+    assert config["answer_context"] == (262144 if thinking == "on" else 8192)

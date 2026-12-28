@@ -31,6 +31,7 @@ Examples
   OUTPUT_ROOT=results/trial run_all_buildings.sh    Another results folder
 
 A window size that crashes is started again, up to 3 attempts in total.
+Models run only on the GPU. One that does not fit completely is skipped.
 Run the same command again to continue after an interruption.
 For every runner option: ./start.sh experiment run -- --help
 HELP
@@ -66,6 +67,7 @@ ui_field "Results" "${OUTPUT_ROOT}/"
 ATTEMPTS=3
 [[ "$OUTPUT_ROOT" == /* ]] && RESTART_LOG="$OUTPUT_ROOT/restarts.log" || RESTART_LOG="$PROJECT_ROOT/$OUTPUT_ROOT/restarts.log"
 restarts=0
+too_large=0
 failed=()
 for i in "${!WINDOWS[@]}"; do
     window="${WINDOWS[$i]}"
@@ -78,12 +80,12 @@ for i in "${!WINDOWS[@]}"; do
     [[ -z "$MAX_BUILDINGS" ]] || command+=(--max-buildings "$MAX_BUILDINGS")
     [[ -z "$BUILDINGS" ]] || command+=(--buildings "$BUILDINGS")
     # A random crash must not skip a window size; --resume keeps the finished buildings.
-    # Ctrl+C (130) and wrong options (2) are not tried again.
+    # Ctrl+C (130), wrong options (2) and a model too large for the GPU (4) are not tried again.
     for (( attempt = 1; ; attempt++ )); do
         code=0
         RUN_POSITION="${RUN_POSITION:+$RUN_POSITION, }window size $((i + 1)) of ${#WINDOWS[@]}" "${command[@]}" || code=$?
         export ENERGY_CPU_TESTED=1  # The first window size tested the CPU for all of them
-        (( code != 0 && code != 130 && code != 2 && attempt < ATTEMPTS )) || break
+        (( code != 0 && code != 130 && code != 2 && code != 4 && attempt < ATTEMPTS )) || break
         restarts=$((restarts + 1))
         if [[ -t 0 && -t 1 ]]; then  # A crash can leave the terminal in full-screen mode
             stty sane || true
@@ -100,7 +102,12 @@ for i in "${!WINDOWS[@]}"; do
     fi
     if (( code != 0 )); then
         failed+=("${window}h")
-        send_alert "${MODEL}: ${window}h did not finish" "Run the same command again to continue." \
+        reason="Run the same command again to continue."
+        if (( code == 4 )); then
+            too_large=$((too_large + 1))
+            reason="The model does not fit completely on the GPU, so it was skipped."
+        fi
+        send_alert "${MODEL}: ${window}h did not finish" "$reason" \
             --results "$OUTPUT_ROOT" --model "$MODEL"
     fi
 done
@@ -109,6 +116,10 @@ echo
 if (( restarts )); then
     ui_note "Automatic restarts: ${restarts}, listed in ${RESTART_LOG}"
     ui_note "If the errors differ each time, check the CPU and memory of this computer."
+fi
+if (( ${#failed[@]} && too_large == ${#failed[@]} )); then
+    ui_fail "${MODEL}: ${failed[*]} skipped, because the model does not fit completely on the GPU."
+    exit 1
 fi
 if (( ${#failed[@]} )); then
     ui_fail "${MODEL}: ${failed[*]} did not finish. Run the same command again to continue."

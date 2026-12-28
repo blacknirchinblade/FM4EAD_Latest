@@ -63,6 +63,7 @@ def test_all_buildings_script_runs_three_windows_in_both_modes(sandbox):
     (245, 2, 3, 0),  # A native crash, twice
     (1, 9, 3, 1),    # A lasting problem: give up after three attempts
     (2, 9, 1, 1),    # Wrong options
+    (4, 9, 1, 1),    # The model does not fit on the GPU
     (130, 9, 1, 130),  # Ctrl+C
 ])
 def test_a_crashed_window_size_is_started_again(sandbox, tmp_path, code, failures, expected_calls, expected_code):

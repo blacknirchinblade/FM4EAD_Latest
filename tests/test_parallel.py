@@ -39,7 +39,7 @@ def test_context_has_room_for_the_prompt_and_the_longest_answer(hours, tokens, c
 @pytest.fixture
 def servers(monkeypatch):
     """Servers that only record how they were started; ``fits`` answers at once fit on the GPU."""
-    state = SimpleNamespace(fits=5, started=[], running=set(), broken=False)
+    state = SimpleNamespace(fits=5, room=10**9, contexts=[], stays=True, started=[], running=set(), broken=False)
 
     class Server:
         def __init__(self, model, answers, context):
@@ -55,7 +55,11 @@ def servers(monkeypatch):
         def holds(self, model, context):
             if state.broken:
                 raise KeyboardInterrupt
-            return self.answers <= state.fits
+            state.contexts.append(context)
+            return self.answers <= state.fits and context <= state.room
+
+        def still_on_gpu(self):
+            return state.stays
 
         def stop(self):
             state.running.discard(self.answers)
@@ -98,6 +102,7 @@ def test_a_model_partly_on_the_cpu_does_not_fit(monkeypatch, vram, held):
     ("offloaded 49/49 layers to GPU\noffloaded 5/5 layers to GPU", True),
     ("offloaded 1/49 layers to GPU\noffloaded 5/5 layers to GPU", False),
     ("cannot meet free memory target of 1024 MiB, need to reduce device memory by 1972 MiB\noffloaded 25/25 layers to GPU", False),
+    ("cannot meet free memory targets on all devices, need to use 900 MiB less in total\noffloaded 25/25 layers to GPU", False),
     ("", True)])
 def test_the_log_shows_a_model_that_ollama_wrongly_reports_on_the_gpu(monkeypatch, log, held):
     monkeypatch.setattr(parallel.requests, "post", lambda *a, **k: SimpleNamespace(ok=True))

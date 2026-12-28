@@ -2220,20 +2220,28 @@ def run_thinking_modes(model_name: str, cli_args: List[str]) -> int:
     if len(modes) == 1:
         console.print(f"{model_name} supports only thinking {modes[0]}, so it runs once.")
 
-    failed = []
+    failed = {}
     for number, mode in enumerate(modes, 1):
         console.print()
         console.rule(f"[bold]Run {number} of {len(modes)}: thinking {mode}[/bold]", align="left", style="dim")
         # The last --thinking value wins, so this overrides "both" for the child run.
         command = [sys.executable, str(Path(__file__).resolve()), *cli_args, '--thinking', mode]
-        if cpu_guard.run_watched(command) != 0:
-            failed.append(mode)
+        if code := cpu_guard.run_watched(command):
+            failed[mode] = code
     if failed:
         console.print(f"[red]Failed thinking modes: {', '.join(failed)}[/red]")
+    if failed and set(failed.values()) == {parallel.NOT_ON_GPU}:
+        return parallel.NOT_ON_GPU
     return 1 if failed else 0
 
 
 run_server: Optional[parallel.RunServer] = None  # Of this run only, for several windows at the same time
+
+
+def context_without_thinking(args: argparse.Namespace, model: OllamaModel, window_size: int, supported: int) -> int:
+    if args.prompt_profile in METER_PROFILES:
+        return min(supported, parallel.answer_context(window_size, model.calculate_dynamic_max_tokens(window_size)))
+    return min(supported, SMALLEST_CONTEXT)  # Prompts with features can be long
 
 
 def fit_parallel(args: argparse.Namespace, model: OllamaModel, window_size: int, console: Console) -> Optional[parallel.Fit]:
@@ -2244,14 +2252,12 @@ def fit_parallel(args: argparse.Namespace, model: OllamaModel, window_size: int,
     supported = model_context(args.model, model.base_url)
     if args.thinking != 'off':
         context = min(supported, parallel.THINKING_CONTEXT)
-    elif args.prompt_profile in METER_PROFILES:
-        context = min(supported, parallel.answer_context(window_size, model.calculate_dynamic_max_tokens(window_size)))
     else:
-        context = min(supported, SMALLEST_CONTEXT)  # Prompts with features can be long
+        context = context_without_thinking(args, model, window_size, supported)
     with console.status("Finding how many windows fit on the GPU at the same time"):
         fitted = parallel.fit(args.model, context, most)
     if not fitted:
-        console.print("[yellow]Only one answer at a time fits on the GPU.[/yellow]")
+        console.print("[yellow]Several answers at a time do not fit on the GPU, so one is tried.[/yellow]")
         return None
     use_run_server(fitted, model, more_room_later=context < supported)
     console.print(f"[green]✓[/green] {fitted.answers} windows at the same time, each with a context of {context:,} tokens")
@@ -2265,17 +2271,24 @@ def use_run_server(fitted: parallel.Fit, model: OllamaModel, more_room_later: bo
     model.use_server(get_ollama_base_url(), fitted.context, more_room_later, fitted.server)
 
 
-def think_on_own_server(args: argparse.Namespace, model: OllamaModel, console: Console) -> None:
-    """Let one answer at a time use a server of this run too, because Ollama can get stuck with thinking models.
+def answer_alone(args: argparse.Namespace, model: OllamaModel, window_size: int, console: Console) -> parallel.Fit:
+    """Let one answer at a time use a server of this run, or end the run when the model is too large for the GPU.
 
-    Only a server of this run may be restarted. A model that needs several GPUs or the CPU keeps the normal server.
+    The normal server would move a part of the model to the CPU. It can also get stuck with thinking models,
+    and only a server of this run may be restarted.
     """
-    with console.status("Starting an Ollama server for this run"):
-        fitted = parallel.fit(args.model, model.context_length, most=1, least=1)
-    if fitted:
-        use_run_server(fitted, model, more_room_later=False)
+    if model.thinking != 'off':
+        context = model.context_length
     else:
-        console.print("[yellow]The model does not fit on the GPU alone, so it uses the normal Ollama server.[/yellow]")
+        context = context_without_thinking(args, model, window_size, model_context(args.model, model.base_url))
+    with console.status("Starting an Ollama server for this run"):
+        fitted = parallel.fit_alone(args.model, context, SMALLEST_CONTEXT)
+    if not fitted:
+        console.print(f"[red]✗ {args.model} does not fit completely on the GPU, so it is skipped.[/red] "
+                      "Models never run on the CPU. If another program uses the GPU, free it and start again.")
+        sys.exit(parallel.NOT_ON_GPU)
+    use_run_server(fitted, model, more_room_later=False)
+    return fitted
 
 
 def redo_with_more_room() -> int:
@@ -2718,9 +2731,9 @@ def main():
     if args.provider == 'ollama':
         fitted = None if redo else fit_parallel(args, model, window_size, console)
         args.parallel_windows = fitted.answers if fitted else 1
-        if not fitted and isinstance(model, OllamaModel) and model.thinking != 'off':
-            think_on_own_server(args, model, console)
-        context = fitted.context if fitted else getattr(model, 'context_length', None) if args.thinking == 'on' else None
+        if not fitted and isinstance(model, OllamaModel):
+            fitted = answer_alone(args, model, window_size, console)
+        context = fitted.context if fitted else None
         # Windows asked again are described by their own entry
         (rounds[-1] if redo else config).update(parallel_windows_used=args.parallel_windows, answer_context=context)
         if not redo:  # A redo is saved with its first finished building
@@ -2820,6 +2833,13 @@ def main():
                 screen.stop()
                 logger.error(f"Ollama stopped during building {building_id}. Run the same command with --resume to continue.")
                 sys.exit(1)
+
+            if run_server and not run_server.still_on_gpu():
+                if building_log.total_errors:
+                    set_aside_unfinished_building(work_dir, building_id)
+                screen.stop()
+                logger.error("A part of the model moved to the CPU, so the run stops. Run the same command with --resume to continue.")
+                sys.exit(1)  # Started again, it finds out how much fits now
 
             if redo:
                 time_left.finished += len(failed)
