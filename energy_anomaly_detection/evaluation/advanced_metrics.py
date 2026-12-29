@@ -9,6 +9,7 @@ specifically designed for time series anomaly detection:
 2. AUC-ROC (Area Under ROC Curve)
 3. VUS-PR (Volume Under Surface for PR)
 4. VUS-ROC (Volume Under Surface for ROC)
+   Range-AUC-PR and Range-AUC-ROC are the same with one tolerance
 5. Range-based F-score (considers contiguous anomaly segments)
 6. Windowed F-score (F1 computed per window then averaged)
 
@@ -28,7 +29,8 @@ from sklearn.metrics import (
     f1_score,
     precision_score,
     recall_score,
-    accuracy_score
+    accuracy_score,
+    matthews_corrcoef
 )
 import logging
 
@@ -36,7 +38,11 @@ import logging
 logger = logging.getLogger(__name__)
 
 # Raise this when a metric definition changes, so one experiment never mixes definitions
-METRICS_VERSION = 2
+METRICS_VERSION = 3
+TOLERANCE_HOURS = 24  # The daily rhythm of a building, as TSB-AD uses the period of a series
+
+# Scores of a building beside those that were there from the start
+EXTRA_SCORES = ('range_auc_pr', 'range_auc_roc', 'event_recall', 'event_f1', 'affiliation_f1', 'mcc')
 
 
 def compute_auc_pr(y_true: Sequence[int], y_pred: Sequence[int]) -> float:
@@ -195,21 +201,17 @@ def _compute_range_point(
     return tpr, fpr, TP / predicted
 
 
-def _compute_vus(y_true: np.ndarray, y_pred: np.ndarray, window_size: Optional[int]) -> Tuple[float, float]:
+def _compute_range_areas(y_true: np.ndarray, y_pred: np.ndarray, windows: Sequence[int]) -> Tuple[float, float]:
     """
-    Return (VUS-ROC, VUS-PR) for binary predictions.
+    Return the (ROC, PR) areas for binary predictions, averaged over tolerance ``windows``.
 
     Binary predictions have two thresholds: the predicted hours, then every hour.
-    Each window's curve passes through both points, and the areas are averaged
-    over windows 0 to window_size.
+    Each window's curve passes through both points.
     """
     ranges = _range_convers(y_true)
-    if window_size is None:
-        window_size = max(2, len(y_true) // 10)
-
     everything = np.ones(len(y_true), dtype=int)
     roc_areas, pr_areas = [], []
-    for window in range(window_size + 1):
+    for window in windows:
         labels_extended = _extend_positive_range(y_true, window)
         segments = _merge_tolerance_segments(ranges, window)
         tpr, fpr, precision = _compute_range_point(y_true, labels_extended, y_pred, segments)
@@ -217,6 +219,18 @@ def _compute_vus(y_true: np.ndarray, y_pred: np.ndarray, window_size: Optional[i
         roc_areas.append(np.trapezoid([0, tpr, tpr_all, 1], [0, fpr, fpr_all, 1]))
         pr_areas.append(tpr * precision + (tpr_all - tpr) * precision_all)
     return float(np.mean(roc_areas)), float(np.mean(pr_areas))
+
+
+def _compute_vus(y_true: np.ndarray, y_pred: np.ndarray, window_size: Optional[int]) -> Tuple[float, float]:
+    """
+    Return (VUS-ROC, VUS-PR), averaged over windows 0 to window_size.
+
+    The largest window is a day, or a tenth of a series shorter than ten days. Without the
+    limit, a year would tolerate errors of weeks, and predicting nothing would score well.
+    """
+    if window_size is None:
+        window_size = min(TOLERANCE_HOURS, max(2, len(y_true) // 10))
+    return _compute_range_areas(y_true, y_pred, range(window_size + 1))
 
 
 def compute_vus_pr(y_true: Sequence[int], y_pred: Sequence[int], window_size: Optional[int] = None) -> float:
@@ -233,7 +247,7 @@ def compute_vus_pr(y_true: Sequence[int], y_pred: Sequence[int], window_size: Op
     Args:
         y_true: Ground truth labels (0 or 1)
         y_pred: Predicted labels (0 or 1)
-        window_size: Maximum window for label extension (default: len/10, min 2)
+        window_size: Maximum window for label extension (default: a day, at most len/10, min 2)
         
     Returns:
         VUS-PR score (0 to 1)
@@ -273,7 +287,7 @@ def compute_vus_roc(y_true: Sequence[int], y_pred: Sequence[int], window_size: O
     Args:
         y_true: Ground truth labels (0 or 1)
         y_pred: Predicted labels (0 or 1)
-        window_size: Maximum window for label extension (default: len/10, min 2)
+        window_size: Maximum window for label extension (default: a day, at most len/10, min 2)
         
     Returns:
         VUS-ROC score (0 to 1)
@@ -297,6 +311,64 @@ def compute_vus_roc(y_true: Sequence[int], y_pred: Sequence[int], window_size: O
     except Exception as e:
         logger.warning(f"Error computing VUS-ROC: {e}")
         return 0.5
+
+
+
+def compute_affiliation(y_true: Sequence[int], y_pred: Sequence[int]) -> Tuple[float, float]:
+    """
+    Return affiliation (precision, recall): how close predictions and anomalies are, against chance.
+
+    Every anomaly owns the hours that are nearest to it. A distance scores the share of these
+    hours that are farther away, so a random hour gets about 0.5. Precision is NaN without predictions.
+
+    Reference: Huet et al., "Local Evaluation of Time Series Anomaly Detection Algorithms" (KDD 2022)
+    """
+    events = [(start, end + 1) for start, end in _find_ranges(np.asarray(y_true))]
+    # Every distance is linear within a quarter of an hour, so its middle gives the exact mean
+    middles = (np.arange(4 * len(y_true)) + 0.5) / 4
+    predicted = np.repeat(np.asarray(y_pred) == 1, 4)
+    borders = [0, *((end + start) / 2 for (_, end), (start, _) in zip(events, events[1:])), len(y_true)]
+    precisions, recalls = [], []
+    for (start, end), first, last in zip(events, borders, borders[1:]):
+        zone, size = slice(int(first * 4), int(last * 4)), last - first
+        near = middles[zone][predicted[zone]]
+        if not len(near):
+            recalls.append(0.0)
+            continue
+        distance = np.maximum(np.maximum(start - near, near - end), 0)
+        closer = np.minimum(distance, start - first) + np.minimum(distance, last - end) + (end - start)
+        precisions.append(np.where(distance > 0, 1 - closer / size, 1.0).mean())
+        hours = middles[4 * start:4 * end]
+        after = np.searchsorted(near, hours)
+        # The quarter ends an eighth of an hour from its middle
+        distance = np.minimum(np.abs(hours - near[np.maximum(after - 1, 0)]), np.abs(near[np.minimum(after, len(near) - 1)] - hours)) - 0.125
+        distance = np.maximum(distance, 0)
+        closer = np.minimum(hours + distance, last) - np.maximum(hours - distance, first)
+        recalls.append((1 - closer / size).mean())
+    return float(np.mean(precisions)) if precisions else np.nan, float(np.mean(recalls)) if recalls else np.nan
+
+
+def compute_extra_scores(y_true: Sequence[int], y_pred: Sequence[int]) -> Dict[str, float]:
+    """Return the scores named in EXTRA_SCORES. All are 0 without anomalies, where none of them is defined."""
+    y_true, y_pred = np.asarray(y_true, dtype=int), np.asarray(y_pred, dtype=int)
+    if not y_true.any():
+        return dict.fromkeys(EXTRA_SCORES, 0.0)
+
+    def f1(precision: float, recall: float) -> float:
+        return 2 * precision * recall / (precision + recall) if precision + recall > 0 else 0.0
+
+    window = min(TOLERANCE_HOURS, max(2, len(y_true) // 10))
+    range_auc_roc, range_auc_pr = _compute_range_areas(y_true, y_pred, [window])
+    events = _find_ranges(y_true)
+    event_recall = sum(bool(y_pred[start:end + 1].any()) for start, end in events) / len(events)
+    return {
+        'range_auc_pr': range_auc_pr,
+        'range_auc_roc': range_auc_roc,
+        'event_recall': event_recall,
+        'event_f1': f1(precision_score(y_true, y_pred, zero_division=0), event_recall),
+        'affiliation_f1': f1(*compute_affiliation(y_true, y_pred)) if y_pred.any() else 0.0,
+        'mcc': float(matthews_corrcoef(y_true, y_pred)),
+    }
 
 
 def compute_range_f_score(

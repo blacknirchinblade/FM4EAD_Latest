@@ -158,6 +158,12 @@ class BuildingLog:
     overall_range_precision: float = 0.0
     overall_range_recall: float = 0.0
     overall_range_f_score: float = 0.0
+    overall_range_auc_pr: float = 0.0
+    overall_range_auc_roc: float = 0.0
+    overall_event_recall: float = 0.0
+    overall_event_f1: float = 0.0
+    overall_affiliation_f1: float = 0.0
+    overall_mcc: float = 0.0
     
     # Advanced metrics - LLM-PROCESSED ONLY (fair comparison, excludes skipped windows)
     llm_processed_auc_pr: float = 0.0
@@ -167,6 +173,12 @@ class BuildingLog:
     llm_processed_range_precision: float = 0.0
     llm_processed_range_recall: float = 0.0
     llm_processed_range_f_score: float = 0.0
+    llm_processed_range_auc_pr: float = 0.0
+    llm_processed_range_auc_roc: float = 0.0
+    llm_processed_event_recall: float = 0.0
+    llm_processed_event_f1: float = 0.0
+    llm_processed_affiliation_f1: float = 0.0
+    llm_processed_mcc: float = 0.0
     
     # Per-window average metrics
     avg_windowed_f1: float = 0.0

@@ -1097,7 +1097,7 @@ def resume_run() -> int:
         if run.running:
             reason = "running now"
         elif run.config.get("metrics_version") != METRICS_VERSION:
-            reason = "older metric definitions, start a new run"
+            reason = "older metric definitions; run ./start.sh evaluate first"
         folder = short_path(run.folder)
         choices.append(Choice(run.label, run, disabled=reason, description=f"Saved in {folder}"))
     if failed := redoable_runs(runs):

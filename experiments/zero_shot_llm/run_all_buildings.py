@@ -103,8 +103,9 @@ from energy_anomaly_detection import about
 from energy_anomaly_detection.utils import cpu_guard, notify
 from energy_anomaly_detection.utils.run_screen import RunScreen
 from energy_anomaly_detection.utils.time_left import TimeLeft, anomalous_windows, normal_sample_size
+from energy_anomaly_detection.evaluation import recalculate
 from energy_anomaly_detection.evaluation.advanced_metrics import (
-    METRICS_VERSION, compute_auc_pr, compute_auc_roc, compute_vus_pr, compute_vus_roc,
+    EXTRA_SCORES, METRICS_VERSION, compute_extra_scores, compute_auc_pr, compute_auc_roc, compute_vus_pr, compute_vus_roc,
     compute_range_f_score, compute_all_advanced_metrics, compute_avg_windowed_f1
 )
 # Import temperature configuration
@@ -137,7 +138,8 @@ EVALUATION_METRIC_FIELDS = {
     'avg_window_precision', 'avg_window_recall', 'avg_window_accuracy',
     'false_alarm_rate', 'estimated_precision', 'estimated_f1',
     'specificity', 'false_positive_rate', 'false_negative_rate',
-    'roc_auc', 'avg_precision'
+    'roc_auc', 'avg_precision',
+    *(f'{prefix}{name}' for prefix in ('', 'overall_', 'llm_processed_') for name in EXTRA_SCORES),
 }
 
 
@@ -1570,6 +1572,9 @@ def process_building(building_id: int, building_data: pd.DataFrame,
             building_log.overall_range_recall = 0.0
             building_log.overall_range_f_score = 0.0
         
+        for name, value in compute_extra_scores(all_true_labels, all_predictions).items():
+            setattr(building_log, f'overall_{name}', value)
+
         # Compute windowed F1 averages
         window_results = [
             {
@@ -1634,6 +1639,8 @@ def process_building(building_id: int, building_data: pd.DataFrame,
                 building_log.llm_processed_range_precision = 0.0
                 building_log.llm_processed_range_recall = 0.0
                 building_log.llm_processed_range_f_score = 0.0
+            for name, value in compute_extra_scores(llm_true_labels, llm_predictions).items():
+                setattr(building_log, f'llm_processed_{name}', value)
         
         # Calculate per-window average metrics (processed only)
         if processed_window_f1s:
@@ -1730,6 +1737,7 @@ def export_building_metrics_csv(building_results: List[BuildingLog], output_path
             'range_precision': format_metric_value(bldg.overall_range_precision, 'range_precision'),
             'range_recall': format_metric_value(bldg.overall_range_recall, 'range_recall'),
             'range_f_score': format_metric_value(bldg.overall_range_f_score, 'range_f_score'),
+            **{name: format_metric_value(getattr(bldg, f'overall_{name}'), name) for name in EXTRA_SCORES},
             # LLM-processed advanced metrics (FAIR COMPARISON - excludes skipped windows)
             'llm_processed_auc_pr': format_metric_value(bldg.llm_processed_auc_pr, 'llm_processed_auc_pr'),
             'llm_processed_auc_roc': format_metric_value(bldg.llm_processed_auc_roc, 'llm_processed_auc_roc'),
@@ -1738,6 +1746,7 @@ def export_building_metrics_csv(building_results: List[BuildingLog], output_path
             'llm_processed_range_precision': format_metric_value(bldg.llm_processed_range_precision, 'llm_processed_range_precision'),
             'llm_processed_range_recall': format_metric_value(bldg.llm_processed_range_recall, 'llm_processed_range_recall'),
             'llm_processed_range_f_score': format_metric_value(bldg.llm_processed_range_f_score, 'llm_processed_range_f_score'),
+            **{f'llm_processed_{name}': format_metric_value(getattr(bldg, f'llm_processed_{name}'), f'llm_processed_{name}') for name in EXTRA_SCORES},
             # Windowed F1 averages (4 decimal precision)
             'avg_windowed_f1': format_metric_value(bldg.avg_windowed_f1, 'avg_windowed_f1'),
             'avg_windowed_f1_weighted': format_metric_value(bldg.avg_windowed_f1_weighted, 'avg_windowed_f1_weighted'),
@@ -1771,6 +1780,18 @@ def export_building_metrics_csv(building_results: List[BuildingLog], output_path
             writer.writerows(rows)
     
     return csv_path
+
+
+def statistics_of(scores: List[float]) -> Dict[str, float]:
+    return {'mean': np.mean(scores), 'std': np.std(scores), 'min': np.min(scores), 'max': np.max(scores)}
+
+
+def f1_over_buildings(buildings: List[BuildingLog]) -> Dict[str, Any]:
+    """Return the F1 of all hours together, and how far the mean F1 may move with other buildings (95%, bootstrap)."""
+    found, wrong, missed = (sum(getattr(b, name) for b in buildings) for name in ('true_positives', 'false_positives', 'false_negatives'))
+    scores = np.array([b.overall_f1 for b in buildings])
+    means = np.random.default_rng(42).choice(scores, (2000, len(scores))).mean(axis=1)
+    return {'pooled': 2 * found / max(2 * found + wrong + missed, 1), 'mean_ci95': np.percentile(means, [2.5, 97.5]).tolist()}
 
 
 def export_experiment_summary_json(building_results: List[BuildingLog], output_path: Path, 
@@ -1818,7 +1839,8 @@ def export_experiment_summary_json(building_results: List[BuildingLog], output_p
                 'max': np.max(f1_scores),
                 'median': np.median(f1_scores),
                 'q25': np.percentile(f1_scores, 25),
-                'q75': np.percentile(f1_scores, 75)
+                'q75': np.percentile(f1_scores, 75),
+                **f1_over_buildings(successful)
             },
             'precision_statistics': {
                 'mean': np.mean(precision_scores),
@@ -1870,6 +1892,7 @@ def export_experiment_summary_json(building_results: List[BuildingLog], output_p
                 'min': np.min(range_f_scores),
                 'max': np.max(range_f_scores)
             },
+            **{f'{name}_statistics': statistics_of([getattr(b, f'overall_{name}') for b in successful]) for name in EXTRA_SCORES},
             # Windowed F1 statistics
             'windowed_f1_statistics': {
                 'mean': np.mean(windowed_f1_scores) if windowed_f1_scores else 0.0,
@@ -2154,6 +2177,8 @@ def find_resumable_experiment(output_dir: Path, config: Dict[str, Any]) -> Optio
             saved_filter.get(key) == config['temporal_filter'][key]
             for key in ('last_months', 'last_percent')
         )
+        if saved.get('metrics_version') in recalculate.UPDATABLE:  # Its scores are updated before the run goes on
+            saved['metrics_version'] = METRICS_VERSION
         if same_filter and all(key in saved and saved[key] == config[key] for key in RESUME_KEYS):
             matches.append((saved.get('timestamp', ''), config_path.parent))
     return max(matches)[1] if matches else None
@@ -2575,6 +2600,9 @@ def main():
     run_lock.truncate(0)
     run_lock.write(str(os.getpid()))
     run_lock.flush()
+    if resumed_config and resumed_config['metrics_version'] in recalculate.UPDATABLE:
+        with console.status("Updating the scores of the finished buildings"):
+            recalculate.update_experiment(experiment_dir)
     # Setup logging
     logger = setup_logging(experiment_name, experiment_dir, console, args.verbose)
     
@@ -2899,7 +2927,8 @@ def main():
     results.add_column("Mean over buildings")
     results.add_column("Score", justify="right")
     if successful:
-        for label, metric in (("F1", 'f1'), ("Precision", 'precision'), ("Recall", 'recall'), ("Range F1", 'range_f_score')):
+        for label, metric in (("F1", 'f1'), ("Precision", 'precision'), ("Recall", 'recall'), ("Range F1", 'range_f_score'),
+                              ("Range AUC-PR", 'range_auc_pr'), ("VUS-PR", 'vus_pr')):
             results.add_row(
                 label,
                 f"{np.mean([getattr(b, f'overall_{metric}') for b in successful]):.4f}",
