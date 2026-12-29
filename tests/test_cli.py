@@ -36,7 +36,7 @@ def test_evaluate_command_routes_to_metric_script(monkeypatch):
     monkeypatch.setattr(cli, "_run", lambda command, **kwargs: observed.extend(command) or 0)
 
     assert cli.main(["evaluate", "--", "--help"]) == 0
-    assert observed[1].endswith("recalculate_vus_metrics.py")
+    assert observed[1].endswith("recalculate_metrics.py")
     assert observed[-1] == "--help"
 
 

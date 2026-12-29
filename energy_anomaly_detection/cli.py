@@ -30,7 +30,7 @@ COMMANDS = {
     "experiment ablation": EXPERIMENTS / "run_ablation_study.py",
     "experiment single": EXPERIMENTS / "run_single_building.py",
     "experiment validate": EXPERIMENTS / "validate_setup.py",
-    "evaluate": PROJECT_ROOT / "scripts" / "recalculate_vus_metrics.py",
+    "evaluate": PROJECT_ROOT / "scripts" / "recalculate_metrics.py",
     "data validate": PROJECT_ROOT / "scripts" / "dataset" / "validate_data.py",
     "data build": PROJECT_ROOT / "scripts" / "dataset" / "build_dataset.py",
     "data split": PROJECT_ROOT / "scripts" / "dataset" / "split_dataset.py",

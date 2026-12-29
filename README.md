@@ -202,7 +202,7 @@ closing the terminal stops an experiment. `./start.sh setup` offers to install i
 
 Experiments from the menu and `run_all_buildings.sh` answer several windows at the same time, as many as fit on the GPU with the whole model (`PARALLEL=1` for one at a time). `experiment run` does the same with `--parallel-windows auto`. A few answers can differ from a run with one window at a time, so use the same setting for every model that you compare. When the thinking of a model never ends, the same prompt is asked again with a temperature of 0.6 instead of 0.1; the temperature of each answer is saved. Models run only on the GPU: a model that does not fit completely, even with one window at a time, is skipped with a message, and the next model starts. After every building the program checks that the model is still on the GPU. A window whose thinking needs more room is asked again alone with the largest context that fits. With thinking on, Ollama can get stuck; if nothing arrives for 5 minutes, the program restarts its own Ollama server and asks the interrupted windows again. The settings used are saved in `experiment_config.json`. If a model needs a newer Ollama, it is updated first; `sudo` may ask for your password.
 
-The project uses zero-shot LLM inference and has no training workflow. `evaluate` runs the existing result-metric recalculation workflow.
+The project uses zero-shot LLM inference and has no training workflow. `evaluate` updates the scores of saved experiments to the metric definitions of today.
 Experiment runners display building/window progress where work has a known count. `--debug` prints dispatcher diagnostics and the exact subprocess command; runner output and logs remain visible in the terminal.
 The single-building runner keeps per-window parsing details and full model responses in its log files by default. Add `--verbose` after `--` to print those details in the terminal as well.
 
@@ -252,11 +252,26 @@ column, and mark skipped windows with `is_skipped`.
 
 ### Metric definitions
 
-AUC-PR is average precision. VUS-PR and VUS-ROC follow the TSB-AD benchmark for
-binary predictions. Results saved before metrics version 2 (see
-`metrics_version` in `experiment_config.json`) used precision times recall for
-AUC-PR and precision alone for VUS-PR, so compare those two only after
-recalculating them. F1, precision, recall and accuracy did not change.
+Every building is scored twice: over the whole year, where windows that were not asked
+count as correctly normal, and over the asked windows only (`llm_processed_...`).
+
+| Score | Meaning |
+| --- | --- |
+| `f1_score`, `precision`, `recall`, `mcc` | Hour by hour. MCC also counts the normal hours |
+| `range_f_score` | F1 of anomalous periods: half for finding a period, half for the overlap |
+| `event_recall`, `event_f1` | Share of anomalous periods with at least one flagged hour, and its F1 with the hourly precision |
+| `auc_pr`, `auc_roc` | Average precision and ROC area. A model answers yes or no, so the curve has one point |
+| `range_auc_pr`, `range_auc_roc` | The same for periods, with a tolerance of 24 hours |
+| `vus_pr`, `vus_roc` | Range AUC averaged over all tolerances from 0 to 24 hours |
+| `affiliation_f1` | How near flagged hours are to anomalies. Random hours already get about 0.5 or more |
+
+They follow the TSB-AD benchmark, except Range F1, which has no penalty for a period found
+in pieces. `experiment_summary.json` also has the F1 of all hours together (`pooled`) and a
+95% range of the mean F1 (`mean_ci95`).
+
+Before metrics version 3 (`metrics_version` in `experiment_config.json`), VUS used a
+tolerance of up to a tenth of the year, so its values were far too high. `./start.sh evaluate`
+updates saved experiments without asking a model; a run that is continued is updated by itself.
 
 ## Tests on GitHub
 
