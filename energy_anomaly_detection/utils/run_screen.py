@@ -21,12 +21,11 @@ from rich import box
 from rich.console import Console, Group
 from rich.live import Live
 from rich.panel import Panel
-from rich.progress_bar import ProgressBar
 from rich.table import Table
 from rich.text import Text
 
 from energy_anomaly_detection.utils import tmux
-from energy_anomaly_detection.utils.busy import wave
+from energy_anomaly_detection.utils.busy import Bar, dots
 from energy_anomaly_detection.utils.computer_usage import ComputerMonitor, count_lines
 from energy_anomaly_detection.utils.time_left import format_duration
 
@@ -45,7 +44,7 @@ def read_state(folder: Path) -> dict[str, Any]:
 
 def _bar(name: str, done: int, total: int, unit: str) -> tuple:
     done = min(done, total)
-    return (Text(name, "dim"), ProgressBar(total=max(total, 1), completed=done, complete_style="cyan", finished_style="green"),
+    return (Text(name, "dim"), Bar(done, total, finishes=True),
             Text(f"{done:,}/{total:,} {unit}", no_wrap=True))
 
 
@@ -119,7 +118,7 @@ def run_panel(state: dict[str, Any], title: str | None = None) -> Panel:
     heading = title or f"{state.get('model', '?')}, {state.get('window_size', '?')}h, thinking {state.get('thinking', '?')}"
     if state.get("gpu") is not None:
         heading = f"GPU {state['gpu']}: {heading}"
-    heading = f"{wave(now)} {heading}"
+    heading = f"{dots(now)} {heading}"
     return Panel(Group(bars, facts), title=Text(heading, "bold"), title_align="left", border_style="cyan",
                  subtitle=Text(state["position"], "dim") if state.get("position") else None, subtitle_align="right",
                  box=box.ROUNDED, padding=(0, 1))

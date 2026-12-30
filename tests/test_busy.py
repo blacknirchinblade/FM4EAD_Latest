@@ -40,8 +40,8 @@ def on_terminal(command, seconds=20, stop_after=None, **environment):
     return process.wait(5), written.decode(errors="replace")
 
 
-def waves(shown):
-    return set(re.findall(f"[{busy.WAVE}]{{5}}", shown))
+def turns(shown):
+    return set(re.findall(f"[{busy.DOTS}]", shown))
 
 
 def test_the_line_moves_and_shows_the_time_and_the_share():
@@ -53,9 +53,30 @@ def test_the_line_moves_and_shows_the_time_and_the_share():
         line.update("Testing [2]")
         line._started -= 75
         time.sleep(0.3)
-    assert len(waves(shown.getvalue())) >= 4
+    assert len(turns(shown.getvalue())) >= 4
     assert "Testing [1]" in shown.getvalue() and "Testing [2]" in shown.getvalue() and "1 min 15 s" in shown.getvalue()
-    assert "━" in shown.getvalue()
+    plain = re.sub(r"\x1b\[[0-9;?]*[A-Za-z]", "", shown.getvalue())
+    assert "█" * 12 + "⣿" * 12 in plain
+
+
+@pytest.mark.parametrize("done, total, bar", [(0, 0, "⣿⣿⣿⣿"), (0, 4, "⣿⣿⣿⣿"), (1, 8, "▌⣿⣿⣿"), (5, 8, "██▌⣿"), (4, 4, "████"), (9, 4, "████")])
+def test_a_bar_is_exactly_as_wide_as_its_place(done, total, bar):
+    shown = io.StringIO()
+    palette.Console(file=shown, width=4).print(busy.Bar(done, total), end="")
+    assert shown.getvalue().strip("\n") == bar
+
+
+def colours(bar):
+    console = palette.Console(file=io.StringIO(), width=20)
+    return [part.style.color.name for part in console.render(bar) if part.text == "█"]
+
+
+def test_the_colour_of_a_bar_changes_until_all_is_done():
+    half = colours(busy.Bar(1, 2, finishes=True))
+    assert len(half) == len(set(half)) == 10 and half[0] == palette.ACCENT and palette.GOOD not in half
+    assert set(colours(busy.Bar(2, 2, finishes=True))) == {palette.GOOD}
+    memory = colours(busy.Bar(2, 2))
+    assert (memory[0], memory[-1]) == (palette.ACCENT_DARK, palette.ACCENT_LIGHT) and palette.GOOD not in memory
 
 
 def test_a_log_file_stays_plain():
@@ -89,8 +110,8 @@ def test_the_screen_moves_while_a_program_loads(tmp_path):
                        "cpu_guard.mark_started(); print('first line'); print('second line')\n")
     code, shown = on_terminal([sys.executable, "-c", "import sys; from energy_anomaly_detection.utils import cpu_guard; "
                                f"sys.exit(cpu_guard.run_watched([sys.executable, {str(program)!r}]))"])
-    assert code == 0 and "Loading the program" in shown and len(waves(shown)) >= 4
-    assert not waves(shown[shown.index("first line"):]) and "second line" in shown
+    assert code == 0 and "Loading the program" in shown and len(turns(shown)) >= 4
+    assert not turns(shown[shown.index("first line"):]) and "second line" in shown
 
 
 def test_the_screen_moves_while_another_run_tests_the_cpu(tmp_path):
@@ -100,7 +121,7 @@ def test_the_screen_moves_while_another_run_tests_the_cpu(tmp_path):
     code, shown = on_terminal([sys.executable, "-c", "from energy_anomaly_detection.utils import cpu_guard; "
                                f"cpu_guard._wait_for_lock(open({str(lock)!r}, 'w'))"])
     holder.wait()
-    assert code == 0 and "waiting for it" in shown and len(waves(shown)) >= 4
+    assert code == 0 and "waiting for it" in shown and len(turns(shown)) >= 4
 
 
 SHELL = "set -euo pipefail; source scripts/ui.sh; "
@@ -109,7 +130,7 @@ SHELL = "set -euo pipefail; source scripts/ui.sh; "
 @pytest.mark.parametrize("command, code", [("sleep 2", 0), ("bash -c 'sleep 2; exit 7'", 7)])
 def test_scripts_move_and_keep_the_exit_code(command, code):
     ended, shown = on_terminal(["bash", "-c", f"{SHELL} ui_busy 'Updating' {command}"], LC_ALL="C")
-    assert ended == code and "Updating" in shown and len(waves(shown)) >= 4
+    assert ended == code and "Updating" in shown and len(turns(shown)) >= 4
     assert shown.endswith("\r\x1b[K")
 
 
