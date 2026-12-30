@@ -1,4 +1,4 @@
-"""A moving line for everything that takes time, so that the terminal never looks frozen."""
+"""Moving dots for everything that takes time, so that the terminal never looks frozen, and the bar of all screens."""
 
 from __future__ import annotations
 
@@ -11,20 +11,40 @@ from typing import Iterator
 
 import rich.console
 from rich.live import Live
-from rich.progress_bar import ProgressBar
+from rich.measure import Measurement
+from rich.segment import Segment
 from rich.table import Table
 from rich.text import Text
 
 from energy_anomaly_detection import palette
 
-WAVE = "▁▂▄▆█▆▄▂"  # An energy curve that moves to the left
+DOTS = "⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏"  # Dots that turn around
+PARTS = " ▏▎▍▌▋▊▉"  # Eighths of a block, so that a bar grows smoothly
+EMPTY = "⠶"  # Small dots for what is still to do
 BAR_WIDTH = 24
 
 
-def wave(now: float, width: int = 5) -> str:
-    """Return the part of the curve that is seen at this moment."""
-    first = int(now * 10)
-    return "".join(WAVE[(first + place) % len(WAVE)] for place in range(width))
+def dots(now: float) -> str:
+    """Return the dots that are seen at this moment."""
+    return DOTS[int(now * 10) % len(DOTS)]
+
+
+class Bar:
+    """A thick bar that shows how much is done, as wide as its place."""
+
+    def __init__(self, done: float, total: float, style: str = "cyan", finished_style: str | None = None):
+        self.share = min(1.0, max(0.0, done / total)) if total else 0.0
+        self.style = finished_style if finished_style and self.share == 1 else style
+
+    def __rich_console__(self, console: rich.console.Console, options: rich.console.ConsoleOptions) -> rich.console.RenderResult:
+        width = options.max_width
+        full, part = divmod(int(self.share * width * 8), 8)
+        filled = "#" * full if options.ascii_only else "█" * full + (PARTS[part] if part else "")
+        yield Segment(filled, console.get_style(self.style))
+        yield Segment(("-" if options.ascii_only else EMPTY) * (width - len(filled)), console.get_style("dim"))
+
+    def __rich_measure__(self, console: rich.console.Console, options: rich.console.ConsoleOptions) -> Measurement:
+        return Measurement(4, options.max_width)
 
 
 def _seconds(seconds: float) -> str:
@@ -55,14 +75,14 @@ class Busy:
         text = Text(self.text)
         if now - self._started >= 2:
             text.append(f"  {_seconds(now - self._started)}", "dim")
-        bar = [] if self.share is None else [ProgressBar(total=1, completed=self.share, complete_style="cyan", finished_style="cyan")]
-        line.add_row(Text(wave(now), "cyan"), *bar, text)
+        bar = [] if self.share is None else [Bar(self.share, 1)]
+        line.add_row(Text(dots(now), "cyan"), *bar, text)
         return line
 
 
 @contextmanager
 def working(text: str, console: rich.console.Console | None = None) -> Iterator[Busy]:
-    """Show a moving line until the block ends. Without a terminal, such as in a log file, nothing is drawn."""
+    """Show moving dots until the block ends. Without a terminal, such as in a log file, nothing is drawn."""
     busy = Busy(text)
     with Live(busy, console=console or palette.Console(), refresh_per_second=10, transient=True):
         yield busy
