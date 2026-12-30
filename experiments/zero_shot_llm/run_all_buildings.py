@@ -111,7 +111,7 @@ from energy_anomaly_detection.evaluation.advanced_metrics import (
     compute_range_f_score, compute_all_advanced_metrics, compute_avg_windowed_f1
 )
 # Import temperature configuration
-from config import TEMPERATURE_BASE, TEMPERATURE_COT, PromptTechnique
+from config import PromptTechnique, first_temperature
 
 
 # METRIC FORMATTING UTILITIES
@@ -866,8 +866,8 @@ def process_window(window: pd.DataFrame, window_index: int, building_id: int,
         options = {'system': system, 'answer_schema': anomaly_indices_schema(len(window), explanation_needed)} if system else {}
         full_prompt = f"{system}\n\n{prompt}" if system else prompt
 
-        # Set temperature based on prompt technique (CoT needs slightly higher for reasoning)
-        current_temperature = TEMPERATURE_COT if prompt_technique == 'chain_of_thought' else TEMPERATURE_BASE
+        # Set for the whole run in main, so that a continued run keeps its temperature
+        current_temperature = getattr(model, 'first_temperature', None) or first_temperature(prompt_technique)
         
         if saved:
             if saved['full_prompt'] != full_prompt:
@@ -2292,7 +2292,7 @@ def fit_parallel(args: argparse.Namespace, model: OllamaModel, window_size: int,
             context = min(supported, parallel.THINKING_CONTEXT)
         else:
             context = context_without_thinking(args, model, window_size, supported)
-        fitted = parallel.fit(args.model, context, most)
+        fitted = parallel.fit(args.model, context, most, choose_on_gpu=args.thinking != 'off')
     if not fitted:
         console.print("[yellow]Several answers at a time do not fit on the GPU, so one is tried.[/yellow]")
         return None
@@ -2319,7 +2319,10 @@ def answer_alone(args: argparse.Namespace, model: OllamaModel, window_size: int,
             context = model.context_length
         else:
             context = context_without_thinking(args, model, window_size, model_context(args.model, model.base_url))
-        fitted = parallel.fit_alone(args.model, context, SMALLEST_CONTEXT)
+        thinks = args.thinking != 'off'
+        fitted = parallel.fit_alone(args.model, context, SMALLEST_CONTEXT, choose_on_gpu=thinks)
+        if not fitted and thinks:  # A future model may not support it, which must not look like a lack of memory
+            fitted = parallel.fit_alone(args.model, context, SMALLEST_CONTEXT)
     if not fitted:
         console.print(f"[red]✗ {args.model} does not fit completely on the GPU, so it is skipped.[/red] "
                       "Models never run on the CPU. If another program uses the GPU, free it and start again.")
@@ -2541,6 +2544,7 @@ def main():
         'prompt_technique': args.prompt_technique,
         'prompt_profile': args.prompt_profile,
         'thinking_mode': args.thinking,
+        'temperature': first_temperature(args.prompt_technique, args.thinking),
         'explanation_needed': args.explanation_needed,  # Track explanation mode
         # NEW v3.0: Enhanced prompt engineering config
         'num_few_shot': args.num_few_shot,
@@ -2588,7 +2592,9 @@ def main():
             config['experiment_name'] = experiment_name
             config['timestamp'] = resumed_config['timestamp']
             config['resumed_at'] = resumed_config.get('resumed_at', []) + [timestamp]
-            for key in ('redone', 'parallel_windows_used', 'answer_context'):
+            # Runs from before this setting existed started with the same temperature with and without thinking
+            config['temperature'] = resumed_config.get('temperature', first_temperature(args.prompt_technique))
+            for key in ('redone', 'parallel_windows_used', 'answer_context', 'tokens_chosen_on_gpu'):
                 if key in resumed_config:
                     config[key] = resumed_config[key]
     experiment_dir = output_dir / experiment_name
@@ -2768,6 +2774,7 @@ def main():
         thinking=args.thinking,
         seed=args.seed
     )
+    model.first_temperature = config['temperature']
     prompt_builder = PromptBuilder(logger=logger.getChild('steps'))
     if args.provider == 'ollama':
         fitted = None if redo else fit_parallel(args, model, window_size, console)
@@ -2776,7 +2783,8 @@ def main():
             fitted = answer_alone(args, model, window_size, console)
         context = fitted.context if fitted else None
         # Windows asked again are described by their own entry
-        (rounds[-1] if redo else config).update(parallel_windows_used=args.parallel_windows, answer_context=context)
+        (rounds[-1] if redo else config).update(parallel_windows_used=args.parallel_windows, answer_context=context,
+                                                     tokens_chosen_on_gpu=bool(fitted and fitted.server.choose_on_gpu))
         if not redo:  # A redo is saved with its first finished building
             with open(config_path, 'w') as f:
                 json.dump(config, f, indent=2)
@@ -2811,8 +2819,9 @@ def main():
             'failed': sum(b.total_errors for b in building_results),
         }
 
+    notify.start_status_mails(logger)
     with RunScreen(console, experiment_dir, getattr(model, 'speed', None), model=args.model, window_size=window_size, thinking=args.thinking,
-                   total=total_buildings, done=total_buildings - len(remaining), **scores_so_far()) as screen, queue or nullcontext():
+                   total=total_buildings, done=total_buildings - len(remaining), parallel=args.parallel_windows, **scores_so_far()) as screen, queue or nullcontext():
         # A redone building replaces the saved one only when it is complete, so a crash cannot lose results
         work_dir = experiment_dir / 'redo' if redo else experiment_dir
 
@@ -2935,9 +2944,9 @@ def main():
             if not warned and not redo and errors >= 5 and errors >= 0.2 * calls:
                 warned = True
                 logger.warning(f"{errors} of {calls} model answers failed so far")
-                notify.send(f"{args.model}: many failed answers at {window_size}h",
-                            f"{errors} of {calls} answers failed or could not be read. The run is still going.\n\n"
-                            f"Folder: {experiment_dir.resolve()}")
+                notify.send(f"{args.model}, {window_size}h: many failed answers",
+                            f"{errors} of {calls} answers failed or could not be read. The run is still going.\n"
+                            f"Folder: {experiment_dir.resolve()}", status="warning")
 
             scored = bool(building_log.windows_processed)
             screen.update(

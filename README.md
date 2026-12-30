@@ -51,11 +51,14 @@ command is shown before anything runs.
 - **Add a model:** reuses the settings and folder of an earlier experiment, so its
   results can be compared with the models already there.
 - **Email alert:** optional. With an address, you get an email when a model
-  finishes, a window size fails, or many answers cannot be read. Without one,
-  nothing is sent. The first time, the menu asks for the account that sends the
-  email (for Gmail, an app password) and saves it in the private `.env` file.
-  The sender and receiver can be the same address. The email lists the scores,
-  failed windows, the results folder and the computer it is on.
+  finishes, a window size fails, or many answers cannot be read, and a status email
+  every 6 hours while something runs. Change the hours or turn it off with
+  `./start.sh alerts`. The subject says what happened, for example
+  `FM4EAD | RUNNING | gemma4:12b 48h, 53% done | server`. The email shows the progress,
+  speed, scores and status of all runs, failed windows, problems and the results folder.
+  Without an address, nothing is sent. The first time, the menu asks for the account that
+  sends the email (for Gmail, an app password) and saves it in the private `.env` file.
+  The sender and receiver can be the same address.
 
 Shortcuts: `./start.sh run`, `add`, `resume`, `redo`, `dashboard`, `results` and `alerts`.
 Ctrl+C goes back, or stops a running experiment; finished buildings are saved.
@@ -89,9 +92,9 @@ A faulty CPU or memory can crash a run or, worse, save a wrong number without an
 
 - **Every time you start or continue a run**, all CPU cores are tested, which takes about
   2 minutes. The fastest cores are tested most, because weak cores mostly fail at top speed.
-  Weak cores found before are tested too, but stay off even if they pass this time.
-  It also reads the last 30 days of the system log for Python crashes on one core.
-- **Faulty cores are not used any more.** This covers the menu, its experiments and the
+  Only a core that fails this test is switched off. A core that failed earlier and passes
+  now is used again; it gets as many tries as the fastest cores.
+- **Failed cores are not used until the next test.** This covers the menu, its experiments and the
   private Ollama servers. For the Ollama system service, the menu asks for `sudo`.
 - **After a crash** at the start of a run, or one like a segmentation fault, the cores
   are tested again before the next attempt.
@@ -201,7 +204,7 @@ closing the terminal stops an experiment. `./start.sh setup` offers to install i
 ./start.sh exec -- python -m pytest
 ```
 
-Experiments from the menu and `run_all_buildings.sh` answer several windows at the same time, as many as fit on the GPU with the whole model, up to 16 (`PARALLEL=1` for one at a time, `PARALLEL=8` for at most 8). A place that a building no longer needs already works on the next building, so the GPU stays busy; if a run is stopped, the few buildings in progress are asked again when it continues. `experiment run` does the same with `--parallel-windows auto`. A few answers can differ from a run with one window at a time, so use the same setting for every model that you compare. When the thinking of a model never ends, the same prompt is asked again with a temperature of 0.6 instead of 0.1; the temperature of each answer is saved. Models run only on the GPU: a model that does not fit completely, even with one window at a time, is skipped with a message, and the next model starts. After every building the program checks that the model is still on the GPU. A window whose thinking needs more room is asked again alone with the largest context that fits. With thinking on, Ollama can get stuck; if nothing arrives for 5 minutes, the program restarts its own Ollama server and asks the interrupted windows again. The settings used are saved in `experiment_config.json`. If a model needs a newer Ollama, it is updated first; `sudo` may ask for your password.
+Experiments from the menu and `run_all_buildings.sh` answer several windows at the same time, as many as fit on the GPU with the whole model, up to 16 (`PARALLEL=1` for one at a time, `PARALLEL=8` for at most 8). A place that a building no longer needs already works on the next building, so the GPU stays busy; if a run is stopped, the few buildings in progress are asked again when it continues. `experiment run` does the same with `--parallel-windows auto`. A few answers can differ from a run with one window at a time, so use the same setting for every model that you compare. The first try uses a temperature of 0.6 with thinking on and 0.1 without; a run that is continued keeps the temperature it started with. When the thinking of a model never ends, the same prompt is asked again with a higher temperature; the temperature of each answer is saved. With thinking on, every next token is also chosen on the GPU instead of by one CPU thread, which the GPU otherwise waits for (about 40% faster for gemma4:12b on an RTX 5090). Models run only on the GPU: a model that does not fit completely, even with one window at a time, is skipped with a message, and the next model starts. After every building the program checks that the model is still on the GPU. A window whose thinking needs more room is asked again alone with the largest context that fits. With thinking on, Ollama can get stuck; if nothing arrives for 5 minutes, the program restarts its own Ollama server and asks the interrupted windows again. The settings used are saved in `experiment_config.json`. If a model needs a newer Ollama, it is updated first; `sudo` may ask for your password.
 
 The project uses zero-shot LLM inference and has no training workflow. `evaluate` updates the scores of saved experiments to the metric definitions of today.
 Experiment runners display building/window progress where work has a known count. `--debug` prints dispatcher diagnostics and the exact subprocess command; runner output and logs remain visible in the terminal.

@@ -27,6 +27,7 @@ from energy_anomaly_detection.gpus import Gpu, GpuServer, _model_folder
 MOST = 16  # On an RTX 5090, llama3.1:8b wrote 1.5 times as fast with 16 as with 8
 THINKING_CONTEXT = 65536  # For each answer at first; an answer that needs more is asked again alone with the largest one
 STEP = 8192
+CHOOSE_ON_GPU = "LLAMA_ARG_BACKEND_SAMPLING"  # Read by the llama-server that Ollama starts; others ignore it
 NOT_ON_GPU = 4  # Exit code of a run whose model does not fit; trying again would end the same way
 
 
@@ -58,7 +59,13 @@ def answer_context(hours: int, answer_tokens: int) -> int:
 class RunServer(GpuServer):
     """An Ollama server for one run, on the GPU given by CUDA_VISIBLE_DEVICES or on every GPU."""
 
-    def __init__(self, model: str, answers: int, context: int):
+    def __init__(self, model: str, answers: int, context: int, choose_on_gpu: bool = False):
+        """``choose_on_gpu`` moves the choice of every next token from one CPU thread to the GPU.
+
+        That thread is what the GPU waits for: with 14 answers of gemma4:12b on an RTX 5090, 843 tokens per
+        second became 1,190. A forced JSON format cannot be checked on the GPU and becomes slower, so this
+        is only for answers without one.
+        """
         chosen = os.environ.get("CUDA_VISIBLE_DEVICES")
         super().__init__(Gpu(0, chosen or "", "", 0, 0), _model_folder([model]))
         if chosen is None:
@@ -68,6 +75,8 @@ class RunServer(GpuServer):
         self.restarts, self.renewing = 0, threading.Lock()
         self.checked = 0  # How much of the log ``still_on_gpu`` has read
         self.environment.update(OLLAMA_NUM_PARALLEL=str(answers), OLLAMA_CONTEXT_LENGTH=str(context))
+        self.choose_on_gpu = choose_on_gpu
+        self.environment[CHOOSE_ON_GPU] = "1" if choose_on_gpu else "0"
 
     def holds(self, model: str, context: int) -> bool:
         """Load the model and tell if all of it is in GPU memory."""
@@ -127,7 +136,7 @@ def unload(model: str) -> None:
         pass
 
 
-def fit(model: str, context: int, most: int = MOST, least: int = 2) -> Fit | None:
+def fit(model: str, context: int, most: int = MOST, least: int = 2, choose_on_gpu: bool = False) -> Fit | None:
     """Start a server with the most answers at once that fit, or return None when not even ``least`` do.
 
     Starts with ``most`` and then halves the range that is left, because loading a large model takes long.
@@ -135,7 +144,7 @@ def fit(model: str, context: int, most: int = MOST, least: int = 2) -> Fit | Non
     unload(model)
     fits, too_many, answers = least - 1, most + 1, most
     while True:
-        server = RunServer(model, answers, context)
+        server = RunServer(model, answers, context, choose_on_gpu)
         try:
             server.start()
             held = server.wait() and server.holds(model, context)
@@ -155,10 +164,10 @@ def fit(model: str, context: int, most: int = MOST, least: int = 2) -> Fit | Non
         answers = max((fits + too_many) // 2, least)
 
 
-def fit_alone(model: str, context: int, smallest: int) -> Fit | None:
+def fit_alone(model: str, context: int, smallest: int, choose_on_gpu: bool = False) -> Fit | None:
     """Start a server for one answer at a time, with a shorter context if needed but never below ``smallest``."""
     while True:
-        fitted = fit(model, context, most=1, least=1)
+        fitted = fit(model, context, most=1, least=1, choose_on_gpu=choose_on_gpu)
         if fitted or context <= smallest:
             return fitted
         context = max(context // 2, smallest)

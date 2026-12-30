@@ -25,8 +25,6 @@ SYSTEM_CPUS = Path("/sys/devices/system/cpu")
 TRIES, FAST_TRIES = 6, 30
 TOGETHER = 4  # All CPUs at once take about as long as this many single tries
 TRY_SECONDS = 20  # A try normally takes under a second; a faulty core can also hang
-LOG_DAYS = 30
-LOG_CRASHES = 3
 START_SECONDS = 180
 NOT_ALLOWED = 77
 STARTED_FILE = "ENERGY_STARTED_FILE"
@@ -139,8 +137,8 @@ def apply_limit() -> set[int]:
 
 
 def forget() -> None:
-    """Use every core again after a repair, and ignore crashes from before it."""
-    save_state(bad=[], time=0, repaired=time.time())
+    """Use every core again until the next test."""
+    save_state(bad=[], time=0)
     if hasattr(os, "sched_setaffinity"):
         os.sched_setaffinity(0, all_cpus())
 
@@ -158,41 +156,13 @@ def _try_cpu(cpu: int) -> str | None:
     return result.stdout.strip() if result.returncode == 0 else f"CPU {cpu} crashed"
 
 
-def _read_log(since: float) -> str:
-    try:
-        # Not -k, which leaves out everything before the last restart of the computer
-        return subprocess.run(["journalctl", "_TRANSPORT=kernel", "--no-pager", "--since", f"@{int(since)}"],
-                              capture_output=True, text=True, timeout=20).stdout
-    except (OSError, subprocess.SubprocessError):
-        return ""
-
-
-def logged_crashes() -> Counter:
-    """Count recent Python crashes in the system log for each physical core."""
-    since = max(time.time() - LOG_DAYS * 86400, read_state().get("repaired", 0))
-    found = re.findall(r"\bpython[\d.]*\[\d+\]: segfault .*likely on CPU (\d+)", _read_log(since))
-    return Counter(same_core(int(cpu)) for cpu in found)
-
-
-def judge(faulty: set[frozenset[int]], logged: Counter) -> set[int]:
-    """Combine the cores known or tested to be faulty with the log.
-
-    A program error crashes on any core, so the log alone counts only when crashes pile up on one core.
-    Once this computer has a faulty core, one logged crash is enough to avoid another.
-    """
-    total = sum(logged.values())
-    bad = set(faulty) | {core for core, count in logged.items() if count >= LOG_CRASHES and count * 4 >= total}
-    if bad:
-        bad |= set(logged)
-    return {cpu for core in bad for cpu in core}
-
-
 def check(show: Callable[[str], None] = lambda text: None,
           progress: Callable[[int, int], None] = lambda done, total: None) -> tuple[set[int], bool]:
     """Test every core and save the outcome. Returns the CPUs to avoid and whether enough good ones remain.
 
-    Known faulty cores are tested too but stay on the list: a rare fault can pass a test, so only ``forget``
-    removes them. ``show`` gets what is tested now and ``progress`` how many tries are done.
+    Only a core that fails now is avoided. One that failed before and passes is used again, but it gets as many
+    tries as the fastest cores, because its fault may be rare. ``show`` gets what is tested now and
+    ``progress`` how many tries are done.
     """
     known = bad_cpus()
     cores = sorted({same_core(cpu) for cpu in all_cpus()}, key=min)
@@ -200,7 +170,7 @@ def check(show: Callable[[str], None] = lambda text: None,
     fast = [core for core in cores if _speed(min(core)) == top]
     if len(fast) * 2 > len(cores):
         fast = []  # All cores are alike
-    tries = [FAST_TRIES if core in fast else TRIES for core in cores]
+    tries = [FAST_TRIES if core in fast or core & known else TRIES for core in cores]
     total = sum(tries) + 2 * TOGETHER
     outputs: list[tuple[frozenset[int], str | None]] = []
     for number, core in enumerate(cores, 1):
@@ -220,19 +190,13 @@ def check(show: Callable[[str], None] = lambda text: None,
     outputs = [(core, output) for core, output in outputs if output is not None]
     common = Counter(output for _, output in outputs).most_common(1)
     failed = {core for core, output in outputs if output != common[0][0] or output.startswith("CPU ")}
-    if failed and len(failed) * 2 > len(cores):  # Memory, settings or a broken installation, not single cores
-        save_state(time=0)  # Test again before the next run
-        return known, False
-    save_state(time=time.time(), passed=sorted(known - {cpu for core in failed for cpu in core}))
-    return _learn(known, failed)
-
-
-def _learn(known: set[int], failed: set[frozenset[int]]) -> tuple[set[int], bool]:
-    bad = known | (judge(failed | set(map(same_core, known)), logged_crashes()) & all_cpus())
-    if len(bad) * 2 > len(all_cpus()):
+    if len(failed) * 2 > len(cores):  # Memory, settings or a broken installation, not single cores
         save_state(time=0)
         return known, False
-    save_state(bad=sorted(bad))
+    bad = {cpu for core in failed for cpu in core} & all_cpus()
+    save_state(time=time.time(), bad=sorted(bad))
+    if hasattr(os, "sched_setaffinity") and known - bad:
+        os.sched_setaffinity(0, os.sched_getaffinity(0) | (known - bad))  # These work again
     apply_limit()
     return bad, True
 
@@ -279,12 +243,10 @@ def describe_cpus() -> str:
 
 
 def describe_bad(bad: set[int]) -> str:
-    """Name the cores that are not used, and those of them that passed the latest test."""
+    """Name the cores that failed the test."""
     off = {same_core(cpu) for cpu in bad}
     total = {same_core(cpu) for cpu in all_cpus()}
-    passed = bad & set(read_state().get("passed", []))
-    return (f"{len(off)} of {len(total)} cores are weak and not used: CPUs {format_cpus(bad)}."
-            + (f" CPUs {format_cpus(passed)} passed this time, but crashed before." if passed else ""))
+    return f"{len(off)} of {len(total)} cores failed the test and are not used: CPUs {format_cpus(bad)}."
 
 
 def after_crash() -> None:
@@ -298,11 +260,8 @@ def after_crash() -> None:
         except OSError:
             return  # A run on another GPU is testing now
         known = bad_cpus()
-        if time.time() - read_state().get("time", 0) < 3600:
-            bad, enough = _learn(known, set())  # Tested just now, so only read the log
-        else:
-            print("This crash can come from a faulty CPU core. Testing the cores, which takes a minute or two.", flush=True)
-            bad, enough = _check_and_show()
+        print("This crash can come from a faulty CPU core. Testing the cores, which takes a minute or two.", flush=True)
+        bad, enough = _check_and_show()
     if not enough:
         print("Errors on many CPU cores: check the memory (XMP or EXPO), the BIOS and the installation.", flush=True)
     elif bad - known:

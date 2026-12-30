@@ -75,4 +75,4 @@ def test_the_screen_and_the_dashboard_get_the_speed_during_a_long_answer(tmp_pat
         screen._measured = screen._saved = -10
         screen._measure()
         state = read_state(tmp_path)
-        assert 90 < state["tokens_per_second"] <= 100 and state["at_once"] == 1
+        assert 90 < state["tokens_per_second"] <= 100

@@ -1232,9 +1232,9 @@ def resume_run() -> int:
 
     cleanup.free_gpu([run.config["model"]])
     if email and code != 130:
-        ending = "finished" if code == 0 else "did not finish"
-        notify.send(f"{run.config['model']}: {run.config['window_size']}h {ending}",
-                    f"{notify.describe_run(run.folder, run.config)}\n\n{notify.HOW_TO_OPEN}", email)
+        ending = "" if code == 0 else " did not finish"
+        notify.send(f"{run.config['model']}, {run.config['window_size']}h{ending}", "" if code == 0 else "Continue it with: ./start.sh resume", email,
+                    status="failed" if code else "finished", results=(run.folder.parent.parent, run.config["model"]))
     return code
 
 
@@ -1501,7 +1501,8 @@ def set_up_sender(address: str) -> bool:
 
 def send_test(address: str) -> bool:
     with working("Sending a test email", console):
-        outcome = notify.send("Test alert", "Email alerts work. When a model finishes, the email lists its scores and the results folder.", address)
+        outcome = notify.send("Email alerts work", "You get an email when a model finishes or a run fails, and a regular status while something runs.", address,
+                              status="test")
     console.print(f"[green]✓[/green] Test email sent to {address}" if outcome == "sent"
                   else f"[red]✗ Test email not sent:[/red] {outcome}")
     return outcome == "sent"
@@ -1510,9 +1511,13 @@ def send_test(address: str) -> bool:
 def alerts() -> int:
     settings = load_settings()
     ready = "SMTP_HOST" in notify.read_settings()
+    hours = notify.status_hours()
+    every = f"every {hours:g} hours" if hours else "off"
     choice = _select("Email alerts", [
         Choice(f"Address          {settings.email or 'off'}", "address",
                description="Who is told when a model finishes or a run fails. Empty means no emails."),
+        Choice(f"Status email     {every}", "hours", disabled=None if settings.email else "no address yet",
+               description="Regular email while something runs: progress, scores, time left and problems."),
         Choice("Send a test email", "test", disabled=None if settings.email and ready else "no address yet"),
         Choice("Change the sending account", "sender", disabled=None if settings.email else "no address yet"),
         Choice("Remove address and account", "remove", description="Also deletes the saved mail password."),
@@ -1523,6 +1528,13 @@ def alerts() -> int:
         settings.email = settings.email if address is None else address
         save_settings(settings)
         console.print(f"Email alerts: {settings.email or 'off'}")
+    elif choice == "hours":
+        chosen = _select("How often, while something runs?", [
+            *(Choice(f"Every {number} hours", str(number)) for number in (3, 6, 12, 24)), Choice("Never", "0")],
+            f"{hours:g}" if hours in (0, 3, 6, 12, 24) else None)
+        if chosen is not None:
+            save_alert_settings({"ALERT_HOURS": chosen})
+            console.print("Status email: " + (f"every {chosen} hours" if chosen != "0" else "off") + ". It applies to the next window size or run.")
     elif choice == "test":
         send_test(settings.email)
     elif choice == "sender":
@@ -1530,7 +1542,7 @@ def alerts() -> int:
     elif choice == "remove":
         settings.email = ""
         save_settings(settings)
-        save_alert_settings(dict.fromkeys(("ALERT_EMAIL", *SENDER), ""))
+        save_alert_settings(dict.fromkeys(("ALERT_EMAIL", "ALERT_HOURS", *SENDER), ""))
         console.print("Email alerts are off, and the saved account was deleted.")
     return 0
 
