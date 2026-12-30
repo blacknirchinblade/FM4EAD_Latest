@@ -95,3 +95,12 @@ def test_nothing_happens_when_ollama_does_not_answer(ollama, monkeypatch):
 
     monkeypatch.setattr(ollama_version.requests, "post", refuse)
     assert ollama_version.update_if_too_old("m", API) and not ollama.updates
+
+
+@pytest.mark.parametrize("installed, latest, expected", [
+    ("ollama version is 0.32.15", "v0.41.0", ("0.32.15", "0.41.0")), ("ollama version is 0.41.0", "v0.41.0", None),
+    ("ollama version is 0.9.6", "v0.10.0", ("0.9.6", "0.10.0")), ("nothing", "v0.41.0", None), ("ollama version is 0.32.15", None, None)])
+def test_a_newer_version_is_found(monkeypatch, installed, latest, expected):
+    monkeypatch.setattr(ollama_version.subprocess, "run", lambda *a, **k: SimpleNamespace(stdout=installed))
+    monkeypatch.setattr(ollama_version.requests, "get", lambda *a, **k: SimpleNamespace(json=lambda: {"tag_name": latest} if latest else {}))
+    assert ollama_version.newer_version() == expected

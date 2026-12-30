@@ -113,6 +113,14 @@ def test_running_experiment_blocks_updates(computer):
 INSTALLER = '''while (( $# )); do [[ $1 == -o ]] && echo 'touch updated' > "$2"; shift; done'''
 
 
+def test_setup_updates_an_older_ollama(computer):
+    project, tool, run = computer
+    install_everything(project, tool)
+    tool("curl", """[[ "$*" == *api.github.com* ]] && echo '"tag_name": "v9.0.0"' || { [[ $4 == 20 ]]; while (( $# > 1 )); do [[ $1 == -o ]] && echo 'true' > "$2"; shift; done; }""")
+    result, calls = run("--yes")
+    assert "Updated to Ollama" in result.stdout and "https://ollama.com/install.sh" in calls
+
+
 def test_only_ollama_is_updated(computer):
     project, tool, run = computer
     install_everything(project, tool)

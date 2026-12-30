@@ -43,6 +43,7 @@ DATA_PATH = PROJECT_ROOT / "data" / "final" / "train_features_cleaned.csv"
 RESULTS_ROOT = PROJECT_ROOT / "results"
 LAST_SETTINGS = RESULTS_ROOT / ".last_menu_settings.json"
 LAST_RUN = RESULTS_ROOT / ".last_menu_run.json"
+SKIPPED_OLLAMA = RESULTS_ROOT / ".skipped_ollama_version"
 RUN_SCRIPT = "experiments/zero_shot_llm/run_all_buildings.sh"
 CHECK_SCRIPT = "scripts/test_all_models.sh"
 WINDOWS = (24, 48, 72)
@@ -1016,6 +1017,34 @@ def runs_of(settings: Settings) -> list[SavedRun]:
             and run.config["window_size"] in settings.windows and run.config.get("prompt_profile", PROMPT) == PROMPT]
 
 
+def offer_ollama_update() -> None:
+    """Update Ollama when the menu opens, so that no experiment has to stop for it later."""
+    from energy_anomaly_detection import cleanup
+    from energy_anomaly_detection.models import ollama_version
+
+    if any(run.running for run in all_runs()):
+        return  # The update restarts Ollama
+    with working("Looking for a newer Ollama", console):
+        found = ollama_version.newer_version()
+        in_use = cleanup.loaded_models() if found else {}
+    if not found:
+        return
+    installed, latest = found
+    if SKIPPED_OLLAMA.is_file() and SKIPPED_OLLAMA.read_text().strip() == latest:
+        return
+    note = f" Ollama is in use now ({', '.join(in_use)}), and the update interrupts that." if in_use else ""
+    answer = _select(f"Ollama {latest} is available. This computer has {installed}. Update now?", [
+        Choice("Yes, update it", "yes", description=f"Needs your sudo password. Models stay installed.{note}"),
+        Choice("Not now", "later", description="Asks again when the menu opens next time."),
+        Choice("Skip this version", "skip", description="Asks again only for a newer one."),
+    ], "later" if in_use else "yes")
+    if answer == "yes":
+        _run(["bash", str(ollama_version.SETUP), "--update-ollama"])
+    elif answer == "skip":
+        SKIPPED_OLLAMA.parent.mkdir(parents=True, exist_ok=True)
+        SKIPPED_OLLAMA.write_text(latest)
+
+
 def offer_to_continue() -> None:
     """At the start, ask about a run that stopped before the end."""
     stopped = stopped_run()
@@ -1542,6 +1571,10 @@ def main(section: str = "menu") -> int:
 
 
 def main_menu(sections: dict[str, Any]) -> int:
+    try:
+        offer_ollama_update()
+    except KeyboardInterrupt:
+        pass
     try:
         offer_to_continue()
     except KeyboardInterrupt:

@@ -23,7 +23,7 @@ Options
   --update           Also update uv, Ollama and the installed experiment models
   --models "A B"     Also download these models ("all" for every model in scripts/models.sh)
   --update-ollama    Only update Ollama, without asking. Experiments use this when a model needs it.
-  --yes              Install what is missing without asking first
+  --yes              Install what is missing, and update Ollama, without asking first
   -h, --help         Show this help
 
 If administrator rights are needed, sudo asks for your password itself.
@@ -224,7 +224,7 @@ setup_ollama() {
             ui_note "Version $latest is available. New models may need it: ./start.sh setup --update"
         elif experiment_is_running; then
             ui_note "Version $latest is available, but an experiment is running. Update after it finishes."
-        elif $UPDATE || { ! $YES && agree "Update to $latest? New models may need it." n; }; then
+        elif $UPDATE || $YES || agree "Update to $latest? New models may need it."; then
             run_installer ollama https://ollama.com/install.sh
             ui_ok "Updated to Ollama $(ollama_version)"
         else

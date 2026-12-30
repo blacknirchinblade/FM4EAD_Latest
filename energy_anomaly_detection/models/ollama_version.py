@@ -8,12 +8,13 @@ import re
 import subprocess
 import time
 from pathlib import Path
-from typing import Tuple
+from typing import Optional, Tuple
 
 import requests
 
 from energy_anomaly_detection.utils.busy import working
 
+LATEST = "https://api.github.com/repos/ollama/ollama/releases/latest"
 SETUP = Path(__file__).resolve().parents[2] / "scripts" / "setup.sh"
 
 
@@ -27,6 +28,17 @@ def server_version(api: str) -> str:
         return requests.get(f"{api}/version", timeout=5).json()["version"]
     except (requests.RequestException, ValueError, KeyError):
         return ""
+
+
+def newer_version() -> Optional[Tuple[str, str]]:
+    """Return the installed and the latest version when a newer one exists. None also without Ollama or internet."""
+    try:
+        shown = subprocess.run(["ollama", "--version"], capture_output=True, text=True, timeout=5).stdout
+        installed = re.findall(r"\d+\.\d+\.\d+", shown)[-1]
+        latest = requests.get(LATEST, timeout=5).json()["tag_name"].lstrip("v")
+    except (OSError, subprocess.SubprocessError, IndexError, requests.RequestException, ValueError, KeyError, AttributeError):
+        return None
+    return (installed, latest) if _numbers(latest) > _numbers(installed) else None
 
 
 def is_too_old(model: str, api: str) -> bool:

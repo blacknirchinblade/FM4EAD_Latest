@@ -19,7 +19,8 @@ Research code for evaluating LLM based anomaly detection on building energy time
 Setup covers uv, the Python packages, Ollama and its service, and checks the GPU
 and dataset. It asks before each install. When administrator rights are needed,
 `sudo` asks for the password itself; the script never reads or saves it. Each
-setup writes a log to `results/logs/`. The dataset is not on GitHub: copy it to
+setup writes a log to `results/logs/`. When a newer Ollama exists, setup updates it, and
+the menu offers the update when it opens, but never while an experiment runs. The dataset is not on GitHub: copy it to
 `data/final/train_features_cleaned.csv`.
 
 The project selects Python 3.11 (`.python-version`) and supports Python 3.10 and 3.11. Python 3.12+ and PyYAML 6.0.5+ are excluded because they triggered intermittent fatal interpreter errors while loading prompt YAML in this environment.
