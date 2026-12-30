@@ -51,11 +51,14 @@ command is shown before anything runs.
 - **Add a model:** reuses the settings and folder of an earlier experiment, so its
   results can be compared with the models already there.
 - **Email alert:** optional. With an address, you get an email when a model
-  finishes, a window size fails, or many answers cannot be read. Without one,
-  nothing is sent. The first time, the menu asks for the account that sends the
-  email (for Gmail, an app password) and saves it in the private `.env` file.
-  The sender and receiver can be the same address. The email lists the scores,
-  failed windows, the results folder and the computer it is on.
+  finishes, a window size fails, or many answers cannot be read, and a status email
+  every 6 hours while something runs. Change the hours or turn it off with
+  `./start.sh alerts`. The subject says what happened, for example
+  `FM4EAD | RUNNING | gemma4:12b 48h, 53% done | server`. The email shows the progress,
+  speed, scores and status of all runs, failed windows, problems and the results folder.
+  Without an address, nothing is sent. The first time, the menu asks for the account that
+  sends the email (for Gmail, an app password) and saves it in the private `.env` file.
+  The sender and receiver can be the same address.
 
 Shortcuts: `./start.sh run`, `add`, `resume`, `redo`, `dashboard`, `results` and `alerts`.
 Ctrl+C goes back, or stops a running experiment; finished buildings are saved.

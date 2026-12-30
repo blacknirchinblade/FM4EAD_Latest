@@ -432,12 +432,12 @@ Experiment 6: $PROJECT_ROOT/results/meter_indices_v2_types_time
 Log: $PROJECT_ROOT/$MAIN_LOG"
     if (( ${#FAILED_RUNS[@]} )); then
         send_alert "Experiments ended: ${#FAILED_RUNS[@]} runs did not finish" \
-            "Run the same command again to continue."$'\n\n'"$(printf '%s\n' "Did not finish:" "${FAILED_RUNS[@]}")"$'\n\n'"$locations"
+            "Run the same command again to continue."$'\n\n'"$(printf '%s\n' "Did not finish:" "${FAILED_RUNS[@]}")"$'\n\n'"$locations" --status failed
         ui_fail "${#FAILED_RUNS[@]} runs did not finish. Run the same command again to continue them:"
         printf '    %s\n' "${FAILED_RUNS[@]}" >&2
         exit 1
     fi
-    send_alert "All selected experiments finished" "$locations"
+    send_alert "All selected experiments" "$locations" --status all
     ui_ok "All selected experiments finished."
 }
 

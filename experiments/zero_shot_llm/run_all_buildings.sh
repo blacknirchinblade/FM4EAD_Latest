@@ -107,7 +107,7 @@ for i in "${!WINDOWS[@]}"; do
             too_large=$((too_large + 1))
             reason="The model does not fit completely on the GPU, so it was skipped."
         fi
-        send_alert "${MODEL}: ${window}h did not finish" "$reason" \
+        send_alert "${MODEL}, ${window}h did not finish" "$reason" --status failed \
             --results "$OUTPUT_ROOT" --model "$MODEL"
     fi
 done
@@ -125,5 +125,5 @@ if (( ${#failed[@]} )); then
     ui_fail "${MODEL}: ${failed[*]} did not finish. Run the same command again to continue."
     exit 1
 fi
-send_alert "${MODEL}: finished ${WINDOWS[*]} hours" --results "$OUTPUT_ROOT" --model "$MODEL"
+send_alert "${MODEL}, ${WINDOWS[*]/%/h}" --status finished --results "$OUTPUT_ROOT" --model "$MODEL"
 ui_ok "${MODEL}: finished ${WINDOWS[*]} hours. Results are in ${OUTPUT_ROOT}/"

@@ -2811,6 +2811,7 @@ def main():
             'failed': sum(b.total_errors for b in building_results),
         }
 
+    notify.start_status_mails(logger)
     with RunScreen(console, experiment_dir, getattr(model, 'speed', None), model=args.model, window_size=window_size, thinking=args.thinking,
                    total=total_buildings, done=total_buildings - len(remaining), parallel=args.parallel_windows, **scores_so_far()) as screen, queue or nullcontext():
         # A redone building replaces the saved one only when it is complete, so a crash cannot lose results
@@ -2935,9 +2936,9 @@ def main():
             if not warned and not redo and errors >= 5 and errors >= 0.2 * calls:
                 warned = True
                 logger.warning(f"{errors} of {calls} model answers failed so far")
-                notify.send(f"{args.model}: many failed answers at {window_size}h",
-                            f"{errors} of {calls} answers failed or could not be read. The run is still going.\n\n"
-                            f"Folder: {experiment_dir.resolve()}")
+                notify.send(f"{args.model}, {window_size}h: many failed answers",
+                            f"{errors} of {calls} answers failed or could not be read. The run is still going.\n"
+                            f"Folder: {experiment_dir.resolve()}", status="warning")
 
             scored = bool(building_log.windows_processed)
             screen.update(

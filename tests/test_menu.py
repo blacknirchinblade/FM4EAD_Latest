@@ -271,7 +271,7 @@ def test_email_is_optional_and_passed_to_the_script(project, keys, monkeypatch):
 
 
 def test_rejected_mail_account_is_not_kept(project, keys, monkeypatch):
-    monkeypatch.setattr(menu.notify, "send", lambda *arguments: "the mail server refused the account or password")
+    monkeypatch.setattr(menu.notify, "send", lambda *arguments, **more: "the mail server refused the account or password")
     keys("me@example.com" + ENTER + ENTER + ENTER + "wrong" + ENTER)  # Address, Gmail, same account, password
     assert menu.choose_email("") == ""
     assert "SMTP_PASSWORD" not in menu.notify.dotenv_values(menu.notify.ENV_FILE)
@@ -345,7 +345,7 @@ def test_several_model_names_can_be_typed():
 
 def test_gmail_account_is_saved_after_a_successful_test(project, keys, monkeypatch):
     sent = []
-    monkeypatch.setattr(menu.notify, "send", lambda title, message, address: sent.append(address) or "sent")
+    monkeypatch.setattr(menu.notify, "send", lambda title, message, address, **more: sent.append(address) or "sent")
     keys("you@example.com" + ENTER + ENTER + CTRL_U + "lab@gmail.com" + ENTER + "abcd efgh ijkl mnop" + ENTER)
     assert menu.choose_email("") == "you@example.com"
     assert sent == ["you@example.com"]
@@ -355,7 +355,7 @@ def test_gmail_account_is_saved_after_a_successful_test(project, keys, monkeypat
 
 
 def test_another_mail_server_can_be_used(project, keys, monkeypatch):
-    monkeypatch.setattr(menu.notify, "send", lambda *arguments: "sent")
+    monkeypatch.setattr(menu.notify, "send", lambda *arguments, **more: "sent")
     keys("2" + ENTER + "mail.example.com" + ENTER + CTRL_U + "465" + ENTER + ENTER + "a pass word" + ENTER)
     assert menu.set_up_sender("me@example.com")
     saved = menu.notify.dotenv_values(menu.notify.ENV_FILE)

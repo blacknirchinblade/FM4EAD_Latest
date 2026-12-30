@@ -65,7 +65,7 @@ ui_run_logged() {
 }
 
 # Email an alert when ALERT_EMAIL is set here or in .env. Never fails the calling script.
-# Usage: send_alert <title> [message] [--results <folder> --model <name>]
+# Usage: send_alert <title> [message] [--status <status>] [--results <folder> --model <name>]
 send_alert() {
     if [[ -v ALERT_EMAIL ]]; then
         [[ -n "$ALERT_EMAIL" ]] || return 0
