@@ -15,6 +15,7 @@ import rich.console
 from rich.theme import Theme
 
 ACCENT = "#0891b2"  # Chosen, active or running
+ACCENT_DARK, ACCENT_LIGHT = "#0e7490", "#22b8d6"  # The two ends of a bar
 VALUE = "#8b5cf6"   # Your own settings and nothing else
 GOOD = "#16a34a"    # Finished, or the best score
 WARNING = "#d97706"  # Needs a look: stopped, waiting for you, time left

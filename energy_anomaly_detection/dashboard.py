@@ -143,7 +143,7 @@ def _plan_facts(plan: Plan) -> Table:
     row = Table.grid(padding=(0, 2), expand=True)
     row.add_column(ratio=1)
     row.add_column(justify="right", no_wrap=True)
-    row.add_row(Bar(plan.finished, len(plan.cells), finished_style="green"),
+    row.add_row(Bar(plan.finished, len(plan.cells), finishes=True),
                 f"{plan.finished} of {len(plan.cells)} runs finished")
     return row
 

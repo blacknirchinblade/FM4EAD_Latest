@@ -44,7 +44,7 @@ def read_state(folder: Path) -> dict[str, Any]:
 
 def _bar(name: str, done: int, total: int, unit: str) -> tuple:
     done = min(done, total)
-    return (Text(name, "dim"), Bar(done, total, finished_style="green"),
+    return (Text(name, "dim"), Bar(done, total, finishes=True),
             Text(f"{done:,}/{total:,} {unit}", no_wrap=True))
 
 

@@ -7,12 +7,15 @@ __affiliation__ = "Edge Intelligence Lab, IISc"
 
 import time
 from contextlib import contextmanager
+from functools import lru_cache
 from typing import Iterator
 
 import rich.console
+from rich.color import Color, blend_rgb
 from rich.live import Live
 from rich.measure import Measurement
 from rich.segment import Segment
+from rich.style import Style
 from rich.table import Table
 from rich.text import Text
 
@@ -29,18 +32,30 @@ def dots(now: float) -> str:
     return DOTS[int(now * 10) % len(DOTS)]
 
 
-class Bar:
-    """A thick bar that shows how much is done, as wide as its place."""
+@lru_cache(maxsize=2048)
+def _blend(start: str, end: str, share: float) -> Style:
+    first, last = Color.parse(start).get_truecolor(), Color.parse(end).get_truecolor()
+    return Style(color=Color.from_triplet(blend_rgb(first, last, share)))
 
-    def __init__(self, done: float, total: float, style: str = "cyan", finished_style: str | None = None):
+
+class Bar:
+    """A thick bar that shows how much is done, as wide as its place. Its colour changes along the bar.
+
+    With ``finishes`` it goes towards the colour of finished work, and has only that colour when all is done.
+    """
+
+    def __init__(self, done: float, total: float, finishes: bool = False):
         self.share = min(1.0, max(0.0, done / total)) if total else 0.0
-        self.style = finished_style if finished_style and self.share == 1 else style
+        self.colours = (palette.ACCENT, palette.GOOD) if finishes else (palette.ACCENT_DARK, palette.ACCENT_LIGHT)
+        if finishes and self.share == 1:
+            self.colours = (palette.GOOD, palette.GOOD)
 
     def __rich_console__(self, console: rich.console.Console, options: rich.console.ConsoleOptions) -> rich.console.RenderResult:
         width = options.max_width
         full, part = divmod(int(self.share * width * 8), 8)
         filled = "#" * full if options.ascii_only else "█" * full + (PARTS[part] if part else "")
-        yield Segment(filled, console.get_style(self.style))
+        for place, block in enumerate(filled):
+            yield Segment(block, _blend(*self.colours, round(place / max(1, width - 1), 3)))
         yield Segment(("-" if options.ascii_only else EMPTY) * (width - len(filled)), console.get_style("dim"))
 
     def __rich_measure__(self, console: rich.console.Console, options: rich.console.ConsoleOptions) -> Measurement:
