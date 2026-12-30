@@ -13,22 +13,25 @@ import shlex
 import shutil
 import textwrap
 import time
+from contextlib import contextmanager
 from dataclasses import asdict, dataclass, field, replace
 from datetime import datetime
 from functools import lru_cache
 from pathlib import Path
 from statistics import fmean
-from typing import Any, Callable
+from typing import Any, Callable, Iterator
 
 import questionary
 import requests
-from questionary import Choice
-from rich.console import Console, Group
+from prompt_toolkit.output import ColorDepth
+from questionary import Choice, Separator
+from questionary.prompts.common import InquirerControl
+from rich.console import Group
 from rich.panel import Panel
 from rich.table import Table
 from rich.text import Text
 
-from energy_anomaly_detection import about
+from energy_anomaly_detection import about, palette
 from energy_anomaly_detection.cli import COMMANDS, DESCRIPTIONS, PROJECT_ROOT, _open_menu, _run
 from energy_anomaly_detection.utils import notify, tmux
 from energy_anomaly_detection.utils.time_left import (
@@ -51,11 +54,13 @@ THINKING = {
     "on": "The model reasons first. Much slower. A model that cannot think runs with thinking off.",
 }
 STYLE = questionary.Style([
-    ("qmark", "fg:ansicyan bold"), ("question", "bold"), ("answer", "fg:ansicyan"),
-    ("pointer", "fg:ansicyan bold"), ("highlighted", "fg:ansicyan bold"), ("selected", "fg:ansigreen"),
-    ("instruction", "fg:ansibrightblack"), ("disabled", "fg:ansibrightblack italic"),
+    ("qmark", f"fg:{palette.ACCENT} bold"), ("question", "bold"), ("answer", f"fg:{palette.ACCENT}"),
+    ("pointer", f"fg:{palette.ACCENT} bold"), ("highlighted", f"fg:{palette.ACCENT} bold"), ("selected", f"fg:{palette.GOOD}"),
+    ("value", f"fg:{palette.VALUE} bold"), ("instruction", f"fg:{palette.QUIET}"), ("disabled", f"fg:{palette.QUIET} italic"),
 ])
-console = Console()
+console = palette.Console()
+# Both libraries draw the same colours, or leave them out together
+COLOURS = {"color_depth": ColorDepth.TRUE_COLOR if console.color_system == "truecolor" else None}
 
 PROMPT = "meter_indices_v2_types_time"  # The prompt that run_all_buildings.sh uses
 OLD_RESULTS = "results/meter_indices_v1_explanations"  # The usual folder of the earlier prompt
@@ -79,21 +84,22 @@ class Settings:
 
 # Prompts. Each returns None when the user presses Ctrl+C, which means "go back".
 
+class _Setting(Choice):
+    """A setting with its present value, which is shown in its own colour."""
+
+    NAME_WIDTH = 17
+
+    def __init__(self, name: str, shown: str, value: str, **options: Any):
+        super().__init__(f"{name:<{self.NAME_WIDTH}}{shown}", value, **options)
+
+
 class _Option(Choice):
     """A choice whose text is fitted to the terminal each time it is drawn, so resizing works."""
 
-    def __init__(self, choice: Choice, label: str, key: str | None, group: list["_Option"], indent: int,
-                 above: Callable[[], Any] | None):
-        self._label, self._text, self._group, self._indent, self._above = label, choice.description, group, indent, above
+    def __init__(self, choice: Choice, label: str, key: str | None, indent: int):
+        self._label, self._text, self._indent = label, choice.description, indent
+        self._name_width = len(label) - len(choice.title) + choice.NAME_WIDTH if isinstance(choice, _Setting) else None
         super().__init__(label, choice.value, disabled=choice.disabled, checked=choice.checked, shortcut_key=key)
-
-    def _wrapped(self, indent: int) -> list[str]:
-        return textwrap.wrap(self._text or "", max(20, console.width - indent - 1))
-
-    def _inline(self) -> bool:
-        """Explain every option when all of it fits, otherwise only the highlighted one."""
-        lines = sum(1 + (0 if option.disabled else len(option._wrapped(6))) for option in self._group)
-        return lines + 4 + _height(self._above) <= console.height
 
     @property
     def title(self) -> Any:
@@ -101,10 +107,9 @@ class _Option(Choice):
         label = self._label if len(self._label) <= room else self._label[:room - 1] + "…"
         if self.disabled:
             return label
-        tokens = [("bold", label)]
-        if self._inline():
-            tokens += [("fg:ansibrightblack", f"\n      {line}") for line in self._wrapped(6)]
-        return tokens
+        if self._name_width:
+            return [("class:text", label[:self._name_width]), ("class:value", label[self._name_width:])]
+        return [("class:text", label)]
 
     @title.setter
     def title(self, value: Any) -> None:
@@ -112,44 +117,93 @@ class _Option(Choice):
 
     @property
     def description(self) -> str | None:
-        if not self._text or self._inline():
-            return None
-        return "\n  ".join(textwrap.wrap(f"Description: {self._text}", max(20, console.width - 3))).removeprefix("Description: ")
+        return "\n   ".join(textwrap.wrap(self._text, max(20, console.width - 4))) if self._text else None
 
     @description.setter
     def description(self, value: Any) -> None:
         pass
 
 
+def _polish(control: InquirerControl) -> None:
+    """Colour the chosen option and show its explanation below the list, without the word "Description"."""
+    draw = control.text
+
+    def drawn() -> list[tuple[str, str]]:
+        tokens, chosen = [], False
+        for style, text in draw():
+            if text.startswith("  Description: "):
+                style, text = "class:instruction", f"\n   {text.removeprefix('  Description: ')}"
+            elif style == "class:pointer":
+                chosen = True
+            elif text == "\n":
+                chosen = False
+            elif chosen and style == "class:text":
+                style = "class:highlighted"
+            tokens.append((style, text))
+        return tokens
+
+    control.text = drawn
+
+
 def _height(above: Callable[[], Any] | None) -> int:
     return len(console.render_lines(above(), console.options.update(height=None))) if above else 0
 
 
-def _with_landing(content: Any, choices: int) -> Group:
+def _with_landing(content: Any, choices: int, gap: bool = False) -> Group:
     """Put the project name above ``content``, as large as the terminal allows with this many choices below."""
-    taken = _height(lambda: content) + choices + 5  # The question, the explanation of one choice and a free line
-    return Group(about.landing(console, console.height - taken), content)
+    taken = _height(lambda: content) + choices + 6 + gap  # The question, an empty line, the explanation of one choice and a free line
+    return Group(*([Text()] if gap else []), about.landing(console, console.height - taken), content)
 
 
-def _explain(choices: list, numbered: bool, above: Callable[[], Any] | None = None) -> list[Choice]:
-    """Number the options and explain each one, as far as the terminal has room."""
-    shown: list[_Option] = []
-    for number, choice in enumerate(choices, 1):
+def _explain(choices: list, numbered: bool) -> list[Choice]:
+    """Number the options. The explanation of the chosen one is shown below the list."""
+    shown: list[Choice] = []
+    number = 0
+    for choice in choices:
+        if isinstance(choice, Separator):
+            shown.append(choice)
+            continue
+        number += 1
         key = str(number) if numbered and number <= 9 else None
         label = f"{f'{key}.' if key else '  '} {choice.title}" if numbered else choice.title
-        shown.append(_Option(choice, label, key, shown, 3 if numbered else 5, above))
+        shown.append(_Option(choice, label, key, 3 if numbered else 5))
     return shown
 
 
-def _ask(question: questionary.Question, above: Callable[[], Any] | None = None) -> Any:
-    """Ask with ``above`` shown over the question, and draw both again when the terminal is resized."""
+_leave_answers = True  # Whether an answered question leaves a line with its answer
+
+
+@contextmanager
+def _without_answers() -> Iterator[None]:
+    """Leave nothing behind from the questions asked here, because the screen that follows shows the answers."""
+    global _leave_answers
+    before, _leave_answers = _leave_answers, False
+    try:
+        yield
+    finally:
+        _leave_answers = before
+
+
+def _ask(question: questionary.Question, above: Callable[[], Any] | None = None, keep: tuple = ()) -> Any:
+    """Ask with ``above`` shown over the question, and draw both again when the terminal is resized.
+
+    ``above`` disappears with the question, so that going back does not show it twice. It stays after an answer in ``keep``.
+    """
     app = question.application
+    # tmux copies the screen into its history when all of it is erased at once, so erase the first line on its own.
+    # Save the cursor, erase this line, go one down, erase the rest and return.
+    app.output.erase_down = lambda: app.output.write_raw("\x1b7\x1b[K\x1b[B\r\x1b[J\x1b8")
+    if not _leave_answers:
+        app.erase_when_done = True
+    for window in app.layout.find_all_windows():
+        if isinstance(window.content, InquirerControl):
+            _polish(window.content)
 
     def redraw() -> None:
         # A terminal moves long lines when it is resized, so start again on an empty screen
         app.renderer.erase(leave_alternate_screen=False)
-        app.output.erase_screen()
         app.output.cursor_goto(0, 0)
+        app.output.erase_down()
         app.output.flush()
         if above:
             console.print(above())
@@ -159,7 +213,16 @@ def _ask(question: questionary.Question, above: Callable[[], Any] | None = None)
     app._on_resize = redraw
     if above:
         console.print(above())
-    return question.ask(kbi_msg="")
+    try:
+        answer = question.unsafe_ask()
+    except KeyboardInterrupt:
+        answer = None
+    if above and (answer is None or answer not in keep):
+        app.output.write_raw("\r")
+        app.output.cursor_up(_height(above))
+        app.output.erase_down()
+        app.output.flush()
+    return answer
 
 
 def _fit(instruction: str, message: str) -> str:
@@ -168,14 +231,16 @@ def _fit(instruction: str, message: str) -> str:
 
 
 def _show_answer(message: str, answer: str) -> None:
-    console.print(f" [bold]{message}[/bold] [cyan]{answer}[/cyan]", highlight=False)
+    if _leave_answers:
+        console.print(f" [bold]{message}[/bold] [cyan]{answer}[/cyan]", highlight=False)
 
 
-def _select(message: str, choices: list[Choice], default: Any = None, above: Callable[[], Any] | None = None) -> Any:
+def _select(message: str, choices: list[Choice], default: Any = None, above: Callable[[], Any] | None = None,
+            keep: tuple = ()) -> Any:
     answer = _ask(questionary.select(
-        message, choices=_explain(choices, numbered=True, above=above), default=default, style=STYLE, qmark="", pointer="❯",
+        message, choices=_explain(choices, numbered=True), default=default, style=STYLE, qmark="", pointer="❯", **COLOURS,
         use_shortcuts=True, use_jk_keys=False, instruction=_fit("(↑↓ or number, Enter; Ctrl+C back)", message),
-        erase_when_done=True), above)
+        erase_when_done=True), above, keep)
     if answer is not None:
         _show_answer(message, next(" ".join(choice.title.split()) for choice in choices if choice.value is answer))
     return answer
@@ -183,7 +248,7 @@ def _select(message: str, choices: list[Choice], default: Any = None, above: Cal
 
 def _checkbox(message: str, choices: list[Choice], show: Callable[[Any], str] = str) -> list | None:
     answer = _ask(questionary.checkbox(
-        message, choices=_explain(choices, numbered=False), style=STYLE, qmark="", pointer="❯",
+        message, choices=_explain(choices, numbered=False), style=STYLE, qmark="", pointer="❯", **COLOURS,
         validate=lambda chosen: bool(chosen) or "Choose at least one with Space",
         instruction=_fit("(Space ticks, a all, Enter accepts; Ctrl+C back)", message),
         erase_when_done=True))
@@ -202,7 +267,7 @@ def _text(message: str, example: str, check: Callable[[str], Any], default: str 
         return True
 
     value = _ask(questionary.text(message, default=default, instruction=f"({example}) ", validate=validate,
-                                  style=STYLE, qmark=""))
+                                  style=STYLE, qmark="", **COLOURS))
     return None if value is None else check(value)
 
 
@@ -684,7 +749,7 @@ def confirm_run(settings: Settings, counts: dict | None, known: list[int] | None
                               description="A short check of every model and window size. Its results are kept for the full run."))
     choices += [Choice("Show the commands", "commands", description="To copy them, or to run without this menu."),
                 Choice("Change settings", "change")]
-    answer = _select("Start?", choices, above=lambda: Group(*notes))
+    answer = _select("Start?", choices, above=lambda: Group(*notes), keep=("start", "trial", "commands"))
     while answer == "commands":
         for env, command in build_runs(settings):
             console.print(show_command(env, command), highlight=False, markup=False, soft_wrap=True)
@@ -778,35 +843,38 @@ def run_experiment(settings: Settings | None = None) -> int:
     while True:
         counts = count_windows(settings.windows)
         calls = f"up to {count_calls(settings, counts):,} model calls" if counts else "dataset missing"
-        focus = _select("Set up the experiment", [
-            Choice(f"Start            {calls}", "start", disabled=None if counts else "dataset missing",
-                   description="Shows a summary first. Nothing runs until you confirm."),
-            Choice(f"Models           {', '.join(settings.models)}", "models",
-                   description="Tick models or type a name. Missing ones are downloaded."),
-            Choice(f"Window sizes     {', '.join(map(str, settings.windows))} hours", "windows",
-                   description="How many hours the model sees at once. Tick sizes or type your own, such as 6 or 96."),
-            Choice(f"Thinking         {settings.thinking}", "thinking",
-                   description="Whether the model reasons before it answers."),
-            Choice(f"Buildings        {describe_buildings(settings, known)}", "buildings",
-                   description="All buildings, the first few, or IDs that you type."),
-            Choice(f"Normal windows   {settings.normal_windows}", "normal",
-                   description="Also test windows without anomalies, to measure false alarms."),
-            *([Choice(f"GPUs             {gpus.describe(settings)}", "gpus",
-                      description="Run one model on each GPU at the same time, or one after another.")] if several else []),
-            Choice(f"Results folder   {settings.output_root}", "folder",
-                   description="Where results are saved, with one subfolder per window size."),
-            Choice(f"Email alert      {settings.email or 'off'}", "email",
-                   description="Optional. Type an address to hear when a model finishes or a run fails."),
-            Choice("Back", "back"),
-        ], focus if counts or focus != "start" else "models")
+        with _without_answers():
+            focus = _select("Set up the experiment", [
+                _Setting("Start", calls, "start", disabled=None if counts else "dataset missing",
+                         description="Shows a summary first. Nothing runs until you confirm."),
+                _Setting("Models", ", ".join(settings.models), "models",
+                         description="Tick models or type a name. Missing ones are downloaded."),
+                _Setting("Window sizes", f"{', '.join(map(str, settings.windows))} hours", "windows",
+                         description="How many hours the model sees at once. Tick sizes or type your own, such as 6 or 96."),
+                _Setting("Thinking", settings.thinking, "thinking",
+                         description="Whether the model reasons before it answers."),
+                _Setting("Buildings", describe_buildings(settings, known), "buildings",
+                         description="All buildings, the first few, or IDs that you type."),
+                _Setting("Normal windows", settings.normal_windows, "normal",
+                         description="Also test windows without anomalies, to measure false alarms."),
+                *([_Setting("GPUs", gpus.describe(settings), "gpus",
+                            description="Run one model on each GPU at the same time, or one after another.")] if several else []),
+                _Setting("Results folder", settings.output_root, "folder",
+                         description="Where results are saved, with one subfolder per window size."),
+                _Setting("Email alert", settings.email or "off", "email",
+                         description="Optional. Type an address to hear when a model finishes or a run fails."),
+                Choice("Back", "back"),
+            ], focus if counts or focus != "start" else "models")
         if focus in (None, "back"):
             return 0
         if focus == "start" and several and settings.gpus is None:
-            edit_setting(settings, "gpus", known)
+            with _without_answers():
+                edit_setting(settings, "gpus", known)
             if settings.gpus is None:
                 continue
         if focus != "start":
-            edit_setting(settings, focus, known)
+            with _without_answers():
+                edit_setting(settings, focus, known)
             if own:
                 save_settings(settings)
             continue
@@ -1474,19 +1542,23 @@ def main_menu(sections: dict[str, Any]) -> int:
         offer_to_continue()
     except KeyboardInterrupt:
         pass
+    returned = False
     while True:
         status = read_status()
         watch = [Choice("Watch the running experiment", "watch", description="Go to its window. This menu stays open.")] \
             if tmux.find_window("running") else []
+        gap = [Separator(" ")] if console.height >= 30 else []  # Between experiments, results and this computer
         choices = [
             *watch,
             Choice("Run an experiment", "run", description="Choose models, windows and buildings, then start."),
             Choice("Continue a stopped run", "resume", description="Go on where it stopped. Finished buildings are kept."),
             Choice("Redo failed windows", "redo", description="Ask again only for windows without a usable answer. Good answers are kept."),
-            Choice("Dashboard", "dashboard", description="Full screen: progress, time left, best scores and the GPU, live."),
-            Choice("View results", "results", description="Compare scores and see where the files are."),
             Choice("Add a model to an earlier experiment", "add",
                    description="Uses the same settings and folder, so all models can be compared."),
+            *gap,
+            Choice("Dashboard", "dashboard", description="Full screen: progress, time left, best scores and the GPU, live."),
+            Choice("View results", "results", description="Compare scores and see where the files are."),
+            *gap,
             Choice("Check models", "models", description="Test models on a few windows before a long run."),
             Choice("Stop or clean up", "clean", description="Stop a run, free the GPU, delete old results, or close tmux."),
             Choice("Email alerts", "alerts", description="Optional email when a model finishes or a run fails."),
@@ -1494,7 +1566,8 @@ def main_menu(sections: dict[str, Any]) -> int:
             Choice("Other tools", "tools", description="Dataset, evaluation and test commands."),
             Choice("Exit", "exit"),
         ]
-        choice = _select("What would you like to do?", choices, above=lambda: _with_landing(status, len(choices)))
+        with _without_answers():
+            choice = _select("What would you like to do?", choices, above=lambda: _with_landing(status, len(choices), gap=returned))
         if choice in (None, "exit"):
             return 0
         try:
@@ -1506,7 +1579,7 @@ def main_menu(sections: dict[str, Any]) -> int:
                 sections[choice]()
         except KeyboardInterrupt:
             pass  # Ctrl+C while something loads also goes back
-        console.print()
+        returned = True
 
 
 def clean_up() -> int:

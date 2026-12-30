@@ -25,7 +25,7 @@ from rich.progress_bar import ProgressBar
 from rich.table import Table
 from rich.text import Text
 
-from energy_anomaly_detection import about, menu
+from energy_anomaly_detection import about, menu, palette
 from energy_anomaly_detection.plan import Plan, Score, find_problems, read_plan, read_score
 from energy_anomaly_detection.utils import tmux
 from energy_anomaly_detection.utils.computer_usage import ComputerMonitor, count_lines
@@ -293,7 +293,7 @@ def draw(snapshot: Snapshot | None, console: Console) -> Layout:
 
 def show(refresh: float = 2.0) -> str | None:
     """Show the dashboard until a key is pressed, and return the chosen menu section."""
-    console = Console()
+    console = palette.Console()
     state: dict[str, Snapshot | None] = {"snapshot": None}
     closed = threading.Event()
 

@@ -10,11 +10,10 @@ import json
 import sys
 from pathlib import Path
 
-from rich.console import Console
-
 PROJECT_ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(PROJECT_ROOT))
 
+from energy_anomaly_detection import palette  # noqa: E402
 from energy_anomaly_detection.evaluation import recalculate  # noqa: E402
 from energy_anomaly_detection.evaluation.advanced_metrics import METRICS_VERSION  # noqa: E402
 
@@ -24,7 +23,7 @@ def main() -> int:
     parser.add_argument("--path", type=Path, default=PROJECT_ROOT / "results", help="An experiment, or a folder with experiments (default: results)")
     parser.add_argument("--dry-run", action="store_true", help="Only list what would be updated")
     args = parser.parse_args()
-    console, failed, updated = Console(), 0, 0
+    console, failed, updated = palette.Console(), 0, 0
     for config_path in sorted(args.path.rglob("experiment_config.json")):
         folder = config_path.parent
         version = json.loads(config_path.read_text()).get("metrics_version")

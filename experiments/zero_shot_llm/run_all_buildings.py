@@ -99,7 +99,7 @@ from energy_anomaly_detection.data.feature_registry import (
     FeatureRegistry, PromptRegistry, print_available_options
 )
 # Import advanced metrics
-from energy_anomaly_detection import about
+from energy_anomaly_detection import about, palette
 from energy_anomaly_detection.utils import cpu_guard, notify
 from energy_anomaly_detection.utils.run_screen import RunScreen
 from energy_anomaly_detection.utils.time_left import TimeLeft, anomalous_windows, normal_sample_size
@@ -327,7 +327,7 @@ def warm_up_model(model_name: str, port: int = OLLAMA_PORT) -> bool:
 
 def ensure_ollama_ready(model_name: str) -> bool:
     """Start Ollama if needed, download the model if needed, and load it"""
-    console = Console()
+    console = palette.Console()
     if not check_ollama_running(OLLAMA_PORT):
         with console.status(f"Starting Ollama on port {OLLAMA_PORT}"):
             started = start_ollama(OLLAMA_PORT)
@@ -869,7 +869,7 @@ def process_window(window: pd.DataFrame, window_index: int, building_id: int,
         if saved:
             if saved['full_prompt'] != full_prompt:
                 # Not an Exception, so that it ends the run instead of counting as one more failed window
-                Console(stderr=True).print("[red]The prompt or the data has changed since this experiment ran, so its "
+                palette.Console(stderr=True).print("[red]The prompt or the data has changed since this experiment ran, so its "
                                            "failed windows cannot be redone.[/red] The saved results are unchanged.")
                 sys.exit(2)
             response = {**saved, 'content': saved['raw_response'], 'success': True}
@@ -1129,7 +1129,7 @@ def process_windows_parallel(
         List of (window_index, window_log, is_misaligned) tuples
     """
     if console is None:
-        console = Console()
+        console = palette.Console()
     
     total_windows = len(windows)
     normal_windows = normal_windows or set()
@@ -1338,7 +1338,7 @@ def process_building(building_id: int, building_data: pd.DataFrame,
         answered: Called after each answer with the number of windows answered so far (parallel mode only)
     """
     if console is None:
-        console = Console()
+        console = palette.Console()
     
     # Create building-specific logger
     building_logger = BuildingSpecificLogger(
@@ -2231,14 +2231,14 @@ def resolve_thinking_mode(model_name: str, requested: str) -> str:
     supported = get_thinking_modes(model_name)
     if requested in supported:
         return requested
-    Console().print(f"[yellow]{model_name} has no thinking {requested} mode; "
+    palette.Console().print(f"[yellow]{model_name} has no thinking {requested} mode; "
                     f"running with thinking {supported[0]}.[/yellow]")
     return supported[0]
 
 
 def run_thinking_modes(model_name: str, cli_args: List[str]) -> int:
     """Run each supported thinking mode as its own experiment and return an exit code."""
-    console = Console()
+    console = palette.Console()
     if not ensure_ollama_ready(model_name):
         return 1
     modes = get_thinking_modes(model_name)
@@ -2318,7 +2318,7 @@ def answer_alone(args: argparse.Namespace, model: OllamaModel, window_size: int,
 
 def redo_with_more_room() -> int:
     """Ask the windows again whose thinking did not fit, one at a time with the largest context that fits."""
-    console = Console()
+    console = palette.Console()
     console.print("\nSome answers needed more room for thinking. Asking these windows again, one at a time.")
     options = [option for option in sys.argv[1:] if option != '--clean']  # The results so far are needed
     command = [sys.executable, str(Path(__file__).resolve()), *options, '--parallel-windows', '1', '--redo-failed']
@@ -2448,7 +2448,7 @@ def main():
     
     # Handle --list-models flag
     if args.list_models:
-        console = Console()
+        console = palette.Console()
         console.print("[bold]Available models by provider[/bold]")
         
         models = APIModel.list_models()
@@ -2469,7 +2469,7 @@ def main():
     
     # Validate API key for cloud providers
     if args.provider in ['openrouter', 'gemini'] and not api_key:
-        console = Console()
+        console = palette.Console()
         console.print(f"[red] API key required for {args.provider}![/red]")
         console.print(f"[yellow]Set {args.provider.upper()}_API_KEY in .env or use --api-key[/yellow]")
         return
@@ -2568,7 +2568,7 @@ def main():
     if args.resume:
         resumable_dir = find_resumable_experiment(output_dir, config)
         if args.redo_failed and not resumable_dir:
-            Console().print(f"[red]No experiment with these settings was found in[/red] {output_dir}")
+            palette.Console().print(f"[red]No experiment with these settings was found in[/red] {output_dir}")
             sys.exit(2)
         if resumable_dir:
             resumed_config = json.loads((resumable_dir / "experiment_config.json").read_text())
@@ -2581,7 +2581,7 @@ def main():
                     config[key] = resumed_config[key]
     experiment_dir = output_dir / experiment_name
     
-    console = Console()
+    console = palette.Console()
     
     # Clean previous results if requested
     if args.clean:

@@ -275,7 +275,7 @@ class ComputerMonitor:
                     content = Group(content, rows)
         names = [*(["GPUs" if len(self.gpus) > 1 else "GPU"] if self.gpus else []), *(["CPU"] if self.cpu else [])]
         return Panel(content, title=Text(" and ".join(names), "bold"), title_align="left",
-                     border_style="magenta", box=box.ROUNDED, padding=(0, 1))
+                     border_style="blue", box=box.ROUNDED, padding=(0, 1))
 
     @staticmethod
     def _details(name: str, facts: Text, item: Usage | CpuUsage, history: Iterable[float], style: str, *more: tuple) -> list:
@@ -288,7 +288,7 @@ class ComputerMonitor:
         rows.add_column(ratio=1)
         rows.add_column(justify="right", no_wrap=True, min_width=9)
         rows.add_row("Usage", Trend(history, style), _percent(item.busy))
-        rows.add_row("Memory", _bar(item.memory, item.total, "magenta"), _memory(item))
+        rows.add_row("Memory", _bar(item.memory, item.total, "cyan"), _memory(item))
         for row in more:
             rows.add_row(*row)
         return [title, rows]
