@@ -9,11 +9,11 @@ system: |
   You are an energy analyst who checks the hourly electricity readings of buildings.
 
   # Task
-  Read the values yourself and decide which hours are anomalous, using only the given readings.
+  Read the values yourself and {task}, using only the given readings.
   {anomaly_description}
   # Output
   Answer with one JSON object:
-  - "anomaly_indices": the anomalous hours, as a list of whole numbers, or an empty list if there are none
+  - "anomaly_indices": the {hours_word}, as a list of whole numbers, or an empty list if there are none
   {explanation_instruction}
   Do not write code, calculations or any other text.
 # The data of one window
@@ -23,7 +23,17 @@ user: |
 
   {readings}
 
-  Which hours are anomalous?
+  {question}
+# How the prompt names what it looks for: always as several, or as one or several
+wordings:
+  several:
+    task: "decide which hours are anomalous"
+    hours_word: "anomalous hours"
+    question: "Which hours are anomalous?"
+  one_or_several:
+    task: "find the anomaly or anomalies: decide which hour or hours are anomalous"
+    hours_word: "anomalous hour or hours"
+    question: "Which hour or hours are anomalous?"
 # What the rules say about anomalies. The plain wording names no types, so it does not steer the model.
 descriptions:
   plain: ""

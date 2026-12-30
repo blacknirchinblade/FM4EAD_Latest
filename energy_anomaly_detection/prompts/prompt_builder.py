@@ -68,6 +68,7 @@ METER_PROFILES = {
     "meter_indices_v2_time": ("plain", "time"),
     "meter_indices_v2_change": ("plain", "change"),
     "meter_indices_v2_types_time": ("types", "time"),  # The default: best average F1 on windows not used to write the prompts
+    "meter_indices_v2_types_time_one_or_several": ("types", "time", "one_or_several"),  # Being compared with the default
 }
 
 
@@ -423,13 +424,20 @@ Engineered Features (GTE):
             raise RuntimeError("Experimental prompt profiles require the YAML prompt loader")
         return self.loader.get_experimental_prompt("meter_indices_v2")
 
+    @staticmethod
+    def _wording(profile: Dict[str, Any], prompt_profile: str) -> Dict[str, str]:
+        """Return how the prompt names what it looks for: "anomalous hours" unless the profile says otherwise."""
+        return profile["wordings"][(*METER_PROFILES[prompt_profile], "several")[2]]
+
     def build_system_prompt(self, prompt_profile: str, include_explanation: bool) -> str:
         """Return the rules that go to the model as system prompt, or nothing for profiles that have only one part."""
         if not METER_PROFILES.get(prompt_profile):
             return ""
         profile = self._meter_indices_v2()
+        wording = self._wording(profile, prompt_profile)
         description = profile["descriptions"][METER_PROFILES[prompt_profile][0]]
         prompt = profile["system"].format(
+            task=wording["task"], hours_word=wording["hours_word"],
             anomaly_description=f"{description}\n",
             explanation_instruction=(
                 '- "explanations": for each anomalous hour, its "index" and a short "reason" based on its reading'
@@ -443,6 +451,7 @@ Engineered Features (GTE):
         return profile["user"].format(
             hours=len(meter_readings), last_index=len(meter_readings) - 1,
             format_description=profile["formats"][style], readings=format_readings(meter_readings, style, start_hour),
+            question=self._wording(profile, prompt_profile)["question"],
         ).strip()
 
     def _build_feature_context(

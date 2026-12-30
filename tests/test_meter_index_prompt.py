@@ -299,3 +299,14 @@ def test_a_thinking_answer_in_a_wrong_format_still_gets_the_reminder(monkeypatch
     model.thinking = "on"
     assert model.generate_response_with_retry("data", 6, max_retries=3, system='Answer with "anomaly_indices"')["success"]
     assert "FORMAT REMINDER" in model.asked[1][0] and model.asked[1][1] == pytest.approx(0.17)
+
+
+def test_the_wording_for_one_or_several_changes_only_the_words_for_the_hours():
+    builder, readings = PromptBuilder(), [10.0, 90.0, 11.0]
+
+    def whole(name):
+        return builder.build_system_prompt(name, True) + builder._build_meter_indices_v2_prompt(readings, name, 0)
+
+    default, either = whole("meter_indices_v2_types_time"), whole("meter_indices_v2_types_time_one_or_several")
+    assert "find the anomaly or anomalies" in either and "anomaly or anomalies" not in default
+    assert either.replace("find the anomaly or anomalies: ", "").replace("hour or hours", "hours") == default
