@@ -29,6 +29,7 @@ from rich.text import Text
 
 from energy_anomaly_detection import menu
 from energy_anomaly_detection.menu import Settings, console
+from energy_anomaly_detection.utils.busy import working
 from energy_anomaly_detection.utils.computer_usage import ComputerMonitor
 from energy_anomaly_detection.utils.run_screen import WindowKeys, read_state, run_panel
 
@@ -276,7 +277,7 @@ class Queue:
 
     def _stop(self) -> None:
         """Ctrl+C reaches the runs too, so normally they only need a moment to save."""
-        with console.status("Stopping; finished buildings are saved"):
+        with working("Stopping; finished buildings are saved", console):
             for wait, number in ((20, signal.SIGTERM), (5, signal.SIGKILL)):
                 end = time.monotonic() + wait
                 while any(process.poll() is None for _, process, _ in self.active.values()) and time.monotonic() < end:
@@ -315,7 +316,7 @@ def run_on_gpus(settings: Settings, gpus: list[Gpu]) -> tuple[int, list[str], li
     try:
         for server in servers:
             server.start()
-        with console.status(f"Starting Ollama on {len(servers)} GPUs"):
+        with working(f"Starting Ollama on {len(servers)} GPUs", console):
             ready = [server.wait() for server in servers]
         if not all(ready):
             console.print("[yellow]Ollama did not start on every GPU, so the models run one after another.[/yellow]")
@@ -340,5 +341,6 @@ def run_on_gpus(settings: Settings, gpus: list[Gpu]) -> tuple[int, list[str], li
     except KeyboardInterrupt:
         return 130, [], []
     finally:
-        for server in servers:
-            server.stop()
+        with working("Closing the Ollama servers of this run", console):
+            for server in servers:
+                server.stop()

@@ -94,7 +94,7 @@ for i in "${!WINDOWS[@]}"; do
         mkdir -p "$(dirname "$RESTART_LOG")"
         printf '%s  %s  %sh  attempt %s ended with code %s\n' "$(date '+%F %T')" "$MODEL" "$window" "$attempt" "$code" >> "$RESTART_LOG"
         ui_note "${window}h stopped unexpectedly. Starting it again (attempt $((attempt + 1)) of ${ATTEMPTS}); finished buildings are kept."
-        sleep "${RETRY_WAIT:-5}"
+        ui_busy "Starting again in a moment" sleep "${RETRY_WAIT:-5}"
     done
     if (( code == 130 )); then
         ui_note "Stopped. Finished buildings are saved; run the same command again to continue."

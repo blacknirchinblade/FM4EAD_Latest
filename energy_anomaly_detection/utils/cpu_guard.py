@@ -16,11 +16,14 @@ import time
 from collections import Counter
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
-from typing import Callable, Iterable, Sequence
+from typing import IO, Callable, Iterable, Sequence
+
+from energy_anomaly_detection.utils.busy import working
 
 SYSTEM_CPUS = Path("/sys/devices/system/cpu")
 # Tries for each core. Weak cores mostly fail alone at the highest speed, so the fastest are tried more often
 TRIES, FAST_TRIES = 6, 30
+TOGETHER = 4  # All CPUs at once take about as long as this many single tries
 TRY_SECONDS = 20  # A try normally takes under a second; a faulty core can also hang
 LOG_DAYS = 30
 LOG_CRASHES = 3
@@ -184,11 +187,12 @@ def judge(faulty: set[frozenset[int]], logged: Counter) -> set[int]:
     return {cpu for core in bad for cpu in core}
 
 
-def check(show: Callable[[str], None] = lambda text: None) -> tuple[set[int], bool]:
+def check(show: Callable[[str], None] = lambda text: None,
+          progress: Callable[[int, int], None] = lambda done, total: None) -> tuple[set[int], bool]:
     """Test every core and save the outcome. Returns the CPUs to avoid and whether enough good ones remain.
 
     Known faulty cores are tested too but stay on the list: a rare fault can pass a test, so only ``forget``
-    removes them.
+    removes them. ``show`` gets what is tested now and ``progress`` how many tries are done.
     """
     known = bad_cpus()
     cores = sorted({same_core(cpu) for cpu in all_cpus()}, key=min)
@@ -196,10 +200,13 @@ def check(show: Callable[[str], None] = lambda text: None) -> tuple[set[int], bo
     fast = [core for core in cores if _speed(min(core)) == top]
     if len(fast) * 2 > len(cores):
         fast = []  # All cores are alike
+    tries = [FAST_TRIES if core in fast else TRIES for core in cores]
+    total = sum(tries) + 2 * TOGETHER
     outputs: list[tuple[frozenset[int], str | None]] = []
     for number, core in enumerate(cores, 1):
         show(f"Testing core {number} of {len(cores)} (CPU {format_cpus(core)})")
-        for attempt in range(FAST_TRIES if core in fast else TRIES):
+        for attempt in range(tries[number - 1]):
+            progress(sum(tries[:number - 1]) + attempt, total)
             outputs.append((core, _try_cpu(sorted(core)[attempt % len(core)])))  # Both numbers of a core in turn
             if outputs[-1][1] is None or outputs[-1][1].startswith("CPU "):
                 break
@@ -207,7 +214,8 @@ def check(show: Callable[[str], None] = lambda text: None) -> tuple[set[int], bo
     show(f"Testing all {len(cpus)} CPUs together")
     if cpus:
         with ThreadPoolExecutor(len(cpus)) as pool:
-            for _ in range(2):
+            for turn in range(2):
+                progress(sum(tries) + turn * TOGETHER, total)
                 outputs += zip(map(same_core, cpus), pool.map(_try_cpu, cpus))
     outputs = [(core, output) for core, output in outputs if output is not None]
     common = Counter(output for _, output in outputs).most_common(1)
@@ -229,17 +237,31 @@ def _learn(known: set[int], failed: set[frozenset[int]]) -> tuple[set[int], bool
     return bad, True
 
 
+def _check_and_show() -> tuple[set[int], bool]:
+    with working("Testing the CPU") as status:
+        return check(status.update, status.progress)
+
+
+def _wait_for_lock(lock: IO) -> None:
+    """Wait while another run tests the CPU."""
+    try:
+        fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except OSError:
+        with working("Another run is testing the CPU; waiting for it"):
+            fcntl.flock(lock, fcntl.LOCK_EX)
+
+
 def before_run() -> None:
     """Test every core before an experiment starts, unless the menu or script that started it already did."""
     if not hasattr(os, "sched_setaffinity") or os.environ.get("ENERGY_ALL_CPUS"):
         return
     state_folder().mkdir(parents=True, exist_ok=True)
     with open(state_folder() / ".lock", "w") as lock:
-        fcntl.flock(lock, fcntl.LOCK_EX)
+        _wait_for_lock(lock)
         if not os.environ.get(TESTED):
             print("Testing the CPU cores before the run, about 2 minutes.", flush=True)
             print(f"This computer has {describe_cpus()}.", flush=True)
-            bad, enough = check()
+            bad, enough = _check_and_show()
             if not enough:
                 print("Errors on many CPU cores: results can be wrong. Check the memory, the BIOS and the installation.", flush=True)
             elif bad:
@@ -280,7 +302,7 @@ def after_crash() -> None:
             bad, enough = _learn(known, set())  # Tested just now, so only read the log
         else:
             print("This crash can come from a faulty CPU core. Testing the cores, which takes a minute or two.", flush=True)
-            bad, enough = check()
+            bad, enough = _check_and_show()
     if not enough:
         print("Errors on many CPU cores: check the memory (XMP or EXPO), the BIOS and the installation.", flush=True)
     elif bad - known:
@@ -288,6 +310,17 @@ def after_crash() -> None:
 
 
 # Starting programs
+
+def _wait_for_start(process: subprocess.Popen, started: Path) -> bool:
+    """Show that the program is loading. Returns whether it started; if not, it ended or hangs."""
+    end = time.monotonic() + START_SECONDS
+    with working("Loading the program"):
+        while not started.exists() and process.poll() is None and time.monotonic() < end:
+            time.sleep(0.02)
+    loaded = started.exists()
+    started.unlink(missing_ok=True)  # The program waits for this, so that both never write at the same time
+    return loaded
+
 
 def run_watched(command: Sequence[str], **options) -> int:
     """Run an experiment script. End it if it hangs while starting, and look for the cause of a crash.
@@ -300,17 +333,15 @@ def run_watched(command: Sequence[str], **options) -> int:
         environment = {**(options.pop("env", None) or os.environ), STARTED_FILE: str(started)}
         with subprocess.Popen(command, env=environment, **options) as process:
             try:
-                try:
-                    code = process.wait(START_SECONDS)
-                except subprocess.TimeoutExpired:
-                    if not started.exists():
-                        print(f"The program hung while starting ({START_SECONDS} s), so it was ended.", flush=True)
-                        process.kill()
-                    code = process.wait()
+                loaded = _wait_for_start(process, started)
+                if not loaded and process.poll() is None:
+                    print(f"The program hung while starting ({START_SECONDS} s), so it was ended.", flush=True)
+                    process.kill()
+                code = process.wait()
             except BaseException:
                 process.kill()
                 raise
-        if code < 0 or (code not in (0, 2, 130) and not started.exists()):
+        if code < 0 or (code not in (0, 2, 130) and not loaded):
             after_crash()
     return code
 
@@ -319,5 +350,8 @@ def mark_started() -> None:
     if path := os.environ.pop(STARTED_FILE, None):
         try:
             Path(path).touch()
+            end = time.monotonic() + 1
+            while os.path.exists(path) and time.monotonic() < end:
+                time.sleep(0.01)
         except OSError:
             pass

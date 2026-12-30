@@ -34,6 +34,7 @@ from rich.text import Text
 from energy_anomaly_detection import about, palette
 from energy_anomaly_detection.cli import COMMANDS, DESCRIPTIONS, PROJECT_ROOT, _open_menu, _run
 from energy_anomaly_detection.utils import notify, tmux
+from energy_anomaly_detection.utils.busy import working
 from energy_anomaly_detection.utils.time_left import (
     anomalous_windows, format_duration, normal_sample_size,
 )
@@ -525,7 +526,7 @@ def correct_names(models: list[str]) -> list[str] | None:
         if model in installed:
             correct.append(model)
             continue
-        with console.status(f"Looking up {model}"):
+        with working(f"Looking up {model}", console):
             found = model_names.exists(model)
             similar = model_names.suggest(model, installed) if found is False else []
         if found is not False:
@@ -763,7 +764,8 @@ def try_one_building(settings: Settings) -> int:
     code = start_runs(trial, remember=False)
     if code:
         return code
-    scored = [(run, read_scores(run), count_failures(run)) for run in runs_of(settings) if run.done]
+    with working("Averaging scores", console):
+        scored = [(run, read_scores(run), count_failures(run)) for run in runs_of(settings) if run.done]
     if _select("The trial finished. Start the full run now?", [
         Choice("Start the full run", True, description="The tested building is not repeated."),
         Choice("Not now", False),
@@ -833,10 +835,10 @@ def run_experiment(settings: Settings | None = None) -> int:
 
     own = settings is None  # Not the settings of an earlier experiment
     settings = settings or load_settings()
-    with console.status("Reading the dataset"):
+    with working("Reading the dataset", console):
         labels = read_labels()
+        several = len(gpus.list_gpus()) > 1
     known = sorted(labels) if labels else None
-    several = len(gpus.list_gpus()) > 1
     if not known:
         console.print(f"[yellow]Dataset not found:[/yellow] {DATA_PATH.relative_to(PROJECT_ROOT)}. Copy it there before you start.")
     focus = "start"
@@ -962,7 +964,7 @@ def saved_roots() -> list[Path]:
 
 
 def all_runs() -> list[SavedRun]:
-    with console.status("Reading saved results"):
+    with working("Reading saved results", console):
         return [run for root in saved_roots() for run in find_runs(root)]
 
 
@@ -1077,7 +1079,8 @@ def run_again_after_crash(command: list[str], env: dict[str, str], log: Path, at
                        f"attempt {attempt} ended with code {code}\n")
         console.print(f"[yellow]Stopped unexpectedly. Starting again (attempt {attempt + 1} of {attempts}); "
                       "finished buildings are kept.[/yellow]")
-        time.sleep(RETRY_WAIT)
+        with working("Starting again in a moment", console):
+            time.sleep(RETRY_WAIT)
     return code
 
 
@@ -1085,8 +1088,9 @@ def redoable_runs(runs: list[SavedRun]) -> list[tuple[SavedRun, int]]:
     """Return the runs that have failed windows and are not running, with the number of failed windows."""
     from energy_anomaly_detection.evaluation.advanced_metrics import METRICS_VERSION
 
-    found = [(run, count_failures(run)) for run in runs
-             if not run.running and run.config.get("metrics_version") == METRICS_VERSION]
+    with working("Looking for failed windows", console):
+        found = [(run, count_failures(run)) for run in runs
+                 if not run.running and run.config.get("metrics_version") == METRICS_VERSION]
     return [(run, failed) for run, failed in found if failed]
 
 
@@ -1340,7 +1344,7 @@ def view_results() -> int:
     if not runs:
         console.print("No results yet. They are saved in [bold]results/[/bold] once a building finishes.")
         return 0
-    with console.status("Averaging scores"):
+    with working("Averaging scores", console):
         scored = [(run, read_scores(run), count_failures(run)) for run in runs]
     scored.sort(key=lambda item: (item[0].config["window_size"], not item[0].finished, -(item[1]["F1"] or 0)))
     choices = [Choice(run.label, run, description=short_path(run.folder)) for run, _, _ in scored]
@@ -1467,7 +1471,7 @@ def set_up_sender(address: str) -> bool:
 
 
 def send_test(address: str) -> bool:
-    with console.status("Sending a test email"):
+    with working("Sending a test email", console):
         outcome = notify.send("Test alert", "Email alerts work. When a model finishes, the email lists its scores and the results folder.", address)
     console.print(f"[green]✓[/green] Test email sent to {address}" if outcome == "sent"
                   else f"[red]✗ Test email not sent:[/red] {outcome}")

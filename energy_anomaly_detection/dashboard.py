@@ -11,6 +11,7 @@ import socket
 import sys
 import termios
 import threading
+import time
 import tty
 from dataclasses import dataclass, field
 from datetime import datetime
@@ -28,6 +29,7 @@ from rich.text import Text
 from energy_anomaly_detection import about, menu, palette
 from energy_anomaly_detection.plan import Plan, Score, find_problems, read_plan, read_score
 from energy_anomaly_detection.utils import tmux
+from energy_anomaly_detection.utils.busy import wave
 from energy_anomaly_detection.utils.computer_usage import ComputerMonitor, count_lines
 from energy_anomaly_detection.utils.run_screen import read_state, run_panel
 
@@ -231,7 +233,7 @@ def draw(snapshot: Snapshot | None, console: Console) -> Layout:
         return count_lines(console, columns, *panels)
 
     if snapshot is None:
-        body: RenderableType = Text("\n Reading saved results", "dim")
+        body: RenderableType = Text.assemble("\n ", (wave(time.monotonic()), "cyan"), (" Reading saved results", "dim"))
     else:
         running = [run_panel(state) for state in snapshot.running] or [
             _panel(Text("No experiment is running. Press r to start one.", "dim"), "Running", "cyan")]

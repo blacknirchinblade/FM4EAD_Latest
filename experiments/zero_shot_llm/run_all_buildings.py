@@ -101,6 +101,7 @@ from energy_anomaly_detection.data.feature_registry import (
 # Import advanced metrics
 from energy_anomaly_detection import about, palette
 from energy_anomaly_detection.utils import cpu_guard, notify
+from energy_anomaly_detection.utils.busy import working
 from energy_anomaly_detection.utils.run_screen import RunScreen
 from energy_anomaly_detection.utils.time_left import TimeLeft, anomalous_windows, normal_sample_size
 from energy_anomaly_detection.evaluation import recalculate
@@ -329,7 +330,7 @@ def ensure_ollama_ready(model_name: str) -> bool:
     """Start Ollama if needed, download the model if needed, and load it"""
     console = palette.Console()
     if not check_ollama_running(OLLAMA_PORT):
-        with console.status(f"Starting Ollama on port {OLLAMA_PORT}"):
+        with working(f"Starting Ollama on port {OLLAMA_PORT}", console):
             started = start_ollama(OLLAMA_PORT)
         if not started:
             console.print(f"[red]Could not start Ollama on port {OLLAMA_PORT}.[/red] Start it with: ollama serve")
@@ -347,7 +348,7 @@ def ensure_ollama_ready(model_name: str) -> bool:
             console.print("Ollama has no model with this name." + (f" Did you mean: {', '.join(similar)}" if similar else ""))
         return False
 
-    with console.status(f"Loading {model_name}"):
+    with working(f"Loading {model_name}", console):
         loaded = warm_up_model(model_name, OLLAMA_PORT)
     if loaded:
         console.print(f"[green]✓[/green] Ollama ready with [bold]{model_name}[/bold]")
@@ -2274,12 +2275,12 @@ def fit_parallel(args: argparse.Namespace, model: OllamaModel, window_size: int,
     if args.parallel_windows == 1:
         return None
     most = parallel.MOST if args.parallel_windows == 'auto' else args.parallel_windows
-    supported = model_context(args.model, model.base_url)
-    if args.thinking != 'off':
-        context = min(supported, parallel.THINKING_CONTEXT)
-    else:
-        context = context_without_thinking(args, model, window_size, supported)
-    with console.status("Finding how many windows fit on the GPU at the same time"):
+    with working("Finding how many windows fit on the GPU at the same time", console):
+        supported = model_context(args.model, model.base_url)
+        if args.thinking != 'off':
+            context = min(supported, parallel.THINKING_CONTEXT)
+        else:
+            context = context_without_thinking(args, model, window_size, supported)
         fitted = parallel.fit(args.model, context, most)
     if not fitted:
         console.print("[yellow]Several answers at a time do not fit on the GPU, so one is tried.[/yellow]")
@@ -2302,11 +2303,11 @@ def answer_alone(args: argparse.Namespace, model: OllamaModel, window_size: int,
     The normal server would move a part of the model to the CPU. It can also get stuck with thinking models,
     and only a server of this run may be restarted.
     """
-    if model.thinking != 'off':
-        context = model.context_length
-    else:
-        context = context_without_thinking(args, model, window_size, model_context(args.model, model.base_url))
-    with console.status("Starting an Ollama server for this run"):
+    with working("Starting an Ollama server for this run", console):
+        if model.thinking != 'off':
+            context = model.context_length
+        else:
+            context = context_without_thinking(args, model, window_size, model_context(args.model, model.base_url))
         fitted = parallel.fit_alone(args.model, context, SMALLEST_CONTEXT)
     if not fitted:
         console.print(f"[red]✗ {args.model} does not fit completely on the GPU, so it is skipped.[/red] "
@@ -2601,7 +2602,7 @@ def main():
     run_lock.write(str(os.getpid()))
     run_lock.flush()
     if resumed_config and resumed_config['metrics_version'] in recalculate.UPDATABLE:
-        with console.status("Updating the scores of the finished buildings"):
+        with working("Updating the scores of the finished buildings", console):
             recalculate.update_experiment(experiment_dir)
     # Setup logging
     logger = setup_logging(experiment_name, experiment_dir, console, args.verbose)
@@ -2660,7 +2661,7 @@ def main():
     if not data_path.exists():
         console.print(f"[red]Dataset not found:[/red] {data_path}")
         sys.exit(1)
-    with console.status(f"Loading {data_path.name}"):
+    with working(f"Loading {data_path.name}", console):
         df = pd.read_csv(data_path)
         df['timestamp'] = pd.to_datetime(df['timestamp'])
         df = df.sort_values(['building_id', 'timestamp'])
@@ -2731,10 +2732,11 @@ def main():
     console.print(f"[green]✓[/green] Loaded {len(df):,} readings; buildings selected: {total_buildings}")
     logger.info(f"Processing {total_buildings} buildings")
     
-    completed_buildings = load_completed_buildings(experiment_dir)
-    # Good answers and failed windows of each building that is redone
-    redo = {b: load_saved_answers(experiment_dir / f"building_{b}") for b in map(int, all_buildings)
-            if args.redo_failed and b in completed_buildings and completed_buildings[b].total_errors}
+    with working("Reading the finished buildings", console):
+        completed_buildings = load_completed_buildings(experiment_dir)
+        # Good answers and failed windows of each building that is redone
+        redo = {b: load_saved_answers(experiment_dir / f"building_{b}") for b in map(int, all_buildings)
+                if args.redo_failed and b in completed_buildings and completed_buildings[b].total_errors}
     if args.redo_failed:
         if not redo:
             console.print("[green]✓[/green] No failed windows; nothing to redo.")
@@ -2781,7 +2783,8 @@ def main():
     if redo:  # Only the failed windows take time
         planned = {b: np.cumsum(np.isin(np.arange(completed_buildings[b].total_windows), failed)) for b, (_, failed) in redo.items()}
     else:
-        planned = plan_calls(df, remaining, window_size, args.stride or window_size, args.max_windows, args.normal_windows)
+        with working("Counting the windows to ask", console):
+            planned = plan_calls(df, remaining, window_size, args.stride or window_size, args.max_windows, args.normal_windows)
     time_left = TimeLeft(round(sum(calls[-1] for calls in planned.values() if len(calls))))
 
     def scores_so_far() -> Dict[str, Any]:
@@ -2915,8 +2918,9 @@ def main():
     building_results.sort(key=lambda b: int(b.building_id))
 
     # Export CSVs and summary
-    building_csv = export_building_metrics_csv(building_results, experiment_dir)
-    summary_json = export_experiment_summary_json(building_results, experiment_dir, config, start_time)
+    with working("Saving the results", console):
+        building_csv = export_building_metrics_csv(building_results, experiment_dir)
+        summary_json = export_experiment_summary_json(building_results, experiment_dir, config, start_time)
     
     successful = [b for b in building_results if b.windows_processed > 0]
     failed_windows = sum(b.total_errors for b in building_results)
@@ -2984,7 +2988,8 @@ if __name__ == "__main__":
             more_room_needed = main()
         finally:
             if run_server:
-                run_server.stop()
+                with working("Closing the Ollama server of this run"):
+                    run_server.stop()
         if more_room_needed:
             os.environ.pop('OLLAMA_HOST', None)
             if normal_server is not None:

@@ -12,6 +12,8 @@ from typing import Tuple
 
 import requests
 
+from energy_anomaly_detection.utils.busy import working
+
 SETUP = Path(__file__).resolve().parents[2] / "scripts" / "setup.sh"
 
 
@@ -49,15 +51,18 @@ def is_too_old(model: str, api: str) -> bool:
 
 def update_if_too_old(model: str, api: str) -> bool:
     """Install the current Ollama if ``model`` needs it. Returns False only when an update was needed and failed."""
-    if not is_too_old(model, api):
+    with working(f"Checking that Ollama can run {model}"):
+        too_old = is_too_old(model, api)
+        before = server_version(api) if too_old else ""
+    if not too_old:
         return True
-    before = server_version(api)
     print(f"{model} needs a newer Ollama than {before or 'the installed one'}. Updating Ollama.", flush=True)
     if subprocess.run(["bash", str(SETUP), "--update-ollama"]).returncode:
         return False
-    for _ in range(30):  # The installer restarts the service
-        if server_version(api) not in ("", before):
-            return not is_too_old(model, api)
-        time.sleep(1)
+    with working("Waiting for the new Ollama to start"):
+        for _ in range(30):  # The installer restarts the service
+            if server_version(api) not in ("", before):
+                return not is_too_old(model, api)
+            time.sleep(1)
     print("Ollama was updated, but the running server is still the old one. Restart it, then start again.", flush=True)
     return False

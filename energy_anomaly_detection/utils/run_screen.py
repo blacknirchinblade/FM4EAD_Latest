@@ -26,11 +26,11 @@ from rich.table import Table
 from rich.text import Text
 
 from energy_anomaly_detection.utils import tmux
+from energy_anomaly_detection.utils.busy import wave
 from energy_anomaly_detection.utils.computer_usage import ComputerMonitor, count_lines
 from energy_anomaly_detection.utils.time_left import format_duration
 
 STATE_FILE = ".live.json"
-SPINNER = "⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏"
 KEYS = {"m": "menu", "d": "dashboard"}  # Opened beside the run, which goes on
 
 
@@ -119,7 +119,7 @@ def run_panel(state: dict[str, Any], title: str | None = None) -> Panel:
     heading = title or f"{state.get('model', '?')}, {state.get('window_size', '?')}h, thinking {state.get('thinking', '?')}"
     if state.get("gpu") is not None:
         heading = f"GPU {state['gpu']}: {heading}"
-    heading = f"{SPINNER[int(now * 10) % len(SPINNER)]} {heading}"
+    heading = f"{wave(now)} {heading}"
     return Panel(Group(bars, facts), title=Text(heading, "bold"), title_align="left", border_style="cyan",
                  subtitle=Text(state["position"], "dim") if state.get("position") else None, subtitle_align="right",
                  box=box.ROUNDED, padding=(0, 1))

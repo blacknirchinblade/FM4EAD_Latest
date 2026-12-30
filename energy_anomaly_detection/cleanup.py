@@ -20,6 +20,7 @@ from rich.table import Table
 from energy_anomaly_detection import menu
 from energy_anomaly_detection.models.api_models import APIModel
 from energy_anomaly_detection.utils import tmux
+from energy_anomaly_detection.utils.busy import working
 
 console = menu.console
 
@@ -70,7 +71,7 @@ def stop_runs() -> int:
         if not ask_yes_no(f"Stop {run.config.get('model')}, {run.config['window_size']}h ({run.progress} buildings)?",
                           "Also stops what waits after it and runs on other GPUs. Finished buildings are kept.", "It keeps running."):
             continue
-        with console.status("Stopping"):
+        with working("Stopping; finished buildings are saved", console):
             stopped = stop_run(run)
         if stopped:
             console.print("[green]✓[/green] Stopped. Choose [bold]Continue a stopped run[/bold] to go on later.")
@@ -105,7 +106,8 @@ def free_gpu(models: list[str]) -> list[str]:
     for model in loaded_models():
         if model in models and model not in used:
             try:
-                requests.post(_ollama("/generate"), json={"model": model, "keep_alive": 0}, timeout=30).raise_for_status()
+                with working(f"Removing {model} from GPU memory", console):
+                    requests.post(_ollama("/generate"), json={"model": model, "keep_alive": 0}, timeout=30).raise_for_status()
                 freed.append(model)
             except requests.RequestException:
                 console.print(f"[yellow]{model} could not be removed from GPU memory.[/yellow]")
@@ -146,7 +148,8 @@ def delete_runs(runs: list[menu.SavedRun]) -> int:
         if folder.is_symlink() or not (folder / "experiment_config.json").is_file() or menu.is_running(folder):
             console.print(f"[yellow]Kept, because it is in use or changed:[/yellow] {menu.short_path(folder)}")
             continue
-        shutil.rmtree(folder)
+        with working(f"Deleting {menu.short_path(folder)}", console):
+            shutil.rmtree(folder)
         deleted += 1
         for parent in (folder.parent, folder.parent.parent):  # ws24, then the study
             if parent.resolve() == menu.RESULTS_ROOT.resolve() or any(parent.iterdir()):
@@ -161,10 +164,11 @@ def confirm_delete(runs: list[menu.SavedRun]) -> bool:
     table.add_column("Run", overflow="fold")
     for name in ("Buildings", "Size"):
         table.add_column(name, justify="right", no_wrap=True)
-    for run in runs:
-        table.add_row(f"{run.config.get('model')}, {run.config['window_size']}h, thinking "
-                      f"{run.config.get('thinking_mode', 'default')}{', finished' if run.finished else ''}",
-                      run.progress, _size(folder_size(run.folder)))
+    with working("Measuring the size of the results", console):
+        for run in runs:
+            table.add_row(f"{run.config.get('model')}, {run.config['window_size']}h, thinking "
+                          f"{run.config.get('thinking_mode', 'default')}{', finished' if run.finished else ''}",
+                          run.progress, _size(folder_size(run.folder)))
     folders = sorted({menu.short_path(run.folder.parent) for run in runs})
     panel = Panel(Group(table, "", f"[dim]In {', '.join(folders)}[/dim]"), title="[bold]Will be deleted for good[/bold]",
                   title_align="left", border_style="red", padding=(0, 1))
@@ -265,7 +269,9 @@ def close_terminal() -> int:
     if not ask_yes_no("Close the terminal session (tmux)?", warning, "Everything stays open."):
         return 0
     for run in running:
-        if not stop_run(run):
+        with working("Stopping; finished buildings are saved", console):
+            stopped = stop_run(run)
+        if not stopped:
             console.print("[red]An experiment could not be stopped, so the session stays open.[/red]")
             return 1
     free_gpu([run.config.get("model", "") for run in running])
