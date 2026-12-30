@@ -20,7 +20,7 @@ from energy_anomaly_detection import palette
 
 DOTS = "⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏"  # Dots that turn around
 PARTS = " ▏▎▍▌▋▊▉"  # Eighths of a block, so that a bar grows smoothly
-EMPTY = "⠶"  # Small dots for what is still to do
+EMPTY = "⣿"  # Small dots for what is still to do
 BAR_WIDTH = 24
 
 

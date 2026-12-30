@@ -55,10 +55,10 @@ def test_the_line_moves_and_shows_the_time_and_the_share():
         time.sleep(0.3)
     assert len(turns(shown.getvalue())) >= 4
     assert "Testing [1]" in shown.getvalue() and "Testing [2]" in shown.getvalue() and "1 min 15 s" in shown.getvalue()
-    assert "█" * 12 in shown.getvalue() and "⠶" * 12 in shown.getvalue()
+    assert "█" * 12 in shown.getvalue() and "⣿" * 12 in shown.getvalue()
 
 
-@pytest.mark.parametrize("done, total, bar", [(0, 0, "⠶⠶⠶⠶"), (0, 4, "⠶⠶⠶⠶"), (1, 8, "▌⠶⠶⠶"), (5, 8, "██▌⠶"), (4, 4, "████"), (9, 4, "████")])
+@pytest.mark.parametrize("done, total, bar", [(0, 0, "⣿⣿⣿⣿"), (0, 4, "⣿⣿⣿⣿"), (1, 8, "▌⣿⣿⣿"), (5, 8, "██▌⣿"), (4, 4, "████"), (9, 4, "████")])
 def test_a_bar_is_exactly_as_wide_as_its_place(done, total, bar):
     shown = io.StringIO()
     palette.Console(file=shown, width=4).print(busy.Bar(done, total), end="")
