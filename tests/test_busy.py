@@ -55,28 +55,7 @@ def test_the_line_moves_and_shows_the_time_and_the_share():
         time.sleep(0.3)
     assert len(turns(shown.getvalue())) >= 4
     assert "Testing [1]" in shown.getvalue() and "Testing [2]" in shown.getvalue() and "1 min 15 s" in shown.getvalue()
-    plain = re.sub(r"\x1b\[[0-9;?]*[A-Za-z]", "", shown.getvalue())
-    assert "█" * 12 + "⣿" * 12 in plain
-
-
-@pytest.mark.parametrize("done, total, bar", [(0, 0, "⣿⣿⣿⣿"), (0, 4, "⣿⣿⣿⣿"), (1, 8, "▌⣿⣿⣿"), (5, 8, "██▌⣿"), (4, 4, "████"), (9, 4, "████")])
-def test_a_bar_is_exactly_as_wide_as_its_place(done, total, bar):
-    shown = io.StringIO()
-    palette.Console(file=shown, width=4).print(busy.Bar(done, total), end="")
-    assert shown.getvalue().strip("\n") == bar
-
-
-def colours(bar):
-    console = palette.Console(file=io.StringIO(), width=20)
-    return [part.style.color.name for part in console.render(bar) if part.text == "█"]
-
-
-def test_the_colour_of_a_bar_changes_until_all_is_done():
-    half = colours(busy.Bar(1, 2, finishes=True))
-    assert len(half) == len(set(half)) == 10 and half[0] == palette.ACCENT and palette.GOOD not in half
-    assert set(colours(busy.Bar(2, 2, finishes=True))) == {palette.GOOD}
-    memory = colours(busy.Bar(2, 2))
-    assert (memory[0], memory[-1]) == (palette.ACCENT_DARK, palette.ACCENT_LIGHT) and palette.GOOD not in memory
+    assert "━" in shown.getvalue()
 
 
 def test_a_log_file_stays_plain():

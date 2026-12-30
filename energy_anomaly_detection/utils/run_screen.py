@@ -21,11 +21,12 @@ from rich import box
 from rich.console import Console, Group
 from rich.live import Live
 from rich.panel import Panel
+from rich.progress_bar import ProgressBar
 from rich.table import Table
 from rich.text import Text
 
 from energy_anomaly_detection.utils import tmux
-from energy_anomaly_detection.utils.busy import Bar, dots
+from energy_anomaly_detection.utils.busy import dots
 from energy_anomaly_detection.utils.computer_usage import ComputerMonitor, count_lines
 from energy_anomaly_detection.utils.time_left import format_duration
 
@@ -44,7 +45,7 @@ def read_state(folder: Path) -> dict[str, Any]:
 
 def _bar(name: str, done: int, total: int, unit: str) -> tuple:
     done = min(done, total)
-    return (Text(name, "dim"), Bar(done, total, finishes=True),
+    return (Text(name, "dim"), ProgressBar(total=max(total, 1), completed=done, complete_style="cyan", finished_style="green"),
             Text(f"{done:,}/{total:,} {unit}", no_wrap=True))
 
 
