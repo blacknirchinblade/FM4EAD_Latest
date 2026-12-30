@@ -6,6 +6,10 @@ __affiliation__ = "Edge Intelligence Lab, IISc"
 import fcntl
 import io
 import json
+import shutil
+import subprocess
+import sys
+import time
 
 import pytest
 from prompt_toolkit.application import create_app_session
@@ -499,3 +503,60 @@ def _drawn(console, renderable):
 
 def test_every_line_of_the_logo_has_the_same_width():
     assert len({len(line.plain) for line in about._logo()}) == 1  # Otherwise centring moves the lines apart
+
+
+@pytest.mark.skipif(not shutil.which("tmux"), reason="tmux is not installed")
+@pytest.mark.parametrize("rows, columns", [(50, 130), (26, 90)])
+def test_going_back_leaves_only_one_first_page(rows, columns, tmp_path):
+    """Use a real terminal, because the pages that were left behind are only there."""
+    program = tmp_path / "program.py"
+    program.write_text("""
+from questionary import Choice
+from rich.panel import Panel
+from energy_anomaly_detection import menu
+
+def section():
+    with menu._without_answers():
+        while menu._select("Section", [Choice("Change", "change"), Choice("Back", "back")]) == "change":
+            menu._text("Value", "any", str)
+    menu.console.print("A message to read")
+
+menu.read_status = lambda: Panel("ready", title="Status")
+menu.offer_to_continue = lambda: None
+menu.main_menu({"run": section})
+""")
+    tmux = ["tmux", "-L", f"energy-test-{tmp_path.name}", "-f", "/dev/null"]
+
+    def screen(*options):
+        return subprocess.check_output([*tmux, "capture-pane", "-p", *options, "-t", "t"], text=True)
+
+    def press(*keys, then):
+        subprocess.run([*tmux, "send-keys", "-t", "t", *keys], check=True)
+        wait_for(then)
+
+    def wait_for(text):
+        end = time.monotonic() + 20
+        while text not in screen():
+            assert time.monotonic() < end, screen()
+            time.sleep(0.05)
+        time.sleep(0.2)  # Until the keys are read again
+
+    subprocess.run([*tmux, "new-session", "-d", "-s", "t", "-x", str(columns), "-y", str(rows), "-c", str(menu.PROJECT_ROOT),
+                    f"env PYTHONPATH={menu.PROJECT_ROOT} {sys.executable} {program}"], check=True)
+    try:
+        wait_for("What would you like to do?")
+        for _ in range(3):
+            press("Enter", then="Section")
+            assert "Status" not in screen()
+            press("Enter", then="Value")
+            press("x", "Enter", then="Section")
+            press("C-c", then="What would you like to do?")
+        everything = screen("-S", "-")
+        assert everything.count("Framework 4 Energy Anomaly Detection") == everything.count("Status") == 1
+        assert "Section" not in everything and "Value" not in everything
+        assert everything.count("A message to read") == 3  # Messages stay
+        subprocess.run([*tmux, "resize-window", "-t", "t", "-x", str(columns - 10), "-y", str(rows - 2)], check=True)
+        time.sleep(1)
+        assert screen().count("Framework 4 Energy Anomaly Detection") == 1
+    finally:
+        subprocess.run([*tmux, "kill-server"], check=False)

@@ -26,7 +26,7 @@ console = menu.console
 
 def ask_yes_no(question: str, yes: str, no: str = "Nothing changes.", above=None) -> bool:
     """Ask with No first, so that a plain Enter never stops or deletes anything."""
-    return menu._select(question, [Choice("No", "no", description=no), Choice("Yes", "yes", description=yes)], above=above) == "yes"
+    return menu._select(question, [Choice("No", "no", description=no), Choice("Yes", "yes", description=yes)], above=above, keep=("yes",)) == "yes"
 
 
 # Stop a run
