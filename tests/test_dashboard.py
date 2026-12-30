@@ -72,9 +72,10 @@ def test_run_view_shows_activity_and_speed(monkeypatch):
     state = {**STATE, "started": 6_220.0, "last_answer": 9_988.0, "seconds_per_answer": 5.0}
     shown = render(run_panel(state))
     assert "on answer 3,121 for 12 s" in shown and "5.0 s per window, 12 per minute" in shown and "1 h 3 min" in shown
-    fast = render(run_panel({**state, "tokens_per_second": 1446.4, "at_once": 14}), 62)
-    assert "1,446 tokens/s, 14 at once, 5.0 s per window" in fast  # On one line, also beside the other panels
-    assert "446 tokens/s" in render(run_panel({**state, "seconds_per_answer": None, "tokens_per_second": 446, "at_once": 1}))
+    fast = render(run_panel({**state, "tokens_per_second": 1446.4, "parallel": 14}), 62)
+    assert "1,446 tokens/s, 5.0 s per window" in fast and "Parallel   14 windows at once" in fast
+    assert "446 tokens/s" in render(run_panel({**state, "seconds_per_answer": None, "tokens_per_second": 446, "parallel": 1}))
+    assert "1 window at a time" in render(run_panel({**state, "parallel": 1}))
     assert "stuck" in render(run_panel({**state, "last_answer": 9_000.0}))
     assert "stuck" not in render(run_panel({**state, "last_answer": 9_000.0, "seconds_per_answer": 200.0}))
     assert "Working" not in render(run_panel({**state, "last_answer": None}))

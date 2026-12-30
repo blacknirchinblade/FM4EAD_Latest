@@ -71,12 +71,15 @@ def _activity(state: dict[str, Any], now: float) -> Text:
     return Text(f"on answer {state.get('answers', 0) + 1:,} for {_short(waited)}", "cyan")
 
 
+def describe_parallel(windows: int) -> str:
+    return "1 window at a time" if windows == 1 else f"{windows} windows at once"
+
+
 def _speed(state: dict[str, Any]) -> str:
     """Tokens per second tell how well the GPU is used, better than its percentage."""
     seconds, tokens = state.get("seconds_per_answer"), state.get("tokens_per_second")
     if tokens:
-        parts = [f"{tokens:,.0f} tokens/s", *([f"{state['at_once']} at once"] if state.get("at_once", 0) > 1 else []),
-                 *([f"{seconds:.1f} s per window"] if seconds else [])]
+        parts = [f"{tokens:,.0f} tokens/s", *([f"{seconds:.1f} s per window"] if seconds else [])]
         return ", ".join(parts)
     rate = 60 / max(seconds, 0.01)
     return f"{seconds:.1f} s per window, " + (f"{rate:.0f} per minute" if rate >= 2 else f"{rate * 60:.0f} per hour")
@@ -119,6 +122,8 @@ def run_panel(state: dict[str, Any], title: str | None = None) -> Panel:
         facts.add_row("Answers", Text(f"{answers:,}, {failed:,} failed", "red" if failed else ""))
     if state.get("seconds_per_answer") or state.get("tokens_per_second"):
         facts.add_row("Speed", _speed(state))
+    if state.get("parallel"):
+        facts.add_row("Parallel", describe_parallel(state["parallel"]))
     if state.get("started"):
         facts.add_row("Running", f"for {_short(now - state['started'])}")
     facts.add_row("Time left", Text(state.get("time_left") or "estimating", "yellow"))
@@ -199,8 +204,7 @@ class RunScreen:
         """Long answers are written for minutes without any other news, so the speed is read by itself."""
         if self._speed and time.monotonic() - self._measured >= 2:
             self._measured = time.monotonic()
-            tokens, at_once = self._speed.read()
-            self.update(tokens_per_second=tokens, at_once=at_once)
+            self.update(tokens_per_second=self._speed.read()[0])
 
     def _draw(self) -> Group:
         self._measure()

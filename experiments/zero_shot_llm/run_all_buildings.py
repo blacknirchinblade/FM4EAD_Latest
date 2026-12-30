@@ -2812,7 +2812,7 @@ def main():
         }
 
     with RunScreen(console, experiment_dir, getattr(model, 'speed', None), model=args.model, window_size=window_size, thinking=args.thinking,
-                   total=total_buildings, done=total_buildings - len(remaining), **scores_so_far()) as screen, queue or nullcontext():
+                   total=total_buildings, done=total_buildings - len(remaining), parallel=args.parallel_windows, **scores_so_far()) as screen, queue or nullcontext():
         # A redone building replaces the saved one only when it is complete, so a crash cannot lose results
         work_dir = experiment_dir / 'redo' if redo else experiment_dir
 
