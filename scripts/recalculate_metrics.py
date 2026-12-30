@@ -16,6 +16,7 @@ sys.path.insert(0, str(PROJECT_ROOT))
 from energy_anomaly_detection import palette  # noqa: E402
 from energy_anomaly_detection.evaluation import recalculate  # noqa: E402
 from energy_anomaly_detection.evaluation.advanced_metrics import METRICS_VERSION  # noqa: E402
+from energy_anomaly_detection.utils.busy import working  # noqa: E402
 
 
 def main() -> int:
@@ -42,7 +43,7 @@ def main() -> int:
                 console.print(f"[yellow]Left out, running now:[/yellow] {folder.name}")
                 continue
             try:
-                with console.status(f"Updating {folder.name}"):
+                with working(f"Updating {folder.name}", console):
                     count = recalculate.update_experiment(folder)
             except (OSError, ValueError, KeyError) as error:
                 failed += 1

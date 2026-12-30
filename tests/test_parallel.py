@@ -72,7 +72,7 @@ def servers(monkeypatch):
 def test_the_most_answers_that_fit_are_used_and_other_servers_end(servers):
     fitted = parallel.fit("m", 8192)
     assert (fitted.answers, fitted.context) == (5, 8192)
-    assert servers.started == [8, 7, 6, 5] and servers.running == {5}
+    assert servers.started == [16, 8, 4, 6, 5] and servers.running == {5}
 
 
 def test_a_number_is_the_most_to_use(servers):

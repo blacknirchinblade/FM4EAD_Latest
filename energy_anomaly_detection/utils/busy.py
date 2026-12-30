@@ -1,0 +1,68 @@
+"""A moving line for everything that takes time, so that the terminal never looks frozen."""
+
+from __future__ import annotations
+
+__author__ = "Ganesh"
+__affiliation__ = "Edge Intelligence Lab, IISc"
+
+import time
+from contextlib import contextmanager
+from typing import Iterator
+
+import rich.console
+from rich.live import Live
+from rich.progress_bar import ProgressBar
+from rich.table import Table
+from rich.text import Text
+
+from energy_anomaly_detection import palette
+
+WAVE = "▁▂▄▆█▆▄▂"  # An energy curve that moves to the left
+BAR_WIDTH = 24
+
+
+def wave(now: float, width: int = 5) -> str:
+    """Return the part of the curve that is seen at this moment."""
+    first = int(now * 10)
+    return "".join(WAVE[(first + place) % len(WAVE)] for place in range(width))
+
+
+def _seconds(seconds: float) -> str:
+    return f"{int(seconds)} s" if seconds < 60 else f"{int(seconds) // 60} min {int(seconds) % 60} s"
+
+
+class Busy:
+    """What is done now, for how long, and how much of it when that is known."""
+
+    def __init__(self, text: str):
+        self.text = text
+        self.share: float | None = None
+        self._started = time.monotonic()
+
+    def update(self, text: str) -> None:
+        self.text = text
+
+    def progress(self, done: float, total: float) -> None:
+        self.share = min(1.0, done / total) if total else None
+
+    def __rich__(self) -> Table:
+        now = time.monotonic()
+        line = Table.grid(padding=(0, 1))
+        line.add_column(no_wrap=True)
+        if self.share is not None:
+            line.add_column(width=BAR_WIDTH)
+        line.add_column(overflow="fold")
+        text = Text(self.text)
+        if now - self._started >= 2:
+            text.append(f"  {_seconds(now - self._started)}", "dim")
+        bar = [] if self.share is None else [ProgressBar(total=1, completed=self.share, complete_style="cyan", finished_style="cyan")]
+        line.add_row(Text(wave(now), "cyan"), *bar, text)
+        return line
+
+
+@contextmanager
+def working(text: str, console: rich.console.Console | None = None) -> Iterator[Busy]:
+    """Show a moving line until the block ends. Without a terminal, such as in a log file, nothing is drawn."""
+    busy = Busy(text)
+    with Live(busy, console=console or palette.Console(), refresh_per_second=10, transient=True):
+        yield busy

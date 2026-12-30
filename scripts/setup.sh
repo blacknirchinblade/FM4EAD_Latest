@@ -23,7 +23,7 @@ Options
   --update           Also update uv, Ollama and the installed experiment models
   --models "A B"     Also download these models ("all" for every model in scripts/models.sh)
   --update-ollama    Only update Ollama, without asking. Experiments use this when a model needs it.
-  --yes              Install what is missing without asking first
+  --yes              Install what is missing, and update Ollama, without asking first
   -h, --help         Show this help
 
 If administrator rights are needed, sudo asks for your password itself.
@@ -60,6 +60,7 @@ if ! $CHECK; then
     DOWNLOADS="$(mktemp -d)"
 fi
 
+quietly() { "$@" > /dev/null 2>&1; }
 have() { command -v "$1" > /dev/null 2>&1; }
 
 stop() {
@@ -103,7 +104,7 @@ run_as_admin() {
 # Usage: run_installer <name> <url>
 run_installer() {
     local file="$DOWNLOADS/${1}.sh"
-    curl -fsSL --retry 3 --connect-timeout 20 -o "$file" "$2" ||
+    ui_busy "Downloading the $1 installer" curl -fsSL --retry 3 --connect-timeout 20 -o "$file" "$2" ||
         stop "Could not download the $1 installer from $2" "Check the internet connection or proxy."
     ui_run_logged "$LOG_FILE" bash "$file" || stop "The $1 installer failed" "Its messages are above."
     hash -r
@@ -175,7 +176,7 @@ setup_uv() {
         ui_ok "Installed $(uv --version)"
     elif $UPDATE; then
         # Only the official installer can update itself; other copies belong to pip, conda or the system
-        if uv self update > /dev/null 2>&1; then
+        if ui_busy "Updating uv" quietly uv self update; then
             ui_ok "Up to date: $(uv --version)"
         else
             ui_ok "$(uv --version) is installed"
@@ -189,7 +190,7 @@ setup_uv() {
 setup_python() {
     ui_step "3/6  Python packages"
     if $CHECK; then
-        if have uv && uv sync --locked --check > /dev/null 2>&1; then
+        if have uv && ui_busy "Checking the Python packages" quietly uv sync --locked --check; then
             ui_ok "The environment matches uv.lock"
         else
             ui_fail "The Python environment is missing or out of date"
@@ -212,7 +213,7 @@ setup_ollama() {
         ui_ok "Installed Ollama $(ollama_version)"
     else
         current=$(ollama_version)
-        latest=$(curl -fsSL --max-time 15 https://api.github.com/repos/ollama/ollama/releases/latest 2>/dev/null |
+        latest=$(ui_busy "Looking up the latest Ollama" curl -fsL --max-time 15 https://api.github.com/repos/ollama/ollama/releases/latest |
                  grep -oE '"tag_name": *"v[0-9.]+"' | grep -oE '[0-9]+(\.[0-9]+)+' || true)
         ui_ok "Ollama ${current:-(unknown version)} is installed"
         if [[ -z "$latest" ]]; then
@@ -223,7 +224,7 @@ setup_ollama() {
             ui_note "Version $latest is available. New models may need it: ./start.sh setup --update"
         elif experiment_is_running; then
             ui_note "Version $latest is available, but an experiment is running. Update after it finishes."
-        elif $UPDATE || { ! $YES && agree "Update to $latest? New models may need it." n; }; then
+        elif $UPDATE || $YES || agree "Update to $latest? New models may need it."; then
             run_installer ollama https://ollama.com/install.sh
             ui_ok "Updated to Ollama $(ollama_version)"
         else
@@ -241,7 +242,7 @@ setup_ollama() {
         else
             nohup setsid ollama serve >> results/logs/ollama.log 2>&1 < /dev/null &
         fi
-        wait_for_ollama || stop "Ollama did not start" "See results/logs/ollama.log, or run: journalctl -u ollama -n 50"
+        ui_busy "Waiting for Ollama to start" wait_for_ollama || stop "Ollama did not start" "See results/logs/ollama.log, or run: journalctl -u ollama -n 50"
         ui_ok "Started the Ollama service"
     fi
 }

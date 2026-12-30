@@ -30,9 +30,11 @@ if [[ -n "${UV_EXTRAS:-}" ]]; then
 fi
 # Keep routine starts quiet; the first setup shows its progress
 if [[ -d .venv && "${1:-}" != "sync" ]]; then
-  sync_args+=(--quiet)
+  source scripts/ui.sh
+  ui_busy "Updating the Python packages" uv "${sync_args[@]}" --quiet
+else
+  uv "${sync_args[@]}"
 fi
-uv "${sync_args[@]}"
 
 if [[ "${1:-}" == "sync" ]]; then
   exit 0

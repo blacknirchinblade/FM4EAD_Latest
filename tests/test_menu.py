@@ -19,7 +19,7 @@ from rich.console import Console
 
 from energy_anomaly_detection import about, cleanup, cli, computer_check, gpus, menu, result_check
 from energy_anomaly_detection.evaluation.advanced_metrics import METRICS_VERSION
-from energy_anomaly_detection.models import model_names
+from energy_anomaly_detection.models import model_names, ollama_version
 from energy_anomaly_detection.models.api_models import APIModel
 
 
@@ -51,6 +51,8 @@ def project(tmp_path, monkeypatch):
     monkeypatch.delenv("ALERT_EMAIL", raising=False)
     monkeypatch.setattr(gpus, "list_gpus", lambda: [])
     monkeypatch.setattr(model_names, "exists", lambda name: True)  # Never ask the real website
+    monkeypatch.setattr(ollama_version, "newer_version", lambda: None)
+    monkeypatch.setattr(menu, "SKIPPED_OLLAMA", tmp_path / "results" / ".skipped_ollama_version")
     monkeypatch.setattr(computer_check, "before_start", lambda: True)
     monkeypatch.setattr(result_check, "check_results", lambda runs: [])
     monkeypatch.delenv("TMUX", raising=False)  # Never touch the windows of a real session
@@ -534,6 +536,7 @@ def section():
             menu._text("Value", "any", str)
     menu.console.print("A message to read")
 
+menu.offer_ollama_update = lambda: None
 menu.read_status = lambda: Panel("ready", title="Status")
 menu.offer_to_continue = lambda: None
 menu.main_menu({"run": section})
@@ -573,3 +576,42 @@ menu.main_menu({"run": section})
         assert screen().count("Framework 4 Energy Anomaly Detection") == 1
     finally:
         subprocess.run([*tmux, "kill-server"], check=False)
+
+
+def update_commands(calls):
+    return [command for command, _ in calls if "--update-ollama" in command]
+
+
+def test_the_menu_offers_a_newer_ollama_first(project, keys, monkeypatch):
+    _, calls = project
+    monkeypatch.setattr(ollama_version, "newer_version", lambda: ("0.32.15", "0.41.0"))
+    keys(DOWN + ENTER + CTRL_C)  # Not now, then leave the menu
+    menu.main()
+    assert not update_commands(calls)
+    keys(ENTER + CTRL_C)  # A plain Enter updates
+    menu.main()
+    assert len(update_commands(calls)) == 1
+    keys(DOWN * 2 + ENTER)
+    menu.offer_ollama_update()
+    menu.offer_ollama_update()  # Skipped, so there is no question that would wait for a key
+    monkeypatch.setattr(ollama_version, "newer_version", lambda: ("0.32.15", "0.42.0"))
+    keys(ENTER)
+    menu.offer_ollama_update()
+    assert len(update_commands(calls)) == 2
+
+
+def test_ollama_in_use_is_not_updated_by_a_plain_enter(project, keys, monkeypatch):
+    monkeypatch.setattr(ollama_version, "newer_version", lambda: ("0.32.15", "0.41.0"))
+    monkeypatch.setattr(cleanup, "loaded_models", lambda: {"other:7b": 5.0})
+    keys(ENTER)
+    menu.offer_ollama_update()
+    assert not project[1]
+
+
+def test_ollama_is_not_offered_during_an_experiment(project, monkeypatch):
+    tmp_path, calls = project
+    save_run(tmp_path)
+    monkeypatch.setattr(menu, "is_running", lambda folder: True)
+    monkeypatch.setattr(ollama_version, "newer_version", lambda: pytest.fail("must not look it up"))
+    menu.offer_ollama_update()
+    assert not calls

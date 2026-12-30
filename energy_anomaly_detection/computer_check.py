@@ -13,6 +13,7 @@ from questionary import Choice
 from energy_anomaly_detection import menu
 from energy_anomaly_detection.menu import console
 from energy_anomaly_detection.utils import cpu_guard
+from energy_anomaly_detection.utils.busy import working
 
 REPAIR = ("  In the BIOS, turn off overclocking and XMP or EXPO, choose the Intel default settings on an Intel CPU,\n"
           "  and install the latest BIOS. If errors remain, the CPU or memory needs to be replaced.")
@@ -23,8 +24,8 @@ def run_check() -> bool:
     if any(run.running for run in menu.all_runs()):
         console.print("[yellow]An experiment is running, so the test may slow it down.[/yellow]")
     console.print(f"[dim]This computer has {cpu_guard.describe_cpus()}.[/dim]", highlight=False)
-    with console.status("Testing the CPU") as status:
-        bad, enough = cpu_guard.check(status.update)
+    with working("Testing the CPU", console) as status:
+        bad, enough = cpu_guard.check(status.update, status.progress)
     if not enough:
         console.print("[red]✗ Many CPU cores gave errors[/red], so this is probably not a single core.\n"
                       f"{REPAIR}\n  A damaged installation is also possible: ./start.sh setup")

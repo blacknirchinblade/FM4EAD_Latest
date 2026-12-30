@@ -15,6 +15,7 @@ import pandas as pd
 
 from energy_anomaly_detection import menu
 from energy_anomaly_detection.menu import SavedRun, console
+from energy_anomaly_detection.utils.busy import working
 
 CHECKED = ".checked.json"
 Problem = tuple[str, str]  # Building and what is wrong
@@ -116,10 +117,11 @@ def check_results(runs: list[SavedRun]) -> list[tuple[SavedRun, list[Problem]]]:
         console.print("There are no results to check.")
         return []
     wrong = []
-    with console.status("Checking saved results") as status:
+    with working("Checking saved results", console) as status:
         labels = menu.read_labels()
         for number, run in enumerate(runs, 1):
             status.update(f"Checking saved results, run {number} of {len(runs)}")
+            status.progress(number - 1, len(runs))
             if problems := check_run(run, labels):
                 wrong.append((run, problems))
     total = sum(run.done for run in runs)

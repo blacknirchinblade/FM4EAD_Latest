@@ -14,13 +14,17 @@ import os
 import re
 import tempfile
 import threading
+from collections import deque
+from concurrent.futures import FIRST_COMPLETED, Future, ThreadPoolExecutor, wait
+from contextlib import contextmanager
 from dataclasses import dataclass
+from typing import Any, Callable, Iterator, Sequence
 
 import requests
 
 from energy_anomaly_detection.gpus import Gpu, GpuServer, _model_folder
 
-MOST = 8  # More answers at once bring little, because they share the speed of one GPU
+MOST = 16  # On an RTX 5090, llama3.1:8b wrote 1.5 times as fast with 16 as with 8
 THINKING_CONTEXT = 65536  # For each answer at first; an answer that needs more is asked again alone with the largest one
 STEP = 8192
 NOT_ON_GPU = 4  # Exit code of a run whose model does not fit; trying again would end the same way
@@ -124,19 +128,31 @@ def unload(model: str) -> None:
 
 
 def fit(model: str, context: int, most: int = MOST, least: int = 2) -> Fit | None:
-    """Start a server with the most answers at once that fit, or return None when not even ``least`` do."""
+    """Start a server with the most answers at once that fit, or return None when not even ``least`` do.
+
+    Starts with ``most`` and then halves the range that is left, because loading a large model takes long.
+    """
     unload(model)
-    for answers in range(most, least - 1, -1):
+    fits, too_many, answers = least - 1, most + 1, most
+    while True:
         server = RunServer(model, answers, context)
         try:
             server.start()
-            if server.wait() and server.holds(model, context):
-                return Fit(server, answers, context)
+            held = server.wait() and server.holds(model, context)
         except BaseException:
             server.stop()
             raise
+        if held:
+            fits = answers
+            if too_many - fits == 1:
+                return Fit(server, answers, context)
+        else:
+            too_many = answers
+            fits = min(fits, answers - 1)  # It fitted before, but another program may have taken memory since
         server.stop()
-    return None
+        if too_many <= least:
+            return None
+        answers = max((fits + too_many) // 2, least)
 
 
 def fit_alone(model: str, context: int, smallest: int) -> Fit | None:
@@ -146,3 +162,73 @@ def fit_alone(model: str, context: int, smallest: int) -> Fit | None:
         if fitted or context <= smallest:
             return fitted
         context = max(context // 2, smallest)
+
+
+class Stopped(BaseException):
+    """The run ends now, so nothing that is unfinished may be saved. Not an Exception: it is no failed window."""
+
+
+class WindowQueue:
+    """Keep every place on the GPU busy until the last building.
+
+    The windows of the next buildings wait behind those of the current one. Otherwise most places
+    would be empty at the end of every building, until its longest answer is finished.
+    """
+
+    def __init__(self, places: int):
+        self.places = places
+        self._windows = ThreadPoolExecutor(places)
+        self._buildings = ThreadPoolExecutor(places + 4)
+        self._waiting = 0  # Windows without a place
+        self._queued: set = set()  # Buildings whose windows are in the queue
+        self._counting, self._saving = threading.Lock(), threading.Lock()
+        self._stopped = False
+
+    def submit(self, building: int, function: Callable, windows: Sequence) -> list[Future]:
+        with self._counting:
+            self._waiting += len(windows)
+        futures = [self._windows.submit(self._ask, function, window) for window in windows]
+        self._queued.add(building)
+        return futures
+
+    def _ask(self, function: Callable, window: Any) -> Any:
+        with self._counting:
+            self._waiting -= 1
+        self.check()
+        return function(window)
+
+    def check(self) -> None:
+        if self._stopped:
+            raise Stopped
+
+    @contextmanager
+    def saving(self) -> Iterator[None]:
+        """Mark a building as finished inside this block; never after ``stop``."""
+        with self._saving:
+            self.check()
+            yield
+
+    def stop(self) -> None:
+        """From now on no window is asked and no building is saved. Answers on their way are ignored."""
+        with self._saving:
+            self._stopped = True
+
+    def finished(self, buildings: Sequence[int], process: Callable[[int], Any]) -> Iterator[tuple[int, Any]]:
+        """Run ``process`` for every building and return each one with its outcome as soon as it is finished."""
+        todo, active = deque(buildings), {}
+        while todo or active:
+            preparing = any(building not in self._queued and not future.done() for future, building in active.items())
+            if todo and not preparing and self._waiting < self.places:
+                building = todo.popleft()
+                active[self._buildings.submit(process, building)] = building
+            for future in wait(active, timeout=0.02, return_when=FIRST_COMPLETED).done:
+                yield active.pop(future), future.result()
+
+    def __enter__(self) -> "WindowQueue":
+        return self
+
+    def __exit__(self, error: type[BaseException] | None, *details: Any) -> None:
+        if error:
+            self.stop()
+        for pool in (self._buildings, self._windows):
+            pool.shutdown(wait=not error)  # After Ctrl+C, do not wait for long answers
