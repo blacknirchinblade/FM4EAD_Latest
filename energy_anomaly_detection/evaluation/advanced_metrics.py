@@ -38,7 +38,7 @@ import logging
 logger = logging.getLogger(__name__)
 
 # Raise this when a metric definition changes, so one experiment never mixes definitions
-METRICS_VERSION = 3
+METRICS_VERSION = 4
 TOLERANCE_HOURS = 24  # The daily rhythm of a building, as TSB-AD uses the period of a series
 
 # Scores of a building beside those that were there from the start
@@ -380,16 +380,19 @@ def compute_range_f_score(
     Compute Range-based Precision, Recall, and F-score.
     
     Range-based metrics consider contiguous anomaly segments rather than
-    individual points. Each predicted range contributes the mean of an
-    existence reward and its fraction of points overlapping true ranges;
-    each true range is scored analogously against predicted ranges. Positions
-    are weighted uniformly and no cardinality penalty is applied.
+    individual points. A true range earns an existence reward when any of its
+    points is found, and the fraction of its points that is found. A predicted
+    range earns only the fraction of its points that is right, because the
+    paper gives no existence reward to precision. Positions are weighted
+    uniformly and no cardinality penalty is applied.
+
+    Reference: Tatbul et al., "Precision and Recall for Time Series" (NeurIPS 2018)
     
     Args:
         y_true: Ground truth labels
         y_pred: Predicted labels
-        alpha: Weight of the existence reward (0 to 1). The remaining weight
-            is assigned to the overlap fraction.
+        alpha: Weight of the existence reward in recall (0 to 1). The remaining
+            weight is assigned to the overlap fraction.
         
     Returns:
         Dict with 'range_precision', 'range_recall', 'range_f_score'
@@ -412,7 +415,7 @@ def compute_range_f_score(
             return {'range_precision': 1.0, 'range_recall': 0.0, 'range_f_score': 0.0}
         
         # Compute range-based metrics
-        range_precision = _compute_range_precision(true_ranges, pred_ranges, alpha)
+        range_precision = _compute_range_precision(true_ranges, pred_ranges)
         range_recall = _compute_range_recall(true_ranges, pred_ranges, alpha)
         
         if range_precision + range_recall > 0:
@@ -453,10 +456,9 @@ def _find_ranges(labels: np.ndarray) -> List[Tuple[int, int]]:
 
 def _compute_range_precision(
     true_ranges: List[Tuple[int, int]], 
-    pred_ranges: List[Tuple[int, int]],
-    alpha: float
+    pred_ranges: List[Tuple[int, int]]
 ) -> float:
-    """Compute range precision with existence reward and flat overlap reward."""
+    """Compute range precision: the mean fraction of every predicted range that is right."""
     if len(pred_ranges) == 0:
         return 1.0
     
@@ -472,9 +474,7 @@ def _compute_range_precision(
             if overlap_start <= overlap_end:
                 overlap += overlap_end - overlap_start + 1
         
-        existence_reward = 1.0 if overlap > 0 else 0.0
-        overlap_reward = overlap / pred_len if pred_len > 0 else 0.0
-        total_score += alpha * existence_reward + (1 - alpha) * overlap_reward
+        total_score += overlap / pred_len
     
     return total_score / len(pred_ranges)
 

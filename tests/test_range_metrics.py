@@ -28,6 +28,13 @@ def test_range_f_score_penalizes_unmatched_predicted_segments():
     assert metrics["range_f_score"] == 0.0
 
 
+def test_touching_an_anomaly_earns_a_bonus_only_in_recall():
+    metrics = compute_range_f_score([0, 1, 1, 0, 0, 0], [0, 0, 1, 1, 1, 1])
+
+    assert metrics["range_precision"] == pytest.approx(1 / 4)
+    assert metrics["range_recall"] == pytest.approx((1 + 1 / 2) / 2)
+
+
 def test_alpha_controls_existence_vs_overlap_weight():
     labels = [0, 1, 1, 1, 0, 0, 1, 1, 0]
     predictions = [0, 1, 0, 0, 0, 0, 1, 0, 0]
