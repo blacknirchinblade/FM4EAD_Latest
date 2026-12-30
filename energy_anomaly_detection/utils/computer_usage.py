@@ -16,11 +16,11 @@ from typing import Iterable
 from rich import box
 from rich.console import Console, ConsoleOptions, Group, RenderableType, RenderResult
 from rich.panel import Panel
+from rich.progress_bar import ProgressBar
 from rich.table import Table
 from rich.text import Text
 
 from energy_anomaly_detection.utils import cpu_guard
-from energy_anomaly_detection.utils.busy import Bar
 
 WARM, HOT = 80, 88  # Degrees Celsius; most cards slow down from about 85 to 90
 CPU_WARM, CPU_HOT = 85, 95
@@ -162,6 +162,10 @@ def _percent(value: float | None) -> str:
     return "-" if value is None else f"{value:.0f}%"
 
 
+def _bar(value: float | None, total: float | None, style: str) -> ProgressBar:
+    return ProgressBar(total=total or 1, completed=min(value or 0, total or 1), complete_style=style, finished_style=style)
+
+
 def _level(value: float) -> str:
     return LEVELS[min(7, int(value / 100 * 8))]
 
@@ -284,7 +288,7 @@ class ComputerMonitor:
         rows.add_column(ratio=1)
         rows.add_column(justify="right", no_wrap=True, min_width=9)
         rows.add_row("Usage", Trend(history, style), _percent(item.busy))
-        rows.add_row("Memory", Bar(item.memory or 0, item.total or 0), _memory(item))
+        rows.add_row("Memory", _bar(item.memory, item.total, "cyan"), _memory(item))
         for row in more:
             rows.add_row(*row)
         return [title, rows]

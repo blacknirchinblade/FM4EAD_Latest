@@ -22,13 +22,14 @@ from rich.console import Console, Group, RenderableType
 from rich.layout import Layout
 from rich.live import Live
 from rich.panel import Panel
+from rich.progress_bar import ProgressBar
 from rich.table import Table
 from rich.text import Text
 
 from energy_anomaly_detection import about, menu, palette
 from energy_anomaly_detection.plan import Plan, Score, find_problems, read_plan, read_score
 from energy_anomaly_detection.utils import tmux
-from energy_anomaly_detection.utils.busy import Bar, dots
+from energy_anomaly_detection.utils.busy import dots
 from energy_anomaly_detection.utils.computer_usage import ComputerMonitor, count_lines
 from energy_anomaly_detection.utils.run_screen import read_state, run_panel
 
@@ -143,7 +144,7 @@ def _plan_facts(plan: Plan) -> Table:
     row = Table.grid(padding=(0, 2), expand=True)
     row.add_column(ratio=1)
     row.add_column(justify="right", no_wrap=True)
-    row.add_row(Bar(plan.finished, len(plan.cells), finishes=True),
+    row.add_row(ProgressBar(total=max(1, len(plan.cells)), completed=plan.finished, complete_style="cyan", finished_style="green"),
                 f"{plan.finished} of {len(plan.cells)} runs finished")
     return row
 
