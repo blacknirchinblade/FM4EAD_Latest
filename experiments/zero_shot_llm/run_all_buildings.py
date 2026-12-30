@@ -111,7 +111,7 @@ from energy_anomaly_detection.evaluation.advanced_metrics import (
     compute_range_f_score, compute_all_advanced_metrics, compute_avg_windowed_f1
 )
 # Import temperature configuration
-from config import TEMPERATURE_BASE, TEMPERATURE_COT, PromptTechnique
+from config import PromptTechnique, first_temperature
 
 
 # METRIC FORMATTING UTILITIES
@@ -866,8 +866,8 @@ def process_window(window: pd.DataFrame, window_index: int, building_id: int,
         options = {'system': system, 'answer_schema': anomaly_indices_schema(len(window), explanation_needed)} if system else {}
         full_prompt = f"{system}\n\n{prompt}" if system else prompt
 
-        # Set temperature based on prompt technique (CoT needs slightly higher for reasoning)
-        current_temperature = TEMPERATURE_COT if prompt_technique == 'chain_of_thought' else TEMPERATURE_BASE
+        # Set for the whole run in main, so that a continued run keeps its temperature
+        current_temperature = getattr(model, 'first_temperature', None) or first_temperature(prompt_technique)
         
         if saved:
             if saved['full_prompt'] != full_prompt:
@@ -2544,6 +2544,7 @@ def main():
         'prompt_technique': args.prompt_technique,
         'prompt_profile': args.prompt_profile,
         'thinking_mode': args.thinking,
+        'temperature': first_temperature(args.prompt_technique, args.thinking),
         'explanation_needed': args.explanation_needed,  # Track explanation mode
         # NEW v3.0: Enhanced prompt engineering config
         'num_few_shot': args.num_few_shot,
@@ -2591,6 +2592,8 @@ def main():
             config['experiment_name'] = experiment_name
             config['timestamp'] = resumed_config['timestamp']
             config['resumed_at'] = resumed_config.get('resumed_at', []) + [timestamp]
+            # Runs from before this setting existed started with the same temperature with and without thinking
+            config['temperature'] = resumed_config.get('temperature', first_temperature(args.prompt_technique))
             for key in ('redone', 'parallel_windows_used', 'answer_context', 'tokens_chosen_on_gpu'):
                 if key in resumed_config:
                     config[key] = resumed_config[key]
@@ -2771,6 +2774,7 @@ def main():
         thinking=args.thinking,
         seed=args.seed
     )
+    model.first_temperature = config['temperature']
     prompt_builder = PromptBuilder(logger=logger.getChild('steps'))
     if args.provider == 'ollama':
         fitted = None if redo else fit_parallel(args, model, window_size, console)

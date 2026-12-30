@@ -55,6 +55,8 @@ class PromptTechnique(Enum):
 # - Temperature decreases with retries for more deterministic fallback behavior
 
 TEMPERATURE_BASE = 0.1           # Default temperature for base prompts (classification)
+TEMPERATURE_THINKING = 0.6       # First try with thinking on. With 0.1, 65% of the gemma4:12b windows of 48 hours
+                                 # never ended their thinking and were asked again; with 0.6, 2 of 105
 TEMPERATURE_COT = 0.2            # Default temperature for Chain-of-Thought (allows reasoning)
 TEMPERATURE_DECAY_PER_RETRY = 0.03  # Gradual decay per retry (5 retries: 0.2 -> 0.05)
 TEMPERATURE_MIN = 0.0            # Minimum temperature floor
@@ -65,6 +67,13 @@ def get_temperature(prompt_technique: PromptTechnique = PromptTechnique.BASE) ->
     if prompt_technique == PromptTechnique.CHAIN_OF_THOUGHT:
         return TEMPERATURE_COT
     return TEMPERATURE_BASE
+
+
+def first_temperature(prompt_technique: str, thinking: str = "off") -> float:
+    """Temperature of the first try of every window in a run."""
+    if thinking == "on":
+        return TEMPERATURE_THINKING
+    return TEMPERATURE_COT if prompt_technique == "chain_of_thought" else TEMPERATURE_BASE
 
 
 # MODEL CONFIGURATION

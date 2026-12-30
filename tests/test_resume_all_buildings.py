@@ -112,6 +112,30 @@ def test_resume_matches_an_uninterrupted_run(workspace):
     assert len(json.loads((folder / "experiment_config.json").read_text())["resumed_at"]) == 1
 
 
+def test_thinking_starts_warmer_and_a_continued_run_keeps_its_temperature(workspace, monkeypatch):
+    runner, run, tmp_path = workspace
+    monkeypatch.setattr(runner, "resolve_thinking_mode", lambda model, mode: mode)
+
+    class Recorder(FakeModel):
+        def generate_response(self, prompt, max_tokens=-1, temperature=0.0, **kwargs):
+            used.append(temperature)
+            return super().generate_response(prompt, max_tokens, temperature, **kwargs)
+
+    for output, mode, expected in (("off", "off", 0.1), ("on", "on", 0.6)):
+        used = []
+        run(Recorder(), "--thinking", mode, "--max-buildings", "1", output=output)
+        config_path = only_folder(tmp_path / output) / "experiment_config.json"
+        config = json.loads(config_path.read_text())
+        assert set(used) == {expected} == {config["temperature"]}
+
+    del config["temperature"]  # As saved by a run from before this setting existed
+    config_path.write_text(json.dumps(config))
+    used = []
+    run(Recorder(), "--thinking", "on", "--resume", output="on")
+    assert len(used) == 4 and set(used) == {0.1}
+    assert json.loads(config_path.read_text())["temperature"] == 0.1
+
+
 def test_finished_trial_can_be_extended_and_is_never_shrunk(workspace):
     _, run, tmp_path = workspace
     run(FakeModel(), "--max-buildings", "1")
