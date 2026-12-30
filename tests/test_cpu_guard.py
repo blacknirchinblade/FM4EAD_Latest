@@ -17,14 +17,13 @@ from test_menu import DOWN, ENTER, keys, project  # noqa: F401
 
 BEFORE_START = computer_check.before_start  # The fixtures replace both
 BEFORE_RUN = cpu_guard.before_run
-SEGFAULT = "Dec 25 19:19:23 host kernel: {}[50]: segfault at 8 ip 00 sp 00 error 4 in x[3,5+a] likely on CPU {} (core 1, socket 0)\n"
 
 
 class Computer:
     """Eight cores with two CPU numbers each; 8 and 10 are the fastest."""
 
     def __init__(self):
-        self.answers, self.log, self.tries, self.allowed = {}, "", Counter(), set(range(16))
+        self.answers, self.tries, self.allowed = {}, Counter(), set(range(16))
 
     def try_cpu(self, cpu):
         self.tries[cpu] += 1
@@ -39,7 +38,6 @@ def computer(monkeypatch):
     monkeypatch.setattr(cpu_guard, "same_core", lambda cpu: frozenset({cpu // 2 * 2, cpu // 2 * 2 + 1}))
     monkeypatch.setattr(cpu_guard, "_speed", lambda cpu: 6000 if cpu in (8, 10) else 5700)
     monkeypatch.setattr(cpu_guard, "_try_cpu", fake.try_cpu)
-    monkeypatch.setattr(cpu_guard, "_read_log", lambda since: fake.log)
     monkeypatch.setattr(os, "sched_getaffinity", lambda process: set(fake.allowed))
     monkeypatch.setattr(os, "sched_setaffinity", lambda process, cpus: setattr(fake, "allowed", set(cpus)))
     return fake
@@ -66,13 +64,18 @@ def test_a_faulty_core_is_avoided_with_both_its_numbers(computer, cpu, answer):
     assert cpu_guard.parse_cpus((cpu_guard.state_folder() / "good_cpus").read_text()) == computer.allowed
 
 
-def test_a_known_faulty_core_stays_avoided_until_a_repair(computer):
-    cpu_guard.save_state(bad=[8, 9])
+def test_a_core_that_passes_now_is_used_again(computer):
+    cpu_guard.save_state(bad=[0, 1, 8, 9])
     computer.allowed = set(range(4, 12))  # A limit set by the user is kept
-    assert cpu_guard.apply_limit() == {8, 9} and computer.allowed == {4, 5, 6, 7, 10, 11}
-    assert cpu_guard.check() == ({8, 9}, True) and computer.tries[8]
-    cpu_guard.forget()
-    assert cpu_guard.bad_cpus() == set() and computer.allowed == set(range(16))
+    assert cpu_guard.apply_limit() == {0, 1, 8, 9} and computer.allowed == {4, 5, 6, 7, 10, 11}
+    computer.answers[8] = "CPU 8 crashed"
+    assert cpu_guard.check() == ({8, 9}, True)
+    assert computer.allowed == {0, 1, 4, 5, 6, 7, 10, 11} and cpu_guard.bad_cpus() == {8, 9}
+    assert computer.tries[0] + computer.tries[1] > computer.tries[2] + computer.tries[3]  # Failed before, so it is tested harder
+    assert cpu_guard.describe_bad({8, 9}) == "1 of 8 cores failed the test and are not used: CPUs 8-9."
+    computer.answers.clear()
+    assert cpu_guard.check() == (set(), True) and {8, 9} <= computer.allowed
+    assert (cpu_guard.state_folder() / "good_cpus").read_text() == ""
 
 
 def test_all_cores_can_be_forced(computer, monkeypatch):
@@ -90,23 +93,6 @@ def test_the_difference_between_cpus_and_cores_is_explained(computer, monkeypatc
     assert cpu_guard.describe_cpus() == "16 CPUs"
 
 
-def test_every_core_is_tested_and_weak_ones_stay_off(computer):
-    cpu_guard.save_state(bad=[0, 1, 8, 9])
-    computer.answers[8] = "CPU 8 crashed"
-    shown = []
-    assert cpu_guard.check(shown.append) == ({0, 1, 8, 9}, True)
-    assert sum("Testing core" in text for text in shown) == 8 and computer.tries[0] and computer.tries[8]
-    assert cpu_guard.describe_bad({0, 1, 8, 9}) == (
-        "2 of 8 cores are weak and not used: CPUs 0-1,8-9. CPUs 0-1 passed this time, but crashed before.")
-
-
-def test_the_log_is_read_across_restarts(monkeypatch):
-    asked = []
-    monkeypatch.setattr(cpu_guard.subprocess, "run", lambda command, **options: asked.append(command) or subprocess.CompletedProcess([], 0, "x"))
-    assert cpu_guard._read_log(5) == "x"
-    assert "_TRANSPORT=kernel" in asked[0] and not {"-k", "-b", "--dmesg"} & set(asked[0])
-
-
 def test_errors_everywhere_do_not_switch_off_cores(computer):
     computer.answers = {cpu: f"CPU {cpu} crashed" for cpu in range(16)}
     assert cpu_guard.check() == (set(), False) and computer.allowed == set(range(16))
@@ -115,17 +101,6 @@ def test_errors_everywhere_do_not_switch_off_cores(computer):
 def test_cpus_that_may_not_be_used_are_not_faulty(computer):
     computer.answers = {0: None, 1: None}
     assert cpu_guard.check() == (set(), True)
-
-
-@pytest.mark.parametrize("crashes, bad", [
-    ([8, 9, 8], {8, 9}),                 # One core again and again
-    ([8, 8, 9, 10], {8, 9, 10, 11}),     # A second core on a computer with a faulty one
-    ([8, 8], set()),                     # Too few to be sure
-    ([0, 2, 4, 6, 8, 10, 12, 14] * 3, set()),  # A program error crashes anywhere
-])
-def test_the_log_shows_faults_that_tests_miss(computer, crashes, bad):
-    computer.log = "".join(SEGFAULT.format("python3", cpu) for cpu in crashes) + SEGFAULT.format("firefox", 4) * 9
-    assert cpu_guard.check() == (bad, True)
 
 
 def test_state_that_cannot_be_read_is_ignored():
@@ -164,10 +139,6 @@ def test_after_a_crash_the_next_attempt_avoids_the_core(computer, capfd):
     computer.answers[8] = "CPU 8 crashed"
     cpu_guard.after_crash()
     assert computer.allowed == set(range(16)) - {8, 9} and "CPUs 8-9 are not used" in capfd.readouterr().out
-    computer.tries.clear()
-    computer.log = SEGFAULT.format("python3", 2)
-    cpu_guard.after_crash()  # Tested just now: only the log is read
-    assert not computer.tries and cpu_guard.bad_cpus() == {2, 3, 8, 9}
 
 
 def test_the_menu_tests_first_and_can_limit_ollama(computer, project, keys, monkeypatch):  # noqa: F811

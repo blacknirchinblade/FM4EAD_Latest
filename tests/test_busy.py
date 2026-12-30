@@ -77,7 +77,6 @@ def test_the_cpu_test_reports_its_progress(monkeypatch):
     monkeypatch.setattr(cpu_guard, "same_core", lambda cpu: frozenset({cpu}))
     monkeypatch.setattr(cpu_guard, "_speed", lambda cpu: 6000 if cpu == 3 else 5000)
     monkeypatch.setattr(cpu_guard, "_try_cpu", lambda cpu: "same")
-    monkeypatch.setattr(cpu_guard, "_read_log", lambda since: "")
     monkeypatch.setattr(os, "sched_setaffinity", lambda process, cpus: None)
     cpu_guard.check(progress=lambda done, total: seen.append(done / total))
     assert seen == sorted(seen) and seen[0] == 0 and 0.9 < seen[-1] < 1

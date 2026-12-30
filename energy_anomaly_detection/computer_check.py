@@ -33,7 +33,7 @@ def run_check() -> bool:
         show_limit(bad)
         console.print(REPAIR)
     else:
-        console.print(f"[green]✓[/green] CPU tested: no faulty core found on {len(cpu_guard.all_cpus())} CPUs. [dim]A rare fault can still be missed.[/dim]")
+        console.print(f"[green]✓[/green] CPU tested: no faulty core found on {len(cpu_guard.all_cpus())} CPUs.")
     return enough
 
 
@@ -99,8 +99,8 @@ def before_start() -> bool:
 def main() -> int:
     if bad := cpu_guard.bad_cpus():
         answer = menu._select(f"CPUs {cpu_guard.format_cpus(bad)} are not used", [
-            Choice("Test all cores", "test", description="Weak cores found before stay switched off for this project."),
-            Choice("Use all cores again", "all", description="Only after a repair, such as a new CPU or BIOS. Tests every core again."),
+            Choice("Test all cores", "test", description="Only cores that fail now are switched off; the others are used again."),
+            Choice("Use all cores again", "all", description="Also ends the limit of the Ollama service. Then tests every core."),
             Choice("Back", "back"),
         ])
         if answer not in ("test", "all"):
