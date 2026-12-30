@@ -35,7 +35,7 @@ def test_durations_are_readable(seconds, expected):
 
 def test_finish_time_is_shown():
     now = datetime(2026, 12, 25, 11, 0)
-    assert time_left.format_time_left(3 * 3600, now) == "3 h 0 min left, Fri 25 Dec 14:00"
+    assert time_left.format_time_left(3 * 3600, now) == "3 h 0 min left, ends Fri 25 Dec 14:00"
 
 
 def test_estimate_counts_calls_not_buildings(monkeypatch):

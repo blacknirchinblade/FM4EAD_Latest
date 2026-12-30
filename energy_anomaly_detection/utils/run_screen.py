@@ -29,6 +29,7 @@ from energy_anomaly_detection.utils import tmux
 from energy_anomaly_detection.utils.busy import dots
 from energy_anomaly_detection.utils.computer_usage import ComputerMonitor, count_lines
 from energy_anomaly_detection.utils.time_left import format_duration
+from energy_anomaly_detection.utils.token_speed import TokenSpeed
 
 STATE_FILE = ".live.json"
 KEYS = {"m": "menu", "d": "dashboard"}  # Opened beside the run, which goes on
@@ -70,7 +71,13 @@ def _activity(state: dict[str, Any], now: float) -> Text:
     return Text(f"on answer {state.get('answers', 0) + 1:,} for {_short(waited)}", "cyan")
 
 
-def _speed(seconds: float) -> str:
+def _speed(state: dict[str, Any]) -> str:
+    """Tokens per second tell how well the GPU is used, better than its percentage."""
+    seconds, tokens = state.get("seconds_per_answer"), state.get("tokens_per_second")
+    if tokens:
+        parts = [f"{tokens:,.0f} tokens/s", *([f"{state['at_once']} at once"] if state.get("at_once", 0) > 1 else []),
+                 *([f"{seconds:.1f} s per window"] if seconds else [])]
+        return ", ".join(parts)
     rate = 60 / max(seconds, 0.01)
     return f"{seconds:.1f} s per window, " + (f"{rate:.0f} per minute" if rate >= 2 else f"{rate * 60:.0f} per hour")
 
@@ -110,8 +117,8 @@ def run_panel(state: dict[str, Any], title: str | None = None) -> Panel:
     answers, failed = state.get("answers", 0), state.get("failed", 0)
     if answers:
         facts.add_row("Answers", Text(f"{answers:,}, {failed:,} failed", "red" if failed else ""))
-    if state.get("seconds_per_answer"):
-        facts.add_row("Speed", _speed(state["seconds_per_answer"]))
+    if state.get("seconds_per_answer") or state.get("tokens_per_second"):
+        facts.add_row("Speed", _speed(state))
     if state.get("started"):
         facts.add_row("Running", f"for {_short(now - state['started'])}")
     facts.add_row("Time left", Text(state.get("time_left") or "estimating", "yellow"))
@@ -172,12 +179,13 @@ class RunScreen:
     such as in a log file, nothing is drawn.
     """
 
-    def __init__(self, console: Console, folder: Path, **state: Any):
+    def __init__(self, console: Console, folder: Path, speed: TokenSpeed | None = None, **state: Any):
         self.console = console
         self.folder = folder
         self.state = {"position": os.environ.get("RUN_POSITION", ""), "gpu": os.environ.get("RUN_GPU"),
                       "started": time.time(), "last_answer": time.time(), **state}
         self._answered = deque([time.time()], maxlen=21)  # The speed of the latest 20 answers
+        self._speed, self._measured = speed, 0.0
         self._saved = 0.0
         self._unsaved = False
         self._lock = threading.Lock()  # The drawing thread also saves
@@ -187,7 +195,15 @@ class RunScreen:
         self._live = Live(get_renderable=self._draw, console=console, screen=True, refresh_per_second=5) \
             if console.is_terminal else None
 
+    def _measure(self) -> None:
+        """Long answers are written for minutes without any other news, so the speed is read by itself."""
+        if self._speed and time.monotonic() - self._measured >= 2:
+            self._measured = time.monotonic()
+            tokens, at_once = self._speed.read()
+            self.update(tokens_per_second=tokens, at_once=at_once)
+
     def _draw(self) -> Group:
+        self._measure()
         if self._unsaved:
             self._save()  # A slow answer must not hide the updates just before it
         run, end = run_panel(self.state), [self._keys.line(), Text(f" {self.folder}", "dim", overflow="fold")]
@@ -226,6 +242,7 @@ class RunScreen:
     def _keep_saving(self) -> None:
         """Without a screen, nothing else saves an update that came too soon after the last."""
         while not self._closed.wait(1):
+            self._measure()
             if self._unsaved:
                 self._save()
 

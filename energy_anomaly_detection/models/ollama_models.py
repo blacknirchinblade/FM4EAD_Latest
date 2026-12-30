@@ -14,6 +14,7 @@ import requests
 
 from .llm_interface import LLMInterface
 from ..schemas.response_schemas import AnomalyDetectionResponse
+from ..utils.token_speed import TokenSpeed
 
 
 def get_ollama_base_url() -> str:
@@ -133,6 +134,7 @@ class OllamaModel(LLMInterface):
         self.base_url = base_url if base_url else get_ollama_base_url()
         self.more_room_later = False
         self.server = None  # The Ollama server of this run only, which may be restarted
+        self.speed = TokenSpeed()
         self.ran_out_of_room = 0  # Answers that need a larger context than the one used now
         self.logger.info(f"Initialized Ollama interface with model: {model_name}, URL: {self.base_url}")
     
@@ -158,10 +160,11 @@ class OllamaModel(LLMInterface):
         # Some reasoning models still think a little when thinking is off
         return SMALLEST_CONTEXT if self.is_reasoning_model else 4096 + 40 * expected_length
 
-    def _read_stream(self, response) -> Dict[str, Any]:
+    def _read_stream(self, response, answer) -> Dict[str, Any]:
         """Collect an answer as it is written, and stop it when it only repeats itself."""
         result: Dict[str, Any] = {"response": "", "thinking": ""}
         for pieces, line in enumerate(response.iter_lines(), 1):
+            answer.pieces = pieces
             piece = json.loads(line)
             if "error" in piece:
                 raise RuntimeError(piece["error"])
@@ -185,10 +188,13 @@ class OllamaModel(LLMInterface):
         for restarts_left in range(RESTARTS, -1, -1):
             seen = self.server.restarts if self.server else 0
             try:
-                response = requests.post(self.base_url, json=data, timeout=(30, SILENCE) if streams and self.server else 120000,
-                                         **({"stream": True} if streams else {}))
-                response.raise_for_status()
-                return self._read_stream(response) if streams else response.json()
+                with self.speed.answer(streams) as answer:
+                    response = requests.post(self.base_url, json=data, timeout=(30, SILENCE) if streams and self.server else 120000,
+                                             **({"stream": True} if streams else {}))
+                    response.raise_for_status()
+                    result = self._read_stream(response, answer) if streams else response.json()
+                    answer.tokens = result.get("eval_count")
+                    return result
             except (requests.RequestException, RuntimeError, ValueError) as error:
                 if not self.server or not restarts_left or not self.server.renewed(seen, went_silent(error)):
                     raise

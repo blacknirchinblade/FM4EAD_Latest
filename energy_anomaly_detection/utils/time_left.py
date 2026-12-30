@@ -46,11 +46,11 @@ def format_duration(seconds: float) -> str:
 
 
 def format_time_left(seconds: float, now: datetime | None = None) -> str:
-    """Return the time left and the finish time, such as ``3 h 10 min left, Sat 26 Dec 14:30``."""
+    """Return the time left and the finish time, such as ``3 h 10 min left, ends Sat 26 Dec 14:30``."""
     if seconds < 60:
         return "under 1 min left"
     finish = (now or datetime.now()) + timedelta(seconds=seconds)
-    return f"{format_duration(seconds)} left, {finish:%a %d %b %H:%M}"
+    return f"{format_duration(seconds)} left, ends {finish:%a %d %b %H:%M}"
 
 
 class TimeLeft:

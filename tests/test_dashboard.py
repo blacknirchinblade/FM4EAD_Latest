@@ -23,7 +23,7 @@ from test_menu import project, save_run  # noqa: F401
 
 STATE = {"model": "gemma4:12b", "window_size": 48, "thinking": "off", "total": 406, "done": 120, "building": 121,
          "window_index": 45, "windows": 183, "latest": {"building": 120, "f1": 0.3412, "range_f1": 0.523, "precision": 0.41, "recall": 0.29},
-         "mean_f1": 0.447, "mean_range_f1": 0.561, "answers": 3120, "failed": 3, "time_left": "3 h 10 min left, Fri 25 Dec 18:30"}
+         "mean_f1": 0.447, "mean_range_f1": 0.561, "answers": 3120, "failed": 3, "time_left": "3 h 10 min left, ends Fri 25 Dec 18:30"}
 
 
 CARD = computer_usage.Usage(0, "RTX 5090", 97, 21, 32, 66, 410, 575)
@@ -72,6 +72,9 @@ def test_run_view_shows_activity_and_speed(monkeypatch):
     state = {**STATE, "started": 6_220.0, "last_answer": 9_988.0, "seconds_per_answer": 5.0}
     shown = render(run_panel(state))
     assert "on answer 3,121 for 12 s" in shown and "5.0 s per window, 12 per minute" in shown and "1 h 3 min" in shown
+    fast = render(run_panel({**state, "tokens_per_second": 1446.4, "at_once": 14}), 62)
+    assert "1,446 tokens/s, 14 at once, 5.0 s per window" in fast  # On one line, also beside the other panels
+    assert "446 tokens/s" in render(run_panel({**state, "seconds_per_answer": None, "tokens_per_second": 446, "at_once": 1}))
     assert "stuck" in render(run_panel({**state, "last_answer": 9_000.0}))
     assert "stuck" not in render(run_panel({**state, "last_answer": 9_000.0, "seconds_per_answer": 200.0}))
     assert "Working" not in render(run_panel({**state, "last_answer": None}))
