@@ -2292,7 +2292,7 @@ def fit_parallel(args: argparse.Namespace, model: OllamaModel, window_size: int,
             context = min(supported, parallel.THINKING_CONTEXT)
         else:
             context = context_without_thinking(args, model, window_size, supported)
-        fitted = parallel.fit(args.model, context, most)
+        fitted = parallel.fit(args.model, context, most, choose_on_gpu=args.thinking != 'off')
     if not fitted:
         console.print("[yellow]Several answers at a time do not fit on the GPU, so one is tried.[/yellow]")
         return None
@@ -2319,7 +2319,10 @@ def answer_alone(args: argparse.Namespace, model: OllamaModel, window_size: int,
             context = model.context_length
         else:
             context = context_without_thinking(args, model, window_size, model_context(args.model, model.base_url))
-        fitted = parallel.fit_alone(args.model, context, SMALLEST_CONTEXT)
+        thinks = args.thinking != 'off'
+        fitted = parallel.fit_alone(args.model, context, SMALLEST_CONTEXT, choose_on_gpu=thinks)
+        if not fitted and thinks:  # A future model may not support it, which must not look like a lack of memory
+            fitted = parallel.fit_alone(args.model, context, SMALLEST_CONTEXT)
     if not fitted:
         console.print(f"[red]✗ {args.model} does not fit completely on the GPU, so it is skipped.[/red] "
                       "Models never run on the CPU. If another program uses the GPU, free it and start again.")
@@ -2588,7 +2591,7 @@ def main():
             config['experiment_name'] = experiment_name
             config['timestamp'] = resumed_config['timestamp']
             config['resumed_at'] = resumed_config.get('resumed_at', []) + [timestamp]
-            for key in ('redone', 'parallel_windows_used', 'answer_context'):
+            for key in ('redone', 'parallel_windows_used', 'answer_context', 'tokens_chosen_on_gpu'):
                 if key in resumed_config:
                     config[key] = resumed_config[key]
     experiment_dir = output_dir / experiment_name
@@ -2776,7 +2779,8 @@ def main():
             fitted = answer_alone(args, model, window_size, console)
         context = fitted.context if fitted else None
         # Windows asked again are described by their own entry
-        (rounds[-1] if redo else config).update(parallel_windows_used=args.parallel_windows, answer_context=context)
+        (rounds[-1] if redo else config).update(parallel_windows_used=args.parallel_windows, answer_context=context,
+                                                     tokens_chosen_on_gpu=bool(fitted and fitted.server.choose_on_gpu))
         if not redo:  # A redo is saved with its first finished building
             with open(config_path, 'w') as f:
                 json.dump(config, f, indent=2)

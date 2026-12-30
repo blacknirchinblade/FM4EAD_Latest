@@ -42,7 +42,8 @@ def servers(monkeypatch):
     state = SimpleNamespace(fits=5, room=10**9, contexts=[], stays=True, started=[], running=set(), broken=False)
 
     class Server:
-        def __init__(self, model, answers, context):
+        def __init__(self, model, answers, context, choose_on_gpu=False):
+            state.on_gpu = self.choose_on_gpu = choose_on_gpu
             self.answers, self.environment = answers, {"OLLAMA_HOST": f"127.0.0.1:{9000 + answers}"}
 
         def start(self):
@@ -121,6 +122,16 @@ def test_the_server_uses_the_gpu_of_the_run(monkeypatch):
     assert "CUDA_VISIBLE_DEVICES" not in parallel.RunServer("m", 6, 16384).environment
 
 
+def test_tokens_are_chosen_on_the_gpu_only_when_asked(servers, monkeypatch):
+    assert parallel.fit("m", 8192, choose_on_gpu=True) and servers.on_gpu
+    assert parallel.fit_alone("m", 8192, 4096, choose_on_gpu=True) and servers.on_gpu
+    assert parallel.fit("m", 8192) and not servers.on_gpu
+    monkeypatch.undo()  # The real server: its environment decides, also over a value set by the user
+    monkeypatch.setenv("LLAMA_ARG_BACKEND_SAMPLING", "1")
+    assert parallel.RunServer("m", 6, 8192).environment["LLAMA_ARG_BACKEND_SAMPLING"] == "0"
+    assert parallel.RunServer("m", 6, 8192, True).environment["LLAMA_ARG_BACKEND_SAMPLING"] == "1"
+
+
 class Local(ollama_models.OllamaModel):
     """An Ollama model whose answers are given here; it may need more room for its thinking."""
 
@@ -161,6 +172,7 @@ def test_scores_are_the_same_with_one_or_several_windows(local, servers):
     assert model.base_url == "http://127.0.0.1:9005/api/generate"
     assert saved_config(several)["parallel_windows_used"] == 5 and saved_config(several)["answer_context"] == 8192
     assert saved_config(one)["parallel_windows_used"] == 1
+    assert not saved_config(several)["tokens_chosen_on_gpu"]  # Thinking is off
     assert saved_config(several)["ollama_version"] == "0.40.26"
 
 
@@ -189,6 +201,7 @@ def test_long_thinking_is_tried_once_and_asked_again_with_more_room(local, serve
     assert sum(int(row["total_errors"]) for row in metrics(folder) if "total_errors" in row) == 0
     config = saved_config(folder)
     assert config["parallel_windows_used"] == 5 and config["redone"][0]["answer_context"] == 262144
+    assert config["tokens_chosen_on_gpu"] and config["redone"][0]["tokens_chosen_on_gpu"]
 
 
 def test_the_second_pass_keeps_the_options(local, monkeypatch):
