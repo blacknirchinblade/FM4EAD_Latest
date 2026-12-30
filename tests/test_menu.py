@@ -303,15 +303,28 @@ def test_added_model_uses_the_earlier_settings(project, keys):
     assert (env["BUILDINGS"], env["NORMAL_WINDOWS"], env["OUTPUT_ROOT"]) == ("1,18", "10%", "results/study")
 
 
-def test_every_option_is_explained_and_has_a_number(monkeypatch):
-    choices = [menu.Choice("Run", "run", description="Starts it."), menu.Choice("Old", "old", disabled="not now")]
-    monkeypatch.setattr(menu.console, "height", 40)
-    first, second = menu._explain(choices, numbered=True)
-    assert [text for _, text in first.title] == ["1. Run", "\n      Starts it."]
-    assert menu._explain([menu.Choice("Back", "back")], numbered=True)[0].title == [("bold", "1. Back")]
+def test_options_have_a_number_and_an_explanation():
+    choices = [menu.Choice("Run", "run", description="Starts it."), menu.Separator(" "), menu.Choice("Old", "old", disabled="not now"),
+               menu._Setting("Thinking", "both", "thinking")]
+    first, line, second, setting = menu._explain(choices, numbered=True)
+    assert first.title == [("class:text", "1. Run")] and first.description == "Starts it."
+    assert line is choices[1]  # An empty line between groups gets no number
     assert second.title == "2. Old" and second.disabled == "not now"
-    monkeypatch.setattr(menu.console, "height", 5)  # Too small: only the highlighted option is explained
-    assert menu._explain(choices, numbered=True)[0].description == "Starts it."
+    assert setting.title == [("class:text", "3. Thinking         "), ("class:value", "both")]
+
+
+def test_only_the_chosen_option_is_coloured_and_explained():
+    question = menu.questionary.select("Pick", menu._explain([
+        menu.Choice("A", "a", description="About A."), menu.Choice("B", "b", description="About B.")], numbered=True), pointer="❯")
+    control = next(window.content for window in question.application.layout.find_all_windows()
+                   if isinstance(window.content, menu.InquirerControl))
+    menu._polish(control)
+    for chosen, other in (("A", "B"), ("B", "A")):
+        tokens = control.text()
+        assert [text for style, text in tokens if style == "class:highlighted" and text] == [f"{'AB'.index(chosen) + 1}. {chosen}"]
+        shown = "".join(text for _, text in tokens)
+        assert f"About {chosen}." in shown and f"About {other}." not in shown and "Description" not in shown
+        control.select_next()
 
 
 def test_number_key_moves_to_an_option(project, keys):
@@ -401,8 +414,8 @@ def test_options_fit_the_terminal(monkeypatch, width):
     choices = [menu.Choice("Results folder   " + "x" * 150, 1, description="A long explanation. " * 8),
                menu.Choice("y" * 150, 2, disabled="running now")]
     first, second = menu._explain(choices, numbered=True)
-    text = "".join(part for _, part in first.title)
-    label, *explanation = text.split("\n")
+    label = "".join(part for _, part in first.title)
+    explanation = first.description.split("\n")
     assert len(label) + 3 <= width and max(map(len, explanation)) <= width  # The pointer takes 3
     assert len(f"   - {second.title} (running now)") <= width
 

@@ -1,10 +1,11 @@
 #!/bin/bash
 # Author: Ganesh | Edge Intelligence Lab, IISc
 # Terminal style shared by the experiment scripts. Source this file; do not run it.
+# The colors are the nearest ones to energy_anomaly_detection/palette.py that every terminal has.
 # Colors are used only on a terminal and are disabled by NO_COLOR.
 
 if [[ -t 1 && -z "${NO_COLOR:-}" ]]; then
-    UI_BOLD=$'\e[1m' UI_DIM=$'\e[2m' UI_RED=$'\e[31m' UI_GREEN=$'\e[32m' UI_CYAN=$'\e[36m' UI_RESET=$'\e[0m'
+    UI_BOLD=$'\e[1m' UI_DIM=$'\e[38;5;102m' UI_RED=$'\e[38;5;203m' UI_GREEN=$'\e[38;5;35m' UI_CYAN=$'\e[38;5;31m' UI_RESET=$'\e[0m'
 else
     UI_BOLD='' UI_DIM='' UI_RED='' UI_GREEN='' UI_CYAN='' UI_RESET=''
 fi

@@ -16,10 +16,9 @@ import time
 from pathlib import Path
 from typing import Sequence
 
-from rich.console import Console
 from rich.table import Table
 
-from energy_anomaly_detection import about
+from energy_anomaly_detection import about, palette
 from energy_anomaly_detection.utils import cpu_guard
 
 PROJECT_ROOT = Path(__file__).resolve().parents[1]
@@ -59,8 +58,8 @@ MENU_SECTIONS = {
     "alerts": "Set up emails",
 }
 IN_TMUX = ("menu", "run", "resume", "redo", "add")  # These can start an experiment
-console = Console()
-error_console = Console(stderr=True)
+console = palette.Console()
+error_console = palette.Console(stderr=True)
 
 
 def _show_commands() -> None:

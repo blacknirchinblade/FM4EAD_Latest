@@ -12,7 +12,6 @@ import sys
 import os
 from pathlib import Path
 from dotenv import load_dotenv
-from rich.console import Console
 from rich.table import Table
 import time
 
@@ -23,10 +22,11 @@ load_dotenv()
 project_root = Path(__file__).parent.parent.parent
 sys.path.insert(0, str(project_root))
 
+from energy_anomaly_detection import palette
 from energy_anomaly_detection.models.ollama_models import OllamaModel
 from energy_anomaly_detection.models.api_models import APIModel
 
-console = Console()
+console = palette.Console()
 
 # Simple test prompt
 TEST_PROMPT = """You are an anomaly detection system. Respond with exactly this JSON:
