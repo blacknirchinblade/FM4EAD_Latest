@@ -258,7 +258,7 @@ count as correctly normal, and over the asked windows only (`llm_processed_...`)
 | Score | Meaning |
 | --- | --- |
 | `f1_score`, `precision`, `recall`, `mcc` | Hour by hour. MCC also counts the normal hours |
-| `range_f_score` | F1 of anomalous periods: half for finding a period, half for the overlap |
+| `range_f_score` | F1 of periods. Recall: half for finding an anomaly, half for the share of it that is found. Precision: the share of each flagged period that is right |
 | `event_recall`, `event_f1` | Share of anomalous periods with at least one flagged hour, and its F1 with the hourly precision |
 | `auc_pr`, `auc_roc` | Average precision and ROC area. A model answers yes or no, so the curve has one point |
 | `range_auc_pr`, `range_auc_roc` | The same for periods, with a tolerance of 24 hours |
@@ -270,7 +270,9 @@ in pieces. `experiment_summary.json` also has the F1 of all hours together (`poo
 95% range of the mean F1 (`mean_ci95`).
 
 Before metrics version 3 (`metrics_version` in `experiment_config.json`), VUS used a
-tolerance of up to a tenth of the year, so its values were far too high. `./start.sh evaluate`
+tolerance of up to a tenth of the year, so its values were far too high. Before version 4,
+range precision gave half the points for only touching an anomaly, which the original
+definition (Tatbul et al., 2018) does not; Range F1 was a little too high. `./start.sh evaluate`
 updates saved experiments without asking a model; a run that is continued is updated by itself.
 
 ## Tests on GitHub
