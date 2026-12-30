@@ -45,6 +45,7 @@ import csv
 from pathlib import Path
 from datetime import datetime, timedelta
 from typing import Callable, Dict, List, Optional, Any, Tuple
+from contextlib import nullcontext
 from dataclasses import dataclass, asdict, field
 import warnings
 import shutil
@@ -423,6 +424,7 @@ class BuildingSpecificLogger:
         
         # Store all window logs for CSV export
         self.window_logs: List[WindowLog] = []
+        self._writing = threading.Lock()  # Long answers of several windows must not mix in one file
     
     def _initialize_log_files(self):
         """Create/clear all log files"""
@@ -448,7 +450,7 @@ class BuildingSpecificLogger:
     
     def log_llm_interaction(self, llm_log: LLMInteractionLog):
         """Log LLM prompt and response - COMPLETE, NO TRUNCATION"""
-        with open(self.llm_log_path, 'a') as f:
+        with self._writing, open(self.llm_log_path, 'a') as f:
             f.write(json.dumps(llm_log.to_dict(), default=str) + '\n')
         if llm_log.attempts:
             self.rejected[llm_log.window_index] = llm_log.attempts
@@ -1095,7 +1097,8 @@ def process_windows_parallel(
     max_retries: int = 3,
     retry_delay: float = 2.0,
     console: Optional[Console] = None,
-    answered: Optional[Callable[[int], None]] = None
+    answered: Optional[Callable[[int], None]] = None,
+    queue: Optional[parallel.WindowQueue] = None
 ) -> List[Tuple]:
     """
     Process multiple windows in parallel using ThreadPoolExecutor.
@@ -1125,6 +1128,7 @@ def process_windows_parallel(
         retry_delay: Base delay for retries in seconds (default: 2.0)
         console: Rich console for output
         answered: Called after each answer with the number of windows answered so far
+        queue: Shares its places with other buildings; without it, this building has its own
         
     Returns:
         List of (window_index, window_log, is_misaligned) tuples
@@ -1195,12 +1199,11 @@ def process_windows_parallel(
         batch_results = []
         batch_failed = []
         
-        executor = ThreadPoolExecutor(max_workers=min(max_parallel, len(batch_args)))
+        executor = None if queue else ThreadPoolExecutor(max_workers=min(max_parallel, len(batch_args)))
         try:
-            future_to_idx = {
-                executor.submit(process_window_parallel, args): args[1]  # args[1] is window_index
-                for args in batch_args
-            }
+            futures = queue.submit(building_id, process_window_parallel, batch_args) if queue else [
+                executor.submit(process_window_parallel, args) for args in batch_args]
+            future_to_idx = {future: args[1] for future, args in zip(futures, batch_args)}  # args[1] is window_index
             
             for number, future in enumerate(as_completed(future_to_idx), 1):
                 window_idx = future_to_idx[future]
@@ -1245,9 +1248,11 @@ def process_windows_parallel(
                     )
                     batch_results.append((window_idx, error_log, False))
         except BaseException:  # Ctrl+C: leave the waiting windows and do not wait for the current answers
-            executor.shutdown(wait=False, cancel_futures=True)
+            if executor:
+                executor.shutdown(wait=False, cancel_futures=True)
             raise
-        executor.shutdown()
+        if executor:
+            executor.shutdown()
         
         return batch_results, batch_failed
     
@@ -1312,7 +1317,8 @@ def process_building(building_id: int, building_data: pd.DataFrame,
                     normal_windows: str = 'off',
                     console: Optional[Console] = None,
                     saved_answers: Optional[Dict[int, Dict[str, Any]]] = None,
-                    answered: Optional[Callable[[int], None]] = None) -> BuildingLog:
+                    answered: Optional[Callable[[int], None]] = None,
+                    queue: Optional[parallel.WindowQueue] = None) -> BuildingLog:
     """Process entire building with building-specific logging - NO LIMITS
     
     Args:
@@ -1337,6 +1343,7 @@ def process_building(building_id: int, building_data: pd.DataFrame,
         console: Rich console for output
         saved_answers: Good answers to reuse, by window index (sequential mode only)
         answered: Called after each answer with the number of windows answered so far (parallel mode only)
+        queue: Places shared with the buildings before and after this one (parallel mode only)
     """
     if console is None:
         console = palette.Console()
@@ -1430,8 +1437,11 @@ def process_building(building_id: int, building_data: pd.DataFrame,
             max_retries=0 if isinstance(model, OllamaModel) else 3,
             retry_delay=2.0,
             console=console,
-            answered=answered
+            answered=answered,
+            queue=queue
         )
+        if queue:
+            queue.check()  # Windows without an answer because the run ends must not count as failed
         
         # Process results from parallel execution
         for result in parallel_results:
@@ -1678,7 +1688,8 @@ def process_building(building_id: int, building_data: pd.DataFrame,
     building_logger.export_predictions_csv()
     building_logger.export_windows_csv()
     building_logger.export_failures()
-    building_logger.log_building_summary(building_log)
+    with queue.saving() if queue else nullcontext():
+        building_logger.log_building_summary(building_log)
     
     return building_log
 
@@ -2787,48 +2798,58 @@ def main():
             planned = plan_calls(df, remaining, window_size, args.stride or window_size, args.max_windows, args.normal_windows)
     time_left = TimeLeft(round(sum(calls[-1] for calls in planned.values() if len(calls))))
 
+    queue = parallel.WindowQueue(args.parallel_windows) if args.parallel_windows > 1 and not redo else None
+    answers_now: Dict[int, int] = {}  # Answers so far of the buildings that are asked now, oldest first
+    counting = threading.Lock()
+
     def scores_so_far() -> Dict[str, Any]:
         scored = [b for b in building_results if b.windows_processed]
         return {
             'mean_f1': float(np.mean([b.overall_f1 for b in scored])) if scored else None,
             'mean_range_f1': float(np.mean([b.overall_range_f_score for b in scored])) if scored else None,
-            'answers': sum(b.total_llm_calls for b in building_results),
+            'answers': sum(b.total_llm_calls for b in building_results) + sum(answers_now.values()),
             'failed': sum(b.total_errors for b in building_results),
         }
 
     with RunScreen(console, experiment_dir, model=args.model, window_size=window_size, thinking=args.thinking,
-                   total=total_buildings, done=total_buildings - len(remaining), **scores_so_far()) as screen:
-        for building_idx, building_id in enumerate(all_buildings):
-            if int(building_id) in completed_buildings and not redo:
-                continue
-            saved_answers, failed = redo.get(int(building_id), ({}, []))
-            # A redone building replaces the saved one only when it is complete, so a crash cannot lose results
-            work_dir = experiment_dir / 'redo' if redo else experiment_dir
-            set_aside_unfinished_building(work_dir, building_id)
+                   total=total_buildings, done=total_buildings - len(remaining), **scores_so_far()) as screen, queue or nullcontext():
+        # A redone building replaces the saved one only when it is complete, so a crash cannot lose results
+        work_dir = experiment_dir / 'redo' if redo else experiment_dir
 
+        def process(building_id) -> BuildingLog:
+            saved_answers = redo.get(int(building_id), ({}, []))[0]
+            set_aside_unfinished_building(work_dir, building_id)
             building_data = df[df['building_id'] == building_id].copy()
-            
-            # Estimate windows for this building
-            estimated_windows = max(1, (len(building_data) - window_size) // (args.stride or window_size) + 1)
-            if args.max_windows:
-                estimated_windows = min(estimated_windows, args.max_windows)
-            
-            screen.update(building=int(building_id), window_index=0, windows=estimated_windows)
-            
-            # Create callback for window progress (only used in sequential mode)
+            calls = planned.get(int(building_id), ())
+
+            def show_progress() -> None:
+                """Show the oldest building; the places it does not need already work on the next ones."""
+                oldest = next(iter(answers_now), int(building_id))
+                screen.update(building=oldest, window_index=answers_now.get(oldest, 0), windows=int(planned[oldest][-1]) if len(planned[oldest]) else 0,
+                              time_left=time_left.text(sum(answers_now.values())))
+
+            def answered(done: int) -> None:
+                with counting:
+                    answers_now[int(building_id)] = done
+                    screen.answered()
+                    show_progress()
+
             def window_callback(idx, total, status):
-                calls = planned.get(int(building_id), ())
+                """Report progress with one window at a time"""
                 done = calls[min(idx, len(calls)) - 1] if idx and len(calls) else 0
                 if status.startswith('F1=') and idx - 1 not in saved_answers:  # The model answered it now
                     screen.answered()
                 screen.update(window_index=int(idx), windows=int(total), time_left=time_left.text(done))
-            
-            def answered(done):
-                screen.answered()
-                screen.update(window_index=done, windows=len(calls_here) and int(calls_here[-1]), time_left=time_left.text(done))
 
-            calls_here = planned.get(int(building_id), ())
-            building_log = process_building(
+            if queue:
+                with counting:
+                    answers_now[int(building_id)] = 0
+                    show_progress()
+            else:
+                estimated_windows = max(1, (len(building_data) - window_size) // (args.stride or window_size) + 1)
+                screen.update(building=int(building_id), window_index=0, windows=min(estimated_windows, args.max_windows or estimated_windows))
+
+            return process_building(
                 building_id=building_id,
                 building_data=building_data,
                 model=model,
@@ -2844,16 +2865,30 @@ def main():
                 num_few_shot=args.num_few_shot,
                 reasoning_variant=args.reasoning_variant,
                 prompt_profile=args.prompt_profile,
-                window_progress_callback=window_callback if args.parallel_windows <= 1 or redo else None,
+                window_progress_callback=None if queue else window_callback,
                 api_sleep=args.api_sleep,
                 time_range=args.time_range,
-                parallel_windows=1 if redo else args.parallel_windows,
+                parallel_windows=args.parallel_windows if queue else 1,
                 normal_windows=args.normal_windows,
                 console=console,
                 saved_answers=saved_answers,
-                answered=answered
+                answered=answered,
+                queue=queue
             )
-            
+
+        def set_aside_failed_buildings() -> None:
+            """End the queue and keep no other building whose answers failed because the server did."""
+            if queue:
+                queue.stop()
+                for other in list(answers_now):
+                    summary = work_dir / f"building_{other}" / 'building_summary.json'
+                    if summary.is_file() and json.loads(summary.read_text())['total_errors']:
+                        set_aside_unfinished_building(work_dir, other)
+
+        for building_id, building_log in queue.finished(remaining, process) if queue else ((b, process(b)) for b in remaining):
+            failed = redo.get(int(building_id), ({}, []))[1]
+            with counting:
+                answers_now.pop(int(building_id), None)
             logger.info(f"Building {building_id} finished: {building_log.windows_processed} windows asked, "
                         f"{building_log.total_errors} failed, F1 {building_log.overall_f1:.4f}, "
                         f"range F1 {building_log.overall_range_f_score:.4f}")
@@ -2861,6 +2896,7 @@ def main():
             # Requests to a stopped server fail as all-normal predictions, so do not keep them
             if args.provider == 'ollama' and building_log.total_errors and not check_ollama_running():
                 set_aside_unfinished_building(work_dir, building_id)
+                set_aside_failed_buildings()
                 screen.stop()
                 logger.error(f"Ollama stopped during building {building_id}. Run the same command with --resume to continue.")
                 sys.exit(1)
@@ -2868,6 +2904,7 @@ def main():
             if run_server and not run_server.still_on_gpu():
                 if building_log.total_errors:
                     set_aside_unfinished_building(work_dir, building_id)
+                set_aside_failed_buildings()
                 screen.stop()
                 logger.error("A part of the model moved to the CPU, so the run stops. Run the same command with --resume to continue.")
                 sys.exit(1)  # Started again, it finds out how much fits now
