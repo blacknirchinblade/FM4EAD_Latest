@@ -220,6 +220,17 @@ def test_auto_needs_ollama(local, tmp_path):
     assert result.returncode == 2 and "only with --provider ollama" in result.stderr
 
 
+@pytest.mark.parametrize("windows", ["1", "auto"])
+def test_the_last_answer_is_shown_with_one_or_several_windows(local, windows, monkeypatch):
+    runner, run, _ = local
+    seen = []
+    monkeypatch.setattr(runner.RunScreen, "answered", lambda screen, result=None: seen.append(result))
+    run(Local(), "--thinking", "off", "--parallel-windows", windows)
+    assert len(seen) == 6  # Hour 3 is the anomaly and the answer
+    assert all((r["flagged"], r["correct"], r["true"], r["hours"], r["failed"]) == (1, 1, 1, 24, False) for r in seen)
+    assert {r["building"] for r in seen} == {1, 2, 3}
+
+
 def test_ctrl_c_does_not_wait_for_the_other_windows(workspace, monkeypatch):  # noqa: F811
     runner, pause = workspace[0], threading.Event().wait  # time.sleep does nothing in this workspace
     started = []
@@ -229,7 +240,7 @@ def test_ctrl_c_does_not_wait_for_the_other_windows(workspace, monkeypatch):  # 
         pause(0 if args[1] == 0 else 1.5)
         return args[1], SimpleNamespace(success=True, was_skipped=False), False
 
-    def stop(_):
+    def stop(*_):
         raise KeyboardInterrupt
 
     monkeypatch.setattr(runner, "process_window_parallel", slow)

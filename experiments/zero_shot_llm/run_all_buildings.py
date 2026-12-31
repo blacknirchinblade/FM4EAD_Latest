@@ -370,6 +370,15 @@ WINDOW_SIZES = {
 
 # BUILDING-SPECIFIC LOGGER CLASS (Like run_single_building.py)
 
+def describe_answer(window: Optional[WindowLog]) -> Optional[Dict[str, Any]]:
+    """Return what the screens show of the last answer."""
+    if window is None:
+        return None
+    correct = sum(1 for truth, guess in zip(window.true_labels, window.predictions or []) if truth and guess)
+    return {'building': int(window.building_id), 'failed': not window.success, 'hours': window.total_points,
+            'flagged': window.predicted_anomaly_count, 'correct': correct, 'true': window.true_anomaly_count}
+
+
 def window_status(window: WindowLog) -> str:
     """Return skipped (no anomaly labels, so not asked), answered or failed."""
     return 'skipped' if window.was_skipped else 'answered' if window.success else 'failed'
@@ -1097,7 +1106,7 @@ def process_windows_parallel(
     max_retries: int = 3,
     retry_delay: float = 2.0,
     console: Optional[Console] = None,
-    answered: Optional[Callable[[int], None]] = None,
+    answered: Optional[Callable[[int, Optional[WindowLog]], None]] = None,
     queue: Optional[parallel.WindowQueue] = None
 ) -> List[Tuple]:
     """
@@ -1127,7 +1136,7 @@ def process_windows_parallel(
         max_retries: Maximum retries for failed windows (default: 3)
         retry_delay: Base delay for retries in seconds (default: 2.0)
         console: Rich console for output
-        answered: Called after each answer with the number of windows answered so far
+        answered: Called after each answer with the number of windows answered so far and this window
         queue: Shares its places with other buildings; without it, this building has its own
         
     Returns:
@@ -1208,7 +1217,7 @@ def process_windows_parallel(
             for number, future in enumerate(as_completed(future_to_idx), 1):
                 window_idx = future_to_idx[future]
                 if answered and not attempt:
-                    answered(number)
+                    answered(number, None if future.exception() else future.result()[1])
                 try:
                     result = future.result()
                     window_log = result[1]
@@ -1317,7 +1326,7 @@ def process_building(building_id: int, building_data: pd.DataFrame,
                     normal_windows: str = 'off',
                     console: Optional[Console] = None,
                     saved_answers: Optional[Dict[int, Dict[str, Any]]] = None,
-                    answered: Optional[Callable[[int], None]] = None,
+                    answered: Optional[Callable[[int, Optional[WindowLog]], None]] = None,
                     queue: Optional[parallel.WindowQueue] = None) -> BuildingLog:
     """Process entire building with building-specific logging - NO LIMITS
     
@@ -1342,7 +1351,7 @@ def process_building(building_id: int, building_data: pd.DataFrame,
         parallel_windows: Number of parallel API calls (default: 1 = sequential)
         console: Rich console for output
         saved_answers: Good answers to reuse, by window index (sequential mode only)
-        answered: Called after each answer with the number of windows answered so far (parallel mode only)
+        answered: Called after each answer with the number of windows answered so far and this window (parallel mode only)
         queue: Places shared with the buildings before and after this one (parallel mode only)
     """
     if console is None:
@@ -1532,7 +1541,7 @@ def process_building(building_id: int, building_data: pd.DataFrame,
                             f1_so_far = f"{f1_score(all_true_labels, all_predictions, zero_division=0):.3f}"
                         except:
                             pass
-                    window_progress_callback(idx + 1, total_windows, f"F1={f1_so_far}")
+                    window_progress_callback(idx + 1, total_windows, f"F1={f1_so_far}", window_log)
             
             # Sampled normal windows are scored separately, so the main metrics do not depend on the sample
             all_true_labels.extend(window_log.true_labels)
@@ -2837,17 +2846,17 @@ def main():
                 screen.update(building=oldest, window_index=answers_now.get(oldest, 0), windows=int(planned[oldest][-1]) if len(planned[oldest]) else 0,
                               time_left=time_left.text(sum(answers_now.values())))
 
-            def answered(done: int) -> None:
+            def answered(done: int, window: Optional[WindowLog]) -> None:
                 with counting:
                     answers_now[int(building_id)] = done
-                    screen.answered()
+                    screen.answered(describe_answer(window))
                     show_progress()
 
-            def window_callback(idx, total, status):
+            def window_callback(idx, total, status, window=None):
                 """Report progress with one window at a time"""
                 done = calls[min(idx, len(calls)) - 1] if idx and len(calls) else 0
                 if status.startswith('F1=') and idx - 1 not in saved_answers:  # The model answered it now
-                    screen.answered()
+                    screen.answered(describe_answer(window))
                 screen.update(window_index=int(idx), windows=int(total), time_left=time_left.text(done))
 
             if queue:
