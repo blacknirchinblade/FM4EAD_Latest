@@ -22,10 +22,27 @@ def split_name(name: str) -> tuple[str, str]:
 
 
 @lru_cache(maxsize=None)
-def _status(name: str) -> int:
+def _manifest(name: str) -> requests.Response:
     base, version = split_name(name)
     path = base if "/" in base else f"library/{base}"
-    return requests.get(f"{REGISTRY}/{path}/manifests/{version}", timeout=8).status_code
+    return requests.get(f"{REGISTRY}/{path}/manifests/{version}", timeout=8)
+
+
+def _status(name: str) -> int:
+    return _manifest(name).status_code
+
+
+def same_model(one: str, other: str) -> bool | None:
+    """Return whether two names stand for the same files, such as qwen3.8:latest and qwen3.8:27b. None when unknown."""
+    if split_name(one)[0] != split_name(other)[0]:
+        return False
+    if one.count("/") > 1:
+        return None  # From another website, such as hf.co
+    try:
+        manifests = [_manifest(one), _manifest(other)]
+    except requests.RequestException:
+        return None
+    return manifests[0].content == manifests[1].content if all(answer.ok for answer in manifests) else None
 
 
 @lru_cache(maxsize=None)

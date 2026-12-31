@@ -13,7 +13,7 @@ import shlex
 import shutil
 import textwrap
 import time
-from contextlib import contextmanager
+from contextlib import ExitStack, contextmanager
 from dataclasses import asdict, dataclass, field, replace
 from datetime import datetime
 from functools import lru_cache
@@ -303,15 +303,22 @@ def _select(message: str, choices: list[Choice], default: Any = None, above: Cal
     return answer
 
 
-def _checkbox(message: str, choices: list[Choice], show: Callable[[Any], str] = str) -> list | None:
+def _tell(title: str, lines: list[str] | None = None) -> int:
+    """Show a message on a page of its own until the user goes back."""
+    _select(title, [Choice("Back", "back")], page=True,
+            above=(lambda: Panel("\n".join(lines), border_style="cyan", padding=(0, 1))) if lines else None)
+    return 0
+
+
+def _checkbox(message: str, choices: list[Choice], show: Callable[[Any], str] = str, empty: bool = False) -> list | None:
     shown = _explain(choices, numbered=False)
     answer = _ask(questionary.checkbox(
         message, choices=shown, style=STYLE, qmark="", pointer="❯", **COLOURS,
-        validate=lambda chosen: bool(chosen) or "Choose at least one with Space",
+        validate=lambda chosen: empty or bool(chosen) or "Choose at least one with Space",
         instruction=_fit("(Space ticks, a all, Enter accepts; Ctrl+C back)", message),
         erase_when_done=True), widest=shown[0].widest, lines=len(shown) + 5)
     if answer is not None:
-        _show_answer(message, ", ".join(show(value) for value in answer if value != "type") or "typed below")
+        _show_answer(message, ", ".join(show(value) for value in answer if value != "type") or ("none" if empty else "typed below"))
     return answer
 
 
@@ -847,15 +854,16 @@ def _start_runs(settings: Settings, remember: bool) -> int:
 
 
 def _start_and_check(settings: Settings, remember: bool) -> int:
-    from energy_anomaly_detection import result_check
+    from energy_anomaly_detection import result_check, run_queue
 
     if not remember:
         return _run_models(settings)
     save_last_run(settings, finished=False)
-    with open(LAST_RUN) as lock:
+    with open(LAST_RUN) as lock, ExitStack() as ending:
         try:
             fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
-        except OSError:
+            ending.enter_context(run_queue.owned())
+        except BlockingIOError:
             pass  # Another menu is running an experiment; its own folder locks prevent mix-ups
         code = _run_models(settings)
         while code != 130 and result_check.ask_to_repeat(result_check.check_results(runs_of(settings))):
@@ -865,30 +873,55 @@ def _start_and_check(settings: Settings, remember: bool) -> int:
 
 
 def _run_models(settings: Settings) -> int:
-    from energy_anomaly_detection import cleanup, gpus
+    from energy_anomaly_detection import gpus, run_queue
 
     failed: list[str] = []
+    waiting = list(settings.models)
     if settings.gpus and (chosen := gpus.chosen_gpus(settings)):
-        code, failed, later = gpus.run_on_gpus(settings, chosen)
-        if code == 130:
-            console.print("Choose [bold]Continue a stopped run[/bold] to go on later. Finished buildings are saved.")
-            return 130
-        settings = replace(settings, models=later)
-    elif installed_models() is not None:  # Otherwise Ollama starts with the first run
-        gpus.download(settings.models, gpus.service_address())
-    runs = build_runs(settings)
-    for number, (env, command) in enumerate(runs, 1):
-        code = _run(command, env={**os.environ, **env, "RUN_POSITION": f"model {number} of {len(runs)}"})
-        cleanup.free_gpu([command[1]])
-        if code == 130:
-            console.print("Choose [bold]Continue a stopped run[/bold] to go on later. Finished buildings are saved.")
-            return 130
-        if code:
-            failed.append(command[1])
+        code = 0
+        while code != 130 and run_queue.staying(waiting):  # Again when a model that was left out came back
+            code, broken, later, waiting = gpus.run_on_gpus(replace(settings, models=waiting), chosen)
+            failed += broken
+            if code != 130:
+                code = _run_in_turn(settings, later, failed)
+                waiting += later
+    else:
+        if installed_models() is not None:  # Otherwise Ollama starts with the first run
+            gpus.download(run_queue.staying(waiting), gpus.service_address())
+        code = _run_in_turn(settings, waiting, failed)
+    if code == 130:
+        console.print("Choose [bold]Continue a stopped run[/bold] to go on later. Finished buildings are saved.")
+        return 130
     if failed:
         console.print(f"[red]Did not finish: {', '.join(failed)}.[/red] Choose [bold]Continue a stopped run[/bold] to try again.")
+    if away := [model for model in settings.models if model in run_queue.skipped()]:
+        console.print(f"Left out on this computer: {', '.join(away)}")
     console.print(f"Results: [bold]{settings.output_root}/[/bold]")
     return 1 if failed else 0
+
+
+def _run_in_turn(settings: Settings, waiting: list[str], failed: list[str]) -> int:
+    """Run the models one after another. Those that are left out stay in ``waiting``."""
+    from energy_anomaly_detection import cleanup, run_queue
+
+    number = 0
+    while left := run_queue.staying(waiting):  # Read again each time, because it can change during the run
+        model = left[0]
+        waiting.remove(model)
+        run_queue.mark_started(model)
+        number += 1
+        [(env, command)] = build_runs(replace(settings, models=[model]))
+        code = _run(command, env={**os.environ, **env, "RUN_POSITION": f"model {number} of {number + len(left) - 1}"})
+        cleanup.free_gpu([model])
+        if code == 130:
+            return 130
+        if code:
+            failed.append(model)
+    return 0
+
+
+def _name_models(models: list[str]) -> str:
+    return (f"{len(models)} models: " if len(models) > 3 else "") + ", ".join(models)
 
 
 def run_experiment(settings: Settings | None = None) -> int:
@@ -910,7 +943,7 @@ def run_experiment(settings: Settings | None = None) -> int:
             focus = _select("Set up the experiment", [
                 _Setting("Start", calls, "start", disabled=None if counts else "dataset missing",
                          description="Shows a summary first. Nothing runs until you confirm."),
-                _Setting("Models", (f"{len(settings.models)} models: " if len(settings.models) > 3 else "") + ", ".join(settings.models), "models",
+                _Setting("Models", _name_models(settings.models), "models",
                          description="Tick models or type a name. Missing ones are downloaded."),
                 _Setting("Window sizes", f"{', '.join(map(str, settings.windows))} hours", "windows",
                          description="How many hours the model sees at once. Tick sizes or type your own, such as 6 or 96."),
@@ -947,10 +980,12 @@ def run_experiment(settings: Settings | None = None) -> int:
             continue
         settings.models = models
         if answer := confirm_run(settings, counts, known):
-            from energy_anomaly_detection import cleanup, computer_check
+            from energy_anomaly_detection import cleanup, computer_check, run_queue
 
             if not cleanup.prepare_start(settings) or not computer_check.before_start():
                 continue
+            if not _is_locked(LAST_RUN):
+                run_queue.leave_out([])  # Everything that was chosen now runs
             save_settings(settings)
             return try_one_building(settings) if answer == "trial" else start_runs(settings)
 
@@ -1006,6 +1041,7 @@ def find_runs(root: Path) -> list[SavedRun]:
     runs = []
     for folder, children, files in os.walk(root):
         if "experiment_config.json" not in files:
+            children[:] = [child for child in children if not child.startswith(".")]  # Such as replaced results
             continue
         children.clear()  # Building folders hold no other experiments
         path = Path(folder)
@@ -1111,6 +1147,8 @@ def offer_ollama_update() -> None:
 
 def offer_to_continue() -> None:
     """At the start, ask about a run that stopped before the end."""
+    from energy_anomaly_detection import run_queue
+
     stopped = stopped_run()
     if not stopped:
         return
@@ -1120,6 +1158,8 @@ def offer_to_continue() -> None:
     facts.add_column(style="dim", no_wrap=True)
     facts.add_column(overflow="fold")
     facts.add_row("Models", ", ".join(settings.models))
+    if away := [model for model in settings.models if model in run_queue.left_out()]:
+        facts.add_row("Left out here", ", ".join(away))
     facts.add_row("Windows", ", ".join(map(str, settings.windows)) + " hours")
     facts.add_row("Buildings", describe_buildings(settings, None))
     facts.add_row("Last saved", started)
@@ -1145,13 +1185,16 @@ def offer_to_continue() -> None:
 
     answer = _select("Continue the previous run?", [
         Choice("Yes, continue it", "yes", description="Runs only what is still missing."),
+        Choice("Change GPUs or models first", "change", description="Then runs what is still missing."),
         Choice("Start it again from the beginning", "fresh",
                description="You choose whether the old results are kept or deleted."),
         Choice("Not now", "later", description="Asks again next time. It also stays under Continue a stopped run."),
         Choice("No, and do not ask again", "never", description="Its saved results are kept."),
-    ], above=lambda: _with_landing(box(), 4))
+    ], above=lambda: _with_landing(box(), 5))
     if answer == "yes":
         start_runs(settings)
+    elif answer == "change":
+        continue_with_changes(settings)
     elif answer == "fresh":
         from energy_anomaly_detection import cleanup
 
@@ -1159,6 +1202,45 @@ def offer_to_continue() -> None:
             start_runs(settings)
     elif answer == "never":
         save_last_run(settings, finished=True)
+
+
+def continue_with_changes(settings: Settings) -> int:
+    """Continue the last run with other GPUs, models or window sizes. What decides the results stays the same."""
+    from energy_anomaly_detection import computer_check, gpus, run_queue
+
+    settings = replace(settings)
+    with working("Reading the dataset", console):
+        several = len(gpus.list_gpus()) > 1
+    skipped = run_queue.left_out()
+    focus: str | None = "start"
+    while True:
+        models = [model for model in settings.models if model not in skipped]
+        with _without_answers():
+            focus = _select("Continue with changes", [
+                _Setting("Start", "runs what is still missing", "start", disabled=None if models else "no model",
+                         description="Thinking, buildings, seed and prompt stay the same, so all results can be compared."),
+                _Setting("Models", _name_models(models), "models",
+                         description="Tick more models, or remove some that run on another computer. Saved results stay."),
+                _Setting("Window sizes", f"{', '.join(map(str, settings.windows))} hours", "windows",
+                         description="Saved results of removed sizes stay."),
+                *([_Setting("GPUs", gpus.describe(settings), "gpus", description="Use another GPU, or more or fewer of them.")] if several else []),
+                _Setting("Email alert", settings.email or "off", "email", description="Who hears when a model finishes or a run fails."),
+                Choice("Back", "back"),
+            ], focus if models or focus != "start" else "models", page=True)
+        if focus in (None, "back"):
+            return 0
+        if focus == "models":
+            with _without_answers():
+                chosen = correct_names(choose_models(models) or models)
+            if chosen:  # Removed models stay in the plan, so that results from another computer can fill their place
+                settings.models = list(dict.fromkeys([*settings.models, *chosen]))
+                skipped = set(settings.models) - set(chosen)
+        elif focus != "start":
+            with _without_answers():
+                edit_setting(settings, focus, None)
+        elif computer_check.before_start():
+            run_queue.leave_out(skipped)
+            return start_runs(settings)
 
 
 def run_again_after_crash(command: list[str], env: dict[str, str], log: Path, attempts: int = 3) -> int:
@@ -1254,6 +1336,7 @@ def resume_run() -> int:
     if stopped := stopped_run():
         choices.append(Choice("Everything left of the last run", "last",
                               description=f"{describe_plan(stopped[0])}. Includes models that never started."))
+        choices.append(Choice("Everything left, with other GPUs or models", "change", description="Change them first, then continue."))
     runs = all_runs()
     for run in runs:
         if run.finished:
@@ -1280,6 +1363,8 @@ def resume_run() -> int:
     run = _select("Continue which run?", [*choices, Choice("Back", "back")], page=True)
     if run == "redo":
         return redo_failed()
+    if run == "change":
+        return continue_with_changes(stopped[0])
     if run != "last" and not isinstance(run, SavedRun):
         return 0
     from energy_anomaly_detection import computer_check
@@ -1639,7 +1724,7 @@ def main(section: str = "menu") -> int:
     """Open one section, or the main menu until the user leaves it."""
     sections = {"run": run_experiment, "resume": resume_run, "redo": redo_failed, "results": view_results, "models": check_models,
                 "setup": setup_computer, "tools": other_tools, "progress": open_dashboard, "dashboard": open_dashboard,
-                "add": add_model, "alerts": alerts, "clean": clean_up, "stop": stop_running}
+                "add": add_model, "alerts": alerts, "clean": clean_up, "stop": stop_running, "queue": edit_queue, "import": import_results}
     if section != "menu":
         try:
             return sections[section]()
@@ -1663,6 +1748,8 @@ def main_menu(sections: dict[str, Any]) -> int:
         status = read_status()
         watch = [Choice("Watch the running experiment", "watch", description="Go to its window. This menu stays open.")] \
             if tmux.find_window("running") else []
+        if _is_locked(LAST_RUN):
+            watch.append(Choice("Edit the queue", "queue", description="Leave out waiting models, for example because they run on another computer."))
         gap = [Separator(" ")] if console.height >= 30 else []  # Between experiments, results and this computer
         choices = [
             *watch,
@@ -1674,6 +1761,7 @@ def main_menu(sections: dict[str, Any]) -> int:
             *gap,
             Choice("Dashboard", "dashboard", description="Full screen: progress, time left, best scores and the GPU, live."),
             Choice("View results", "results", description="Compare scores and see where the files are."),
+            Choice("Add results from another computer", "import", description="Checks a copied results folder and shows it together with the results here."),
             *gap,
             Choice("Check models", "models", description="Test models on a few windows before a long run."),
             Choice("Stop or clean up", "clean", description="Stop a run, free the GPU, delete old results, or close tmux."),
@@ -1710,11 +1798,24 @@ def stop_running() -> int:
     return cleanup.stop_runs()
 
 
+def edit_queue() -> int:
+    from energy_anomaly_detection import run_queue
+
+    return run_queue.edit()
+
+
+def import_results() -> int:
+    from energy_anomaly_detection import add_results
+
+    return add_results.main()
+
+
 def open_dashboard(in_menu: bool = False) -> int:
     from energy_anomaly_detection import dashboard
 
     with tmux.window_role("dashboard"):
-        section = dashboard.show()
+        while (section := dashboard.show()) == "queue":
+            edit_queue()
     if section is None or (in_menu and section == "menu"):
         return 0
     # Opened outside tmux, a run started from here must still survive a closed terminal

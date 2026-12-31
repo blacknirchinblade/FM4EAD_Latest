@@ -30,11 +30,11 @@ def website(monkeypatch):
             text = " ".join(f'<a href="/library/{base}:{version}">' for version in VERSIONS[base])
         return SimpleNamespace(status_code=200, text=text, raise_for_status=lambda: None)
 
-    for function in (model_names._status, model_names._page):
+    for function in (model_names._manifest, model_names._page):
         function.cache_clear()
     monkeypatch.setattr(model_names.requests, "get", get)
     yield monkeypatch
-    for function in (model_names._status, model_names._page):
+    for function in (model_names._manifest, model_names._page):
         function.cache_clear()
 
 

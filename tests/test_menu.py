@@ -380,7 +380,7 @@ def test_a_run_that_stopped_is_offered_again(project, keys):
     assert [command[1] for command, _ in calls] == ["a:1", "b:1"]
     assert menu.stopped_run() is None
     menu.save_last_run(settings, finished=False)
-    keys("4" + ENTER)  # Do not ask again
+    keys("5" + ENTER)  # Do not ask again
     menu.offer_to_continue()
     assert menu.stopped_run() is None and len(calls) == 2
 

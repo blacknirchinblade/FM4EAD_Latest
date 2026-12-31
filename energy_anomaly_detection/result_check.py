@@ -82,22 +82,28 @@ def check_run(run: SavedRun, labels: dict | None) -> list[Problem]:
     marker = run.folder / CHECKED
     if menu._read_json(marker) == state:
         return []
+    problems = check_buildings(run.folder, labels)
+    if not problems:
+        marker.write_text(json.dumps(state))
+    return problems
+
+
+def check_buildings(folder: Path, labels: dict | None) -> list[Problem]:
+    """Check every finished building and change nothing in the folder."""
     table = {}
     try:
-        with open(run.folder / "all_buildings_metrics.csv", newline="") as rows:
+        with open(folder / "all_buildings_metrics.csv", newline="") as rows:
             table = {row["building_id"]: row for row in csv.DictReader(rows)}
     except (OSError, KeyError):
         pass  # A stopped run may not have it yet
     problems = []
-    for path in summaries:
+    for path in sorted(folder.glob("building_*/building_summary.json")):
         building = path.parent.name.removeprefix("building_")
         try:
             found = check_building(path.parent, (labels or {}).get(int(building)), table.get(building))
         except Exception as error:  # A damaged file is a finding too
             found = [f"could not be read: {type(error).__name__}: {error}"]
         problems += [(building, text) for text in found]
-    if not problems:
-        marker.write_text(json.dumps(state))
     return problems
 
 

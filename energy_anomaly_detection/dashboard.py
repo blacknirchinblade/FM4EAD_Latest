@@ -34,7 +34,7 @@ from energy_anomaly_detection.utils.run_screen import read_state, run_panel
 
 WIDE = 110  # Columns needed to show two columns of panels
 KEYS = {"m": ("menu", "menu"), "w": ("watch", "watch run"), "r": ("run", "new run"), "c": ("resume", "continue"), "a": ("add", "add model"),
-        "v": ("results", "results"), "s": ("stop", "stop"), "q": (None, "close")}
+        "v": ("results", "results"), "e": ("queue", "edit queue"), "s": ("stop", "stop"), "q": (None, "close")}
 
 
 @dataclass
@@ -143,8 +143,8 @@ def _plan_facts(plan: Plan) -> Table:
     row = Table.grid(padding=(0, 2), expand=True)
     row.add_column(ratio=1)
     row.add_column(justify="right", no_wrap=True)
-    row.add_row(ProgressBar(total=max(1, len(plan.cells)), completed=plan.finished, complete_style="cyan", finished_style="green"),
-                f"{plan.finished} of {len(plan.cells)} runs finished")
+    row.add_row(ProgressBar(total=max(1, plan.total), completed=plan.finished, complete_style="cyan", finished_style="green"),
+                f"{plan.finished} of {plan.total} runs finished")
     return row
 
 
@@ -173,7 +173,7 @@ def _plan_panel(plan: Plan, width: int, limit: int) -> Panel | None:
             scores = [(getattr(cell.score, name), best[cell.window, name]) for name in names]
             values.append(
                 Text(" / ").join(_number(value, value == highest) for value, highest in scores)
-                if cell.state == "finished" else Text("waiting", "dim") if cell.state == "waiting"
+                if cell.state == "finished" else Text(cell.state, "dim") if cell.state in ("waiting", "left out")
                 else Text(f"{'▶' if cell.state == 'running' else '■'} {cell.share:.0%}", "cyan" if cell.state == "running" else "yellow"))
         lines.append((f"{model}, {mode}" if several else model, *values))
     _cut(table, lines, limit, len(windows) + 1)
@@ -223,6 +223,8 @@ def draw(snapshot: Snapshot | None, console: Console) -> Layout:
     footer = Text(" ", no_wrap=True, overflow="ellipsis")
     for key, (_, name) in KEYS.items():
         if key == "w" and not (snapshot and snapshot.can_watch):
+            continue
+        if key == "e" and not (snapshot and snapshot.plan and snapshot.plan.finished < len(snapshot.plan.cells)):
             continue
         footer.append(key, "bold cyan").append(f" {name}   ", "dim")
 
