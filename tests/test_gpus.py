@@ -120,7 +120,7 @@ def test_the_question_comes_once_before_the_first_start(project, keys, monkeypat
     _, calls = project
     used = []
     monkeypatch.setattr(gpus, "list_gpus", lambda: CARDS)
-    monkeypatch.setattr(gpus, "run_on_gpus", lambda settings, cards: used.append(len(cards)) or (0, [], ["huge:1"]))
+    monkeypatch.setattr(gpus, "run_on_gpus", lambda settings, cards: used.append(len(cards)) or (0, [], ["huge:1"], []))
     keys(ENTER + ENTER + ENTER)  # Start, every GPU, confirm
     assert menu.run_experiment() == 0
     assert used == [2] and [command[1] for command, _ in calls] == ["huge:1"]  # Left for all GPUs together

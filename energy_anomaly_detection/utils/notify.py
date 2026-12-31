@@ -174,7 +174,7 @@ def _add_dashboard(report: mail_page.Report, model: str | None) -> None:
     report.running, report.problems = now.running, now.problems
     models = {state.get("model") for state in now.running} | ({model} if model else set())
     if now.plan and models <= {cell.model for cell in now.plan.cells}:
-        report.cells, report.time_left = now.plan.cells, now.plan.time_left
+        report.cells, report.time_left = [cell for cell in now.plan.cells if cell.state != "left out"], now.plan.time_left
     else:  # Started without the menu, so there is no plan; show what these models have
         report.cells = [Cell(run.config["model"], run.config.get("thinking_mode", "default"), run.config["window_size"],
                              "running" if run.running else "finished" if run.finished else "stopped", run.done / run.total if run.total else 0, score)

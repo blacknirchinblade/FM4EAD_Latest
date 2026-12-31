@@ -27,7 +27,7 @@ from rich.console import Group
 from rich.live import Live
 from rich.text import Text
 
-from energy_anomaly_detection import menu
+from energy_anomaly_detection import menu, run_queue
 from energy_anomaly_detection.menu import Settings, console
 from energy_anomaly_detection.utils.busy import working
 from energy_anomaly_detection.utils.computer_usage import ComputerMonitor
@@ -105,12 +105,12 @@ def choose_gpus(current: list[int] | None) -> list[int] | None:
                description=f"{gpu.free_gb:.0f} of {gpu.total_gb:.0f} GB free") for gpu in gpus])
 
 
-def plan_jobs(settings: Settings, gpus: list[Gpu], sizes: dict[str, float]) -> tuple[list[Job], list[Job]]:
+def plan_jobs(settings: Settings, gpus: list[Gpu], sizes: dict[str, float], left_out: set[str] = frozenset()) -> tuple[list[Job], list[Job]]:
     """Split the work into jobs for single GPUs, and models that are too large for one."""
     room = min(gpu.total_gb for gpu in gpus) * 1.074 - SPARE_GB  # Ollama counts in units of 1e9 bytes
     fitting = [model for model in settings.models if sizes.get(model, 0) <= room]
     large = [Job(model, settings.windows) for model in settings.models if model not in fitting]
-    if len(fitting) >= len(gpus):
+    if len([model for model in fitting if model not in left_out]) >= len(gpus):
         jobs = [Job(model, settings.windows) for model in fitting]
     else:  # Fewer models than GPUs: share the window sizes, so that no GPU stays idle
         jobs = [Job(model, [size]) for model in fitting for size in settings.windows]
@@ -221,6 +221,7 @@ class Queue:
 
     def step(self) -> bool:
         """Collect finished jobs and fill free GPUs. Returns whether there is still work."""
+        left_out = run_queue.skipped()  # Can change during the run
         for server in self.servers:
             gpu = server.gpu.index
             if gpu in self.active:
@@ -231,17 +232,23 @@ class Queue:
                     if code == 130:  # Stopped from another terminal
                         raise KeyboardInterrupt
                     (self.failed if code else self.finished).append(job)
-            if gpu not in self.active and not self.waiting:
+            following = next((job for job in self.waiting if job.model not in left_out), None)
+            if gpu not in self.active and not following:
                 server.stop()  # Free the memory for other programs
                 continue
-            if server.process.poll() is not None:
+            if server.process is None:  # Nothing was left for this GPU, until a model came back
+                server.start()
+                server.wait()
+            elif server.process.poll() is not None:
                 server.start()  # The experiment tries again by itself after a crash
-            if gpu not in self.active and self.waiting:
-                self._start(server, self.waiting.popleft())
+            if gpu not in self.active and following:
+                self.waiting.remove(following)
+                run_queue.mark_started(following.model)
+                self._start(server, following)
         found = [read_state(path.parent) for path in self.root.glob("ws*/*/.live.json")]
         self.states = {gpu: state for gpu, (_, _, started) in self.active.items() for state in found
                        if state.get("gpu") == str(gpu) and state.get("started", 0) >= started}
-        return bool(self.active or self.waiting)
+        return bool(self.active or any(job.model not in left_out for job in self.waiting))
 
     def draw(self) -> Group:
         parts: list[Any] = []
@@ -256,7 +263,10 @@ class Queue:
             else:
                 parts.append(Text(f" GPU {gpu}: free, nothing is waiting", "dim"))
         lines = Text()
-        for name, jobs, style in (("Waiting", self.waiting, ""), ("Finished", self.finished, "green"), ("Did not finish", self.failed, "red")):
+        left_out = run_queue.skipped()
+        for name, jobs, style in (("Waiting", [job for job in self.waiting if job.model not in left_out], ""),
+                                  ("Left out here", [job for job in self.waiting if job.model in left_out], "dim"),
+                                  ("Finished", self.finished, "green"), ("Did not finish", self.failed, "red")):
             if jobs:
                 lines.append(f" {name:<15}", "dim").append("; ".join(job.label for job in jobs) + "\n", style)
         usage = self.monitor.panel()
@@ -309,14 +319,14 @@ def service_address() -> str:
     return os.environ.get("OLLAMA_HOST", "127.0.0.1:11434").removeprefix("http://")
 
 
-def run_on_gpus(settings: Settings, gpus: list[Gpu]) -> tuple[int, list[str], list[str]]:
-    """Run the models on ``gpus``. Returns an exit code, models that failed and models left for all GPUs together."""
+def run_on_gpus(settings: Settings, gpus: list[Gpu]) -> tuple[int, list[str], list[str], list[str]]:
+    """Run the models on ``gpus``. Returns an exit code, models that failed, models left for all GPUs together, and models left out."""
     from energy_anomaly_detection import cleanup
     from energy_anomaly_detection.models.ollama_models import model_is_available
 
     service = menu.installed_models()  # None when no Ollama server runs yet
     if service is not None:
-        download(settings.models, service_address())
+        download(run_queue.staying(settings.models), service_address())
         cleanup.free_gpu(settings.models)
     servers = [GpuServer(gpu, _model_folder(settings.models)) for gpu in gpus]
     try:
@@ -326,14 +336,15 @@ def run_on_gpus(settings: Settings, gpus: list[Gpu]) -> tuple[int, list[str], li
             ready = [server.wait() for server in servers]
         if not all(ready):
             console.print("[yellow]Ollama did not start on every GPU, so the models run one after another.[/yellow]")
-            return 0, [], settings.models
+            return 0, [], settings.models, []
         if service is None:
-            download(settings.models, servers[0].environment["OLLAMA_HOST"])
+            download(run_queue.staying(settings.models), servers[0].environment["OLLAMA_HOST"])
         seen = servers[0].models() or []
-        jobs, large = plan_jobs(settings, gpus, menu.model_sizes())
+        jobs, large = plan_jobs(settings, gpus, menu.model_sizes(), run_queue.skipped())
         hidden = {job.model for job in jobs if not model_is_available(job.model, seen)}
         jobs = [job for job in jobs if job.model not in hidden]
-        later = [model for model in settings.models if model in hidden or model in {job.model for job in large}]
+        away = hidden & run_queue.skipped()  # Not downloaded, because it does not run here
+        later = [model for model in settings.models if model in (hidden | {job.model for job in large}) - away]
         if later:
             console.print(f"[yellow]Run afterwards, not on a single GPU: {', '.join(later)}[/yellow]")
         queue = Queue(settings, servers, jobs)
@@ -343,9 +354,10 @@ def run_on_gpus(settings: Settings, gpus: list[Gpu]) -> tuple[int, list[str], li
         if queue.failed:
             logs = ", ".join(menu.short_path(queue.log(gpu.index)) for gpu in gpus)
             console.print(f"  Details: {logs}")
-        return code, list(dict.fromkeys(job.model for job in queue.failed)), later
+        return code, list(dict.fromkeys(job.model for job in queue.failed)), later, [
+            model for model in settings.models if model in away | {job.model for job in queue.waiting}]
     except KeyboardInterrupt:
-        return 130, [], []
+        return 130, [], [], []
     finally:
         with working("Closing the Ollama servers of this run", console):
             for server in servers:

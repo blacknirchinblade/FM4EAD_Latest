@@ -60,7 +60,7 @@ command is shown before anything runs.
   sends the email (for Gmail, an app password) and saves it in the private `.env` file.
   The sender and receiver can be the same address.
 
-Shortcuts: `./start.sh run`, `add`, `resume`, `redo`, `dashboard`, `results` and `alerts`.
+Shortcuts: `./start.sh run`, `add`, `resume`, `redo`, `queue`, `dashboard`, `results` and `alerts`.
 Ctrl+C goes back, or stops a running experiment; finished buildings are saved.
 
 A window size that crashes is started again by itself, up to 3 attempts in total,
@@ -85,6 +85,19 @@ GPUs. Models on single GPUs use a context length of 32,768 tokens unless
 `OLLAMA_CONTEXT_LENGTH` is set. With thinking on, each model uses the longest context
 that it supports and that fits in GPU memory, so long thinking is not cut off. Thinking
 that only repeats the same text is stopped and asked again.
+
+### Change a run
+
+**Continue with other settings:** stop the run with Ctrl+C and open the menu again.
+**Change GPUs or models first** lets you use other GPUs, add or remove models, and change
+window sizes or the email address. Thinking, buildings, seed and prompt stay the same, so
+all results can still be compared. Only what is missing runs.
+
+**Leave out waiting models while it runs:** press `e` in the dashboard, or choose
+**Edit the queue** in the menu (`./start.sh queue`). Models without a tick do not start on
+this computer, for example because they run on another one. Tick them again to bring them
+back. The model that runs now goes on, and saved results stay. The plan shows these models
+as `left out` and does not count them in the time left.
 
 ### Checks for wrong numbers
 

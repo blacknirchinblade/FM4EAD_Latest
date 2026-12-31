@@ -16,7 +16,7 @@ from typing import Any, Callable
 
 import requests
 
-from energy_anomaly_detection import menu
+from energy_anomaly_detection import menu, run_queue
 from energy_anomaly_detection.utils.computer_usage import CPU_HOT, HOT, ComputerMonitor
 from energy_anomaly_detection.utils.run_screen import is_stuck
 from energy_anomaly_detection.utils.time_left import format_time_left, normal_sample_size
@@ -42,7 +42,7 @@ class Cell:
     model: str
     mode: str
     window: int
-    state: str = "waiting"  # Or running, stopped, finished
+    state: str = "waiting"  # Or running, stopped, finished, left out
     share: float = 0
     score: Score = field(default_factory=Score)
     calls_left: int = 0
@@ -58,6 +58,10 @@ class Plan:
     @property
     def finished(self) -> int:
         return sum(cell.state == "finished" for cell in self.cells)
+
+    @property
+    def total(self) -> int:
+        return sum(cell.state != "left out" for cell in self.cells)
 
 
 def read_score(run: menu.SavedRun) -> Score:
@@ -125,7 +129,7 @@ def read_plan(runs: list[menu.SavedRun], score: Callable[[menu.SavedRun], Score]
     own = [run for run in runs if run.folder.resolve().is_relative_to(root) and run.config["window_size"] in settings.windows
            and run.config.get("prompt_profile", menu.PROMPT) == menu.PROMPT
            and (not calls or run.total in (None, len(calls[run.config["window_size"]])))]
-    cells, folders = [], set()
+    cells, folders, left_out = [], set(), run_queue.left_out()
     for model in settings.models:
         for mode in modes_of(model, settings.thinking, own):
             for window in settings.windows:
@@ -141,7 +145,9 @@ def read_plan(runs: list[menu.SavedRun], score: Callable[[menu.SavedRun], Score]
                     cell.score = score(run)
                     folders.add(run.folder)
                     done = _finished_buildings(run)
-                if cell.state != "finished":
+                if model in left_out and cell.state in ("waiting", "stopped"):
+                    cell.state = "left out"  # Runs on another computer, or not at all
+                elif cell.state != "finished":
                     cell.calls_left = sum(count for building, count in planned.items() if building not in done)
                 cells.append(cell)
     return Plan(cells, active, _time_left(cells, max(1, len(settings.gpus or [])), bool(calls)), folders)
@@ -149,7 +155,7 @@ def read_plan(runs: list[menu.SavedRun], score: Callable[[menu.SavedRun], Score]
 
 def _time_left(cells: list[Cell], gpus: int, known: bool) -> str:
     """Estimate from measured speeds: of the same run, else of the same model, else of all models."""
-    if all(cell.state == "finished" for cell in cells):
+    if all(cell.state in ("finished", "left out") for cell in cells):
         return "finished"
     speeds = [(cell, cell.score.seconds) for cell in cells if cell.score.seconds]
     if not speeds or not known:
