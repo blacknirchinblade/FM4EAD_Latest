@@ -15,8 +15,9 @@ from energy_anomaly_detection.menu import console
 from energy_anomaly_detection.utils import cpu_guard
 from energy_anomaly_detection.utils.busy import working
 
-REPAIR = ("  In the BIOS, turn off overclocking and XMP or EXPO, choose the Intel default settings on an Intel CPU,\n"
-          "  and install the latest BIOS. If errors remain, the CPU or memory needs to be replaced.")
+REPAIR = ("  In the BIOS, turn off overclocking and XMP or EXPO, choose the Intel default settings\n"
+          "  on an Intel CPU, and install the latest BIOS. If errors remain, the CPU or memory needs\n"
+          "  to be replaced.")
 
 
 def run_check() -> bool:
@@ -25,20 +26,25 @@ def run_check() -> bool:
         console.print("[yellow]An experiment is running, so the test may slow it down.[/yellow]")
     console.print(f"[dim]This computer has {cpu_guard.describe_cpus()}.[/dim]", highlight=False)
     with working("Testing the CPU", console) as status:
-        bad, enough = cpu_guard.check(status.update, status.progress)
+        bad, enough = cpu_guard.check(status.update, status.progress, status.show_parts)
     if not enough:
         console.print("[red]✗ Many CPU cores gave errors[/red], so this is probably not a single core.\n"
                       f"{REPAIR}\n  A damaged installation is also possible: ./start.sh setup")
     elif bad:
-        show_limit(bad)
-        console.print(REPAIR)
+        show_cores(bad)
+        console.print(f"[dim]{REPAIR}[/dim]")
     else:
-        console.print(f"[green]✓[/green] CPU tested: no faulty core found on {len(cpu_guard.all_cpus())} CPUs.")
+        show_cores(set())
     return enough
 
 
-def show_limit(bad: set[int]) -> None:
-    console.print(f"[yellow]! {cpu_guard.describe_bad(bad)}[/yellow]", highlight=False)
+def show_cores(bad: set[int]) -> None:
+    """Show which cores passed the test and are used, and which failed and are not."""
+    for cpus, line in ((cpu_guard.all_cpus() - bad, "[green]✓ {} passed[/green] and used: CPUs {}"),
+                       (bad, "[red]✗ {} failed[/red] and not used: CPUs {}")):
+        if cpus:
+            cores = len({cpu_guard.same_core(cpu) for cpu in cpus})
+            console.print(line.format(f"{cores} core{'s' * (cores != 1)}", cpu_guard.format_cpus(cpus)), highlight=False)
 
 
 def _ollama_cpus() -> set[int] | None:

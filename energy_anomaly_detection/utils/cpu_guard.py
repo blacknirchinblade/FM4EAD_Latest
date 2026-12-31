@@ -156,13 +156,22 @@ def _try_cpu(cpu: int) -> str | None:
     return result.stdout.strip() if result.returncode == 0 else f"CPU {cpu} crashed"
 
 
+def _failed(outputs: list[tuple[frozenset[int], str | None]]) -> set[frozenset[int]]:
+    """Return the cores that crashed or calculated something else than most."""
+    known = [(core, output) for core, output in outputs if output is not None]
+    common = Counter(output for _, output in known).most_common(1)
+    return {core for core, output in known if output != common[0][0] or output.startswith("CPU ")}
+
+
 def check(show: Callable[[str], None] = lambda text: None,
-          progress: Callable[[int, int], None] = lambda done, total: None) -> tuple[set[int], bool]:
+          progress: Callable[[int, int], None] = lambda done, total: None,
+          show_cores: Callable[[list[str]], None] = lambda colours: None) -> tuple[set[int], bool]:
     """Test every core and save the outcome. Returns the CPUs to avoid and whether enough good ones remain.
 
     Only a core that fails now is avoided. One that failed before and passes is used again, but it gets as many
     tries as the fastest cores, because its fault may be rare. ``show`` gets what is tested now and
-    ``progress`` how many tries are done.
+    ``progress`` how many tries are done. ``show_cores`` gets a colour for every core: green when it passed so
+    far, red when it failed, cyan while it is tested and dim before that.
     """
     known = bad_cpus()
     cores = sorted({same_core(cpu) for cpu in all_cpus()}, key=min)
@@ -173,8 +182,15 @@ def check(show: Callable[[str], None] = lambda text: None,
     tries = [FAST_TRIES if core in fast or core & known else TRIES for core in cores]
     total = sum(tries) + 2 * TOGETHER
     outputs: list[tuple[frozenset[int], str | None]] = []
+
+    def colours(testing: frozenset[int] | None = None) -> list[str]:
+        failed = _failed(outputs)
+        tested = {core for core, output in outputs if output is not None}
+        return ["red" if core in failed else "cyan" if core == testing else "green" if core in tested else "dim" for core in cores]
+
     for number, core in enumerate(cores, 1):
         show(f"Testing core {number} of {len(cores)} (CPU {format_cpus(core)})")
+        show_cores(colours(core))
         for attempt in range(tries[number - 1]):
             progress(sum(tries[:number - 1]) + attempt, total)
             outputs.append((core, _try_cpu(sorted(core)[attempt % len(core)])))  # Both numbers of a core in turn
@@ -182,14 +198,13 @@ def check(show: Callable[[str], None] = lambda text: None,
                 break
     cpus = sorted(cpu for core in cores for cpu in core)
     show(f"Testing all {len(cpus)} CPUs together")
+    show_cores(colours())
     if cpus:
         with ThreadPoolExecutor(len(cpus)) as pool:
             for turn in range(2):
                 progress(sum(tries) + turn * TOGETHER, total)
                 outputs += zip(map(same_core, cpus), pool.map(_try_cpu, cpus))
-    outputs = [(core, output) for core, output in outputs if output is not None]
-    common = Counter(output for _, output in outputs).most_common(1)
-    failed = {core for core, output in outputs if output != common[0][0] or output.startswith("CPU ")}
+    failed = _failed(outputs)
     if len(failed) * 2 > len(cores):  # Memory, settings or a broken installation, not single cores
         save_state(time=0)
         return known, False
@@ -203,7 +218,7 @@ def check(show: Callable[[str], None] = lambda text: None,
 
 def _check_and_show() -> tuple[set[int], bool]:
     with working("Testing the CPU") as status:
-        return check(status.update, status.progress)
+        return check(status.update, status.progress, status.show_parts)
 
 
 def _wait_for_lock(lock: IO) -> None:

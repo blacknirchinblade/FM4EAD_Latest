@@ -10,6 +10,7 @@ from contextlib import contextmanager
 from typing import Iterator
 
 import rich.console
+from rich.console import Group, RenderableType
 from rich.live import Live
 from rich.progress_bar import ProgressBar
 from rich.table import Table
@@ -36,6 +37,7 @@ class Busy:
     def __init__(self, text: str):
         self.text = text
         self.share: float | None = None
+        self.marks: list[str] = []  # A colour for each part, such as a CPU core
         self._started = time.monotonic()
 
     def update(self, text: str) -> None:
@@ -44,7 +46,10 @@ class Busy:
     def progress(self, done: float, total: float) -> None:
         self.share = min(1.0, done / total) if total else None
 
-    def __rich__(self) -> Table:
+    def show_parts(self, colours: list[str]) -> None:
+        self.marks = colours
+
+    def __rich__(self) -> RenderableType:
         now = time.monotonic()
         line = Table.grid(padding=(0, 1))
         line.add_column(no_wrap=True)
@@ -56,7 +61,9 @@ class Busy:
             text.append(f"  {_seconds(now - self._started)}", "dim")
         bar = [] if self.share is None else [ProgressBar(total=1, completed=self.share, complete_style="cyan", finished_style="cyan")]
         line.add_row(Text(dots(now), "cyan"), *bar, text)
-        return line
+        if not self.marks:
+            return line
+        return Group(line, Text.assemble("  ", *(("■ ", colour) for colour in self.marks)))
 
 
 @contextmanager

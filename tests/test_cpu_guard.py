@@ -93,6 +93,21 @@ def test_the_difference_between_cpus_and_cores_is_explained(computer, monkeypatc
     assert cpu_guard.describe_cpus() == "16 CPUs"
 
 
+def test_every_core_gets_a_colour_while_it_is_tested(computer, monkeypatch):
+    from energy_anomaly_detection import computer_check, palette
+
+    computer.answers[8] = "CPU 8 crashed"
+    seen = []
+    cpu_guard.check(show_cores=seen.append)
+    assert seen[0] == ["cyan"] + ["dim"] * 7
+    assert seen[5] == ["green"] * 4 + ["red", "cyan", "dim", "dim"]
+    assert seen[-1] == ["green"] * 4 + ["red"] + ["green"] * 3
+    monkeypatch.setattr(computer_check, "console", palette.Console(record=True, width=100))
+    computer_check.show_cores({8, 9})
+    shown = computer_check.console.export_text()
+    assert "✓ 7 cores passed and used: CPUs 0-7,10-15" in shown and "✗ 1 core failed and not used: CPUs 8-9" in shown
+
+
 def test_errors_everywhere_do_not_switch_off_cores(computer):
     computer.answers = {cpu: f"CPU {cpu} crashed" for cpu in range(16)}
     assert cpu_guard.check() == (set(), False) and computer.allowed == set(range(16))

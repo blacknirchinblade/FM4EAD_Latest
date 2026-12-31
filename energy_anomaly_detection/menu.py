@@ -59,6 +59,7 @@ STYLE = questionary.Style([
     ("qmark", f"fg:{palette.ACCENT} bold"), ("question", "bold"), ("answer", f"fg:{palette.ACCENT}"),
     ("pointer", f"fg:{palette.ACCENT} bold"), ("highlighted", f"fg:{palette.ACCENT} bold"), ("selected", f"fg:{palette.GOOD}"),
     ("value", f"fg:{palette.VALUE} bold"), ("instruction", f"fg:{palette.QUIET}"), ("disabled", f"fg:{palette.QUIET} italic"),
+    ("finished", f"fg:{palette.GOOD}"), ("stopped", f"fg:{palette.WARNING}"), ("running", f"fg:{palette.ACCENT}"), ("danger", f"fg:{palette.BAD}"),
 ])
 console = palette.Console()
 # Both libraries draw the same colours, or leave them out together
@@ -95,18 +96,36 @@ class _Setting(Choice):
         super().__init__(f"{name:<{self.NAME_WIDTH}}{shown}", value, **options)
 
 
+class Marked(Choice):
+    """A choice that begins with a coloured word: the state of a run, or everything when it is dangerous."""
+
+    def __init__(self, title: str, value: Any, mark: str, state: str = "", **options: Any):
+        self.mark, self.marked = mark, len(state) or len(title)
+        super().__init__(f"{state:<8}  {title}" if state else title, value, **options)
+
+
+def run_choice(run: SavedRun, **options: Any) -> Choice:
+    """Offer a saved run with its state in the colour that it has everywhere."""
+    return Marked(run.label, run, run.state, run.state, **options)
+
+
 class _Option(Choice):
     """A choice whose text is fitted to the terminal each time it is drawn, so resizing works."""
 
     def __init__(self, choice: Choice, label: str, key: str | None, indent: int):
         self._label, self._text, self._indent = label, choice.description, indent
         self._name_width = len(label) - len(choice.title) + choice.NAME_WIDTH if isinstance(choice, _Setting) else None
+        self._marked = (len(label) - len(choice.title), choice.marked, f"class:{choice.mark}") if isinstance(choice, Marked) else None
         super().__init__(label, choice.value, disabled=choice.disabled, checked=choice.checked, shortcut_key=key)
 
     @property
     def title(self) -> Any:
         room = max(20, console.width - self._indent - 1 - (len(f"-  ({self.disabled})") if self.disabled else 0))
         label = self._label if len(self._label) <= room else self._label[:room - 1] + "…"
+        if self._marked:
+            start, length, colour = self._marked
+            rest = "class:disabled" if self.disabled else "class:text"
+            return [(rest, label[:start]), (colour, label[start:start + length]), (rest, label[start + length:])]
         if self.disabled:
             return label
         if self._name_width:
@@ -907,6 +926,10 @@ class SavedRun:
     finished: bool
 
     @property
+    def state(self) -> str:
+        return "running" if self.running else "finished" if self.finished else "stopped"
+
+    @property
     def progress(self) -> str:
         return f"{self.done}/{self.total or '?'}"
 
@@ -1200,7 +1223,7 @@ def resume_run() -> int:
         elif run.config.get("metrics_version") != METRICS_VERSION:
             reason = "older metric definitions; run ./start.sh evaluate first"
         folder = short_path(run.folder)
-        choices.append(Choice(run.label, run, disabled=reason, description=f"Saved in {folder}"))
+        choices.append(run_choice(run, disabled=reason, description=f"Saved in {folder}"))
     if failed := redoable_runs(runs):
         choices.append(Choice(f"Redo failed windows ({sum(count for _, count in failed):,})", "redo",
                               description="Ask again only for windows without a usable answer."))

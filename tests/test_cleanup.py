@@ -110,6 +110,17 @@ def test_earlier_results_can_be_continued_kept_or_deleted(project, keys):  # noq
     assert not cleanup.prepare_start(settings_for())
 
 
+def test_saved_runs_show_their_state_in_colour(project):  # noqa: F811
+    root, _ = project
+    run = menu.find_runs(save_run(root, **COMMON).parent)[0]
+    for running, finished, state in ((True, False, "running"), (False, True, "finished"), (False, False, "stopped")):
+        run.running, run.finished = running, finished
+        option = menu._explain([menu.run_choice(run)], numbered=True)[0]
+        assert [text.strip() for colour, text in option.title if colour == f"class:{state}"] == [state]
+        assert "".join(text for _, text in option.title).startswith(f"1. {state}")
+    assert len(cleanup.runs_table([run] * 12).rows) == 9  # Long lists stay short
+
+
 def test_gpu_is_freed_except_for_models_in_use(project, monkeypatch):  # noqa: F811
     root, _ = project
     sent = []
