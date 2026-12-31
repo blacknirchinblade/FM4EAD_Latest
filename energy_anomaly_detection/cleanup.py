@@ -192,7 +192,7 @@ def delete_results() -> int:
         return 0
     runs.sort(key=lambda run: (run.finished, run.config["window_size"]))  # Unfinished ones first
     chosen = menu._checkbox("Results to delete", [
-        Choice(f"{'finished' if run.finished else 'partial ':<8}  {run.label}", run, description=menu.short_path(run.folder))
+        menu.run_choice(run, description=menu.short_path(run.folder))
         for run in runs], show=lambda run: run.config.get("model", "?"))
     if not chosen or not confirm_delete(chosen):
         console.print("Nothing was deleted.")
@@ -219,6 +219,21 @@ def earlier_results(settings: menu.Settings) -> list[menu.SavedRun]:
             and (settings.thinking in ("both", run.config.get("thinking_mode")) or run.config["model"] in fixed)]
 
 
+def runs_table(runs: list[menu.SavedRun], most: int = 8) -> Table:
+    """List earlier runs with their state in colour."""
+    table = Table(box=None, header_style="dim", padding=(0, 2, 0, 1))
+    for name in ("State", "Model", "Window", "Thinking"):
+        table.add_column(name, no_wrap=True)
+    table.add_column("Buildings", justify="right", no_wrap=True)
+    for run in runs[:most]:
+        colour = menu.STATE_COLOURS[run.state]
+        table.add_row(f"[{colour}]{run.state}[/{colour}]", str(run.config.get("model")), f"{run.config['window_size']}h",
+                      str(run.config.get("thinking_mode", "default")), run.progress)
+    if len(runs) > most:
+        table.add_row("[dim]…[/dim]", f"[dim]and {len(runs) - most} more[/dim]")
+    return table
+
+
 def new_folder(settings: menu.Settings) -> str:
     """Return the next free results folder, such as results/study_2."""
     number = 2
@@ -239,12 +254,13 @@ def prepare_start(settings: menu.Settings, ask: bool = True) -> bool:
     done = sum(run.done for run in earlier)
     choices = [
         Choice("Start fresh in a new folder", "new", description=f"Keeps the old results. The new ones go to {folder}."),
-        Choice("Start fresh and delete the old results", "delete", description="Shows what will be deleted and asks again."),
+        menu.Marked("Start fresh and delete the old results", "delete", "danger", description="Shows what will be deleted and asks again."),
         Choice("Back", "back"),
     ]
     if ask:
         choices.insert(0, Choice("Continue them", "continue", description="Finished buildings are kept and not run again."))
-    answer = menu._select(f"Earlier results exist (runs: {len(earlier)}, buildings: {done})" if ask else "How to start again?", choices)
+    answer = menu._select(f"Earlier results exist (runs: {len(earlier)}, buildings: {done})" if ask else "How to start again?", choices,
+                          above=lambda: runs_table(earlier))
     if answer == "new":
         settings.output_root = folder
     elif answer == "delete":

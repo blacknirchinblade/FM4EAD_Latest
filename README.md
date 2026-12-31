@@ -174,6 +174,7 @@ the connection drops. The instructions are always shown at the bottom.
 | Copy | Drag with the mouse. If your terminal does not receive it, use Shift+drag and its own copy key |
 | Switch windows | Click a name in the bottom line, or Ctrl+B, then N |
 | Open the menu without tmux | `ENERGY_NO_TMUX=1 ./start.sh` |
+| Keep the background of your terminal instead of navy | `ENERGY_BACKGROUND=terminal ./start.sh` |
 
 The session has its own settings (`scripts/tmux.conf`); your other tmux sessions
 and `~/.tmux.conf` are not affected. Without `tmux` everything still works, but

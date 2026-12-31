@@ -220,7 +220,7 @@ def test_results_show_scores_and_folder(project, keys, capsys, monkeypatch):
     keys(DOWN * 2 + ENTER + ENTER)  # Open the run, then Back
     menu.view_results()
     shown = capsys.readouterr().out
-    assert "0.5000" in shown and "1/2 partial" in shown
+    assert "0.5000" in shown and "1/2 stopped" in shown
     assert "results/study/ws24/run" in shown and "all_buildings_metrics.csv" in shown
 
 
