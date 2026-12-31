@@ -303,6 +303,13 @@ def _select(message: str, choices: list[Choice], default: Any = None, above: Cal
     return answer
 
 
+def _tell(title: str, lines: list[str] | None = None) -> int:
+    """Show a message on a page of its own until the user goes back."""
+    _select(title, [Choice("Back", "back")], page=True,
+            above=(lambda: Panel("\n".join(lines), border_style="cyan", padding=(0, 1))) if lines else None)
+    return 0
+
+
 def _checkbox(message: str, choices: list[Choice], show: Callable[[Any], str] = str, empty: bool = False) -> list | None:
     shown = _explain(choices, numbered=False)
     answer = _ask(questionary.checkbox(
@@ -1034,6 +1041,7 @@ def find_runs(root: Path) -> list[SavedRun]:
     runs = []
     for folder, children, files in os.walk(root):
         if "experiment_config.json" not in files:
+            children[:] = [child for child in children if not child.startswith(".")]  # Such as replaced results
             continue
         children.clear()  # Building folders hold no other experiments
         path = Path(folder)
@@ -1716,7 +1724,7 @@ def main(section: str = "menu") -> int:
     """Open one section, or the main menu until the user leaves it."""
     sections = {"run": run_experiment, "resume": resume_run, "redo": redo_failed, "results": view_results, "models": check_models,
                 "setup": setup_computer, "tools": other_tools, "progress": open_dashboard, "dashboard": open_dashboard,
-                "add": add_model, "alerts": alerts, "clean": clean_up, "stop": stop_running, "queue": edit_queue}
+                "add": add_model, "alerts": alerts, "clean": clean_up, "stop": stop_running, "queue": edit_queue, "import": import_results}
     if section != "menu":
         try:
             return sections[section]()
@@ -1753,6 +1761,7 @@ def main_menu(sections: dict[str, Any]) -> int:
             *gap,
             Choice("Dashboard", "dashboard", description="Full screen: progress, time left, best scores and the GPU, live."),
             Choice("View results", "results", description="Compare scores and see where the files are."),
+            Choice("Add results from another computer", "import", description="Checks a copied results folder and shows it together with the results here."),
             *gap,
             Choice("Check models", "models", description="Test models on a few windows before a long run."),
             Choice("Stop or clean up", "clean", description="Stop a run, free the GPU, delete old results, or close tmux."),
@@ -1793,6 +1802,12 @@ def edit_queue() -> int:
     from energy_anomaly_detection import run_queue
 
     return run_queue.edit()
+
+
+def import_results() -> int:
+    from energy_anomaly_detection import add_results
+
+    return add_results.main()
 
 
 def open_dashboard(in_menu: bool = False) -> int:

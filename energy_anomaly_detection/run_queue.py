@@ -80,27 +80,22 @@ def started() -> set[str] | None:
     return set(saved["models"])
 
 
-def _tell(message: str) -> int:
-    menu._select(message, [Choice("Back", "back")], page=True)
-    return 0
-
-
 def edit() -> int:
     """Choose which waiting models still run on this computer."""
     from energy_anomaly_detection import plan
 
     last = plan.last_settings()
     if not last:
-        return _tell("There is no run with a queue yet.")
+        return menu._tell("There is no run with a queue yet.")
     settings, active = last
     begun = started() if active else set()
     if begun is None:
-        return _tell("This run began with an older version. Stop and continue it, then its queue can change.")
+        return menu._tell("This run began with an older version. Stop and continue it, then its queue can change.")
     shown = plan.read_plan(menu.all_runs(), lambda run: plan.Score())
     unfinished = {cell.model for cell in shown.cells if cell.state != "finished"} if shown else set(settings.models)
     waiting = [model for model in settings.models if model in unfinished and model not in begun]
     if not waiting:
-        return _tell("No model is waiting.")
+        return menu._tell("No model is waiting.")
     away = left_out()
     chosen = menu._checkbox("Waiting models that still run here", [
         Choice(model, model, checked=model not in away,
@@ -111,8 +106,8 @@ def edit() -> int:
     late = (started() or set()) if active else set()  # One may have begun while the question was open
     leave_out((away - set(waiting)) | {model for model in waiting if model not in chosen and model not in late})
     if missed := [model for model in waiting if model in late and model not in chosen]:
-        return _tell(f"{', '.join(missed)} has just started, so it goes on.")
+        return menu._tell(f"{', '.join(missed)} has just started, so it goes on.")
     if not active and (back := [model for model in chosen if model in away]):
         menu.save_last_run(settings, finished=False)  # Otherwise nothing offers to continue
-        return _tell(f"To run {', '.join(back)}, choose Continue a stopped run.")
+        return menu._tell(f"To run {', '.join(back)}, choose Continue a stopped run.")
     return 0

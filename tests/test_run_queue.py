@@ -111,14 +111,14 @@ def test_a_model_that_starts_while_the_question_is_open_goes_on(running, monkeyp
         return []
 
     monkeypatch.setattr(menu, "_checkbox", answer)
-    monkeypatch.setattr(run_queue, "_tell", lambda message: told.append(message) or 0)
+    monkeypatch.setattr(menu, "_tell", lambda message: told.append(message) or 0)
     run_queue.edit()
     assert run_queue.left_out() == {"c:1"} and "b:1 has just started" in told[0]
 
 
 def test_a_run_of_an_older_version_is_not_changed(project, monkeypatch):  # noqa: F811
     told = []
-    monkeypatch.setattr(run_queue, "_tell", lambda message: told.append(message) or 0)
+    monkeypatch.setattr(menu, "_tell", lambda message: told.append(message) or 0)
     assert run_queue.edit() == 0 and "no run" in told.pop()
     menu.save_last_run(ABC, finished=False)
     with open(menu.LAST_RUN) as lock:

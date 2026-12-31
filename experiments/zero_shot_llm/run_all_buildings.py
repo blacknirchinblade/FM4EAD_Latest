@@ -2381,7 +2381,7 @@ def main():
             config['resumed_at'] = resumed_config.get('resumed_at', []) + [timestamp]
             # Runs from before this setting existed started with the same temperature with and without thinking
             config['temperature'] = resumed_config.get('temperature', first_temperature(args.prompt_technique))
-            for key in ('redone', 'parallel_windows_used', 'answer_context', 'tokens_chosen_on_gpu'):
+            for key in ('redone', 'imported', 'parallel_windows_used', 'answer_context', 'tokens_chosen_on_gpu'):
                 if key in resumed_config:
                     config[key] = resumed_config[key]
     experiment_dir = output_dir / experiment_name

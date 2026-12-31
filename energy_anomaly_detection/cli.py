@@ -54,6 +54,7 @@ MENU_SECTIONS = {
     "results": "Compare scores and find the result files",
     "add": "Add a model to an earlier experiment",
     "queue": "Choose which waiting models still run here",
+    "import": "Add results from another computer",
     "stop": "Stop the running experiment, after asking",
     "clean": "Stop, free the GPU, delete old results or close tmux",
     "alerts": "Set up emails",

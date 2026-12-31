@@ -60,7 +60,7 @@ command is shown before anything runs.
   sends the email (for Gmail, an app password) and saves it in the private `.env` file.
   The sender and receiver can be the same address.
 
-Shortcuts: `./start.sh run`, `add`, `resume`, `redo`, `queue`, `dashboard`, `results` and `alerts`.
+Shortcuts: `./start.sh run`, `add`, `resume`, `redo`, `queue`, `import`, `dashboard`, `results` and `alerts`.
 Ctrl+C goes back, or stops a running experiment; finished buildings are saved.
 
 A window size that crashes is started again by itself, up to 3 attempts in total,
@@ -98,6 +98,27 @@ all results can still be compared. Only what is missing runs.
 this computer, for example because they run on another one. Tick them again to bring them
 back. The model that runs now goes on, and saved results stay. The plan shows these models
 as `left out` and does not count them in the time left.
+
+### Results from another computer
+
+Copy the results folder of the other computer to a place outside `results/`, for example:
+
+```bash
+scp -r user@server:FM4EAD_Latest/results/my_run ~/from_server
+```
+
+Then choose **Add results from another computer** in the menu (`./start.sh import`) and
+type `~/from_server`. The copied folder is only read; accepted runs are copied into the
+results and appear in the dashboard, tables and scores.
+
+- A run is accepted only when prompt, seed, scoring version, buildings, dataset size,
+  temperature and the other settings match the experiment here. Otherwise the list says why.
+- All scores are calculated again from the model's answers. A run with a wrong number is refused.
+- If both computers have the same model, thinking mode and window size, you choose which
+  results count. The others move to `.replaced/` in the results folder; nothing is deleted.
+- If a model has two names, such as `qwen3.8:27b` and `qwen3.8:latest`, the menu asks whether
+  they are the same. The first name stays in `experiment_config.json` under `imported`.
+- An unfinished run can go on here with **Continue a stopped run**.
 
 ### Checks for wrong numbers
 
