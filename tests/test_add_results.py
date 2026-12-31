@@ -12,7 +12,7 @@ import pytest
 from energy_anomaly_detection import add_results, menu, run_queue
 from energy_anomaly_detection.models import model_names
 from test_checks import LABELS, change
-from test_menu import ENTER, keys, project  # noqa: F401
+from test_menu import CTRL_U, ENTER, keys, project  # noqa: F401
 from test_resume_all_buildings import FakeModel, workspace  # noqa: F401
 
 SETTINGS = ["--prompt-profile", menu.PROMPT, "--explanation-needed", "--seed", "42", "--thinking", "off", "--window-size", "24"]
@@ -50,21 +50,21 @@ def test_results_are_copied_and_shown(computers, keys):  # noqa: F811
     computers.calculate("b:1")
     run_queue.leave_out(["b:1"])
     before = computers.contents()
-    keys(str(computers.source) + ENTER + ENTER)
+    keys(CTRL_U + str(computers.source) + ENTER + ENTER)
     assert add_results.main() == 0
     [run] = computers.here()
     assert run.finished and run.config["model"] == "b:1" and run.folder.parent == computers.root / "results/study/ws24"
     assert run.config["imported"]["folder"] == "from_server"
     assert computers.contents() == before  # The copy on this computer is only read
     assert "Results are added" in computers.told[0] and not (computers.root / "results/study/.incoming").exists()
-    keys(str(computers.source) + ENTER)
+    keys(CTRL_U + str(computers.source) + ENTER)
     assert add_results.main() == 0 and "already here" in computers.told[1] and len(computers.here()) == 1
 
 
 def test_a_half_finished_run_goes_on_here_under_the_name_of_this_computer(computers, keys, monkeypatch):  # noqa: F811
     monkeypatch.setattr(model_names, "same_model", lambda one, other: True)
     computers.calculate("a:27b", buildings=1)
-    keys(str(computers.source) + ENTER + ENTER + ENTER)  # Folder, results, yes the same model
+    keys(CTRL_U + str(computers.source) + ENTER + ENTER + ENTER)  # Folder, results, yes the same model
     assert add_results.main() == 0
     [run] = computers.here()
     assert run.config["model"] == "a:latest" and run.config["imported"]["model"] == "a:27b" and run.progress == "1/3"
@@ -91,7 +91,7 @@ def test_only_names_that_may_be_the_same_model_are_asked(computers, monkeypatch,
 ])
 def test_results_that_cannot_be_compared_say_why(computers, keys, extra, reason):  # noqa: F811
     computers.calculate("b:1", *extra)
-    keys(str(computers.source) + ENTER)
+    keys(CTRL_U + str(computers.source) + ENTER)
     assert add_results.main() == 0
     assert reason in computers.told[0] and not computers.here()
 
@@ -105,7 +105,7 @@ def test_older_versions_and_other_data_are_refused(computers, keys, key, value, 
     computers.calculate("b:1")
     [path] = computers.source.glob("*/*/experiment_config.json")
     path.write_text(json.dumps({**json.loads(path.read_text()), key: value}))
-    keys(str(computers.source) + ENTER)
+    keys(CTRL_U + str(computers.source) + ENTER)
     add_results.main()
     assert reason in computers.told[0] and len(computers.here()) == 1
 
@@ -118,7 +118,7 @@ def test_wrong_scores_are_refused_even_with_a_mark_from_there(computers, keys): 
     assert result_check.check_run(run, LABELS) == []  # Leaves its mark
     path = run.folder / "building_2" / "building_summary.json"
     change(path, r'"overall_f1": 1.0', '"overall_f1": 0.98')
-    keys(str(computers.source) + ENTER + ENTER)
+    keys(CTRL_U + str(computers.source) + ENTER + ENTER)
     assert add_results.main() == 1
     assert "1 buildings do not match" in computers.told[0] and not computers.here()
 
@@ -130,7 +130,7 @@ def test_the_user_chooses_when_both_computers_have_results(computers, keys, answ
     computers.calculate("b:1")
     [new] = computers.source.glob("*/*")
     new.rename(new.with_name(new.name + "_there"))
-    keys(str(computers.source) + ENTER + ENTER + answer)  # The fuller results are the default
+    keys(CTRL_U + str(computers.source) + ENTER + ENTER + answer)  # The fuller results are the default
     assert add_results.main() == 0
     [run] = computers.here()
     kept = list((computers.root / "results/study").glob(".replaced/*"))
@@ -147,7 +147,7 @@ def test_a_run_that_works_here_is_never_replaced(computers, keys):  # noqa: F811
         fcntl.flock(lock, fcntl.LOCK_EX)
         root = computers.root / "results/study"
         assert add_results.copy_run(add_results.Incoming(new, "b:1", [old]), root, computers.source) is None
-        keys(str(computers.source) + ENTER + ENTER)
+        keys(CTRL_U + str(computers.source) + ENTER + ENTER)
         assert add_results.main() == 0
         assert [run.folder for run in computers.here()] == [old.folder] and not (root / ".incoming").exists()
 
@@ -157,6 +157,14 @@ def test_the_copied_folder_must_lie_outside_the_results(computers):
     for value in ("", "missing", "results/copy", "results", "."):
         with pytest.raises(ValueError):
             add_results.check_source(value)
+
+
+def test_the_tip_can_be_pasted(computers, monkeypatch):
+    monkeypatch.setenv("SSH_CONNECTION", "10.0.0.1 50000 10.0.0.2 22")
+    monkeypatch.setattr(add_results.getpass, "getuser", lambda: "me")
+    menu.save_last_run(menu.Settings(models=["a:1"], windows=[24, 48], output_root="results/my run"), finished=False)
+    tip = add_results.explain_copy()
+    assert "scp -r 'results/my run' me@10.0.0.2:~/from_server" in tip and "ws24, ws48" in tip
 
 
 def test_names_are_compared_by_their_files(monkeypatch):
