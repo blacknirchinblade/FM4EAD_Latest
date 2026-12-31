@@ -46,7 +46,6 @@ from pathlib import Path
 from datetime import datetime, timedelta
 from typing import Callable, Dict, List, Optional, Any, Tuple
 from contextlib import nullcontext
-from dataclasses import dataclass, asdict, field
 import warnings
 import shutil
 from concurrent.futures import ThreadPoolExecutor, as_completed
@@ -59,16 +58,13 @@ import pandas as pd
 import numpy as np
 from sklearn.metrics import (
     f1_score, precision_score, recall_score, accuracy_score, 
-    confusion_matrix, roc_auc_score, average_precision_score
+    confusion_matrix
 )
-from tqdm import tqdm
 from rich import box
 from rich.console import Console
 from rich.table import Table
-from rich.live import Live
 from rich.logging import RichHandler
 from rich.panel import Panel
-from rich.layout import Layout
 import subprocess
 import requests
 import os
@@ -82,7 +78,6 @@ from dotenv import load_dotenv
 # Load environment variables
 load_dotenv()
 
-from energy_anomaly_detection.data.data_loader import DataLoader
 from energy_anomaly_detection.data.temporal_filter import TemporalFilter
 from energy_anomaly_detection.models.ollama_models import (
     SMALLEST_CONTEXT, OllamaModel, get_ollama_base_url, get_thinking_modes, model_context, model_is_available
@@ -94,7 +89,7 @@ from energy_anomaly_detection.models import ollama_version
 from energy_anomaly_detection.prompts.prompt_builder import METER_PROFILES, PromptBuilder
 from energy_anomaly_detection.schemas.response_schemas import anomaly_indices_schema
 from energy_anomaly_detection.utils.enhanced_experiment_logger import (
-    EnhancedExperimentLogger, WindowLog, BuildingLog, LLMInteractionLog
+    WindowLog, BuildingLog, LLMInteractionLog
 )
 from energy_anomaly_detection.data.feature_registry import (
     FeatureRegistry, PromptRegistry, print_available_options
@@ -108,10 +103,10 @@ from energy_anomaly_detection.utils.time_left import TimeLeft, anomalous_windows
 from energy_anomaly_detection.evaluation import recalculate
 from energy_anomaly_detection.evaluation.advanced_metrics import (
     EXTRA_SCORES, METRICS_VERSION, compute_extra_scores, compute_auc_pr, compute_auc_roc, compute_vus_pr, compute_vus_roc,
-    compute_range_f_score, compute_all_advanced_metrics, compute_avg_windowed_f1
+    compute_range_f_score, compute_avg_windowed_f1
 )
 # Import temperature configuration
-from config import PromptTechnique, first_temperature
+from config import first_temperature
 
 
 # METRIC FORMATTING UTILITIES
@@ -171,15 +166,6 @@ def format_metric_value(value: Any, field_name: str = '') -> Any:
         return round(float(value), METRIC_PRECISION)
     
     return value
-
-
-def format_row_metrics(row: Dict[str, Any]) -> Dict[str, Any]:
-    """
-    Format all metrics in a row dictionary with appropriate precision.
-    
-    Evaluation metrics get 4 decimal places, other values unchanged.
-    """
-    return {k: format_metric_value(v, k) for k, v in row.items()}
 
 
 # OLLAMA MANAGEMENT FUNCTIONS (AUTOMATIC - NO ARGUMENTS NEEDED)
@@ -369,6 +355,15 @@ WINDOW_SIZES = {
 
 
 # BUILDING-SPECIFIC LOGGER CLASS (Like run_single_building.py)
+
+def describe_answer(window: Optional[WindowLog]) -> Optional[Dict[str, Any]]:
+    """Return what the screens show of the last answer."""
+    if window is None:
+        return None
+    correct = sum(1 for truth, guess in zip(window.true_labels, window.predictions or []) if truth and guess)
+    return {'building': int(window.building_id), 'failed': not window.success, 'hours': window.total_points,
+            'flagged': window.predicted_anomaly_count, 'correct': correct, 'true': window.true_anomaly_count}
+
 
 def window_status(window: WindowLog) -> str:
     """Return skipped (no anomaly labels, so not asked), answered or failed."""
@@ -1097,7 +1092,7 @@ def process_windows_parallel(
     max_retries: int = 3,
     retry_delay: float = 2.0,
     console: Optional[Console] = None,
-    answered: Optional[Callable[[int], None]] = None,
+    answered: Optional[Callable[[int, Optional[WindowLog]], None]] = None,
     queue: Optional[parallel.WindowQueue] = None
 ) -> List[Tuple]:
     """
@@ -1127,7 +1122,7 @@ def process_windows_parallel(
         max_retries: Maximum retries for failed windows (default: 3)
         retry_delay: Base delay for retries in seconds (default: 2.0)
         console: Rich console for output
-        answered: Called after each answer with the number of windows answered so far
+        answered: Called after each answer with the number of windows answered so far and this window
         queue: Shares its places with other buildings; without it, this building has its own
         
     Returns:
@@ -1208,7 +1203,7 @@ def process_windows_parallel(
             for number, future in enumerate(as_completed(future_to_idx), 1):
                 window_idx = future_to_idx[future]
                 if answered and not attempt:
-                    answered(number)
+                    answered(number, None if future.exception() else future.result()[1])
                 try:
                     result = future.result()
                     window_log = result[1]
@@ -1317,7 +1312,7 @@ def process_building(building_id: int, building_data: pd.DataFrame,
                     normal_windows: str = 'off',
                     console: Optional[Console] = None,
                     saved_answers: Optional[Dict[int, Dict[str, Any]]] = None,
-                    answered: Optional[Callable[[int], None]] = None,
+                    answered: Optional[Callable[[int, Optional[WindowLog]], None]] = None,
                     queue: Optional[parallel.WindowQueue] = None) -> BuildingLog:
     """Process entire building with building-specific logging - NO LIMITS
     
@@ -1342,7 +1337,7 @@ def process_building(building_id: int, building_data: pd.DataFrame,
         parallel_windows: Number of parallel API calls (default: 1 = sequential)
         console: Rich console for output
         saved_answers: Good answers to reuse, by window index (sequential mode only)
-        answered: Called after each answer with the number of windows answered so far (parallel mode only)
+        answered: Called after each answer with the number of windows answered so far and this window (parallel mode only)
         queue: Places shared with the buildings before and after this one (parallel mode only)
     """
     if console is None:
@@ -1532,7 +1527,7 @@ def process_building(building_id: int, building_data: pd.DataFrame,
                             f1_so_far = f"{f1_score(all_true_labels, all_predictions, zero_division=0):.3f}"
                         except:
                             pass
-                    window_progress_callback(idx + 1, total_windows, f"F1={f1_so_far}")
+                    window_progress_callback(idx + 1, total_windows, f"F1={f1_so_far}", window_log)
             
             # Sampled normal windows are scored separately, so the main metrics do not depend on the sample
             all_true_labels.extend(window_log.true_labels)
@@ -1949,219 +1944,6 @@ def export_experiment_summary_json(building_results: List[BuildingLog], output_p
     return json_path
 
 
-def export_window_summary_csv(building_results: List[BuildingLog], output_path: Path, 
-                              window_logs_by_building: Dict[int, List[WindowLog]]) -> Path:
-    """
-    Export window-level summary CSV with new v2.1 format.
-    
-    NEW v2.1 CSV Structure:
-    - window_id: Formatted as "window_1", "window_2", etc.
-    - building_id: Building identifier
-    - from_timestamp: Window start timestamp
-    - to_timestamp: Window end timestamp
-    - hour_range_description: "0 to 24 hours", "24 to 48 hours", etc.
-    - window_f1_score: "NA" if LLM not called, numeric if processed
-    - llm_called: Boolean (True/False)
-    - skip_reason: Reason for skipping if applicable
-    - window_precision, window_recall, window_accuracy: Metrics or "NA"
-    
-    Returns:
-        Path to the generated CSV file
-    """
-    csv_path = output_path / "window_summary.csv"
-    
-    rows = []
-    for building_id, window_logs in window_logs_by_building.items():
-        for wl in window_logs:
-            rows.append({
-                'window_id': wl.window_id_formatted if hasattr(wl, 'window_id_formatted') else f"window_{wl.window_index + 1}",
-                'building_id': building_id,
-                'from_timestamp': wl.timestamp_start,
-                'to_timestamp': wl.timestamp_end,
-                'hour_range_description': wl.hour_range_description if hasattr(wl, 'hour_range_description') else f"{wl.window_index * wl.window_size_hours} to {(wl.window_index + 1) * wl.window_size_hours} hours",
-                'window_f1_score': wl.f1_score_display if hasattr(wl, 'f1_score_display') else ("NA" if wl.was_skipped else f"{wl.f1_score:.4f}"),
-                'window_precision': wl.precision_display if hasattr(wl, 'precision_display') else ("NA" if wl.was_skipped else f"{wl.precision:.4f}"),
-                'window_recall': wl.recall_display if hasattr(wl, 'recall_display') else ("NA" if wl.was_skipped else f"{wl.recall:.4f}"),
-                'window_accuracy': wl.accuracy_display if hasattr(wl, 'accuracy_display') else ("NA" if wl.was_skipped else f"{wl.accuracy:.4f}"),
-                'llm_called': not wl.was_skipped,
-                'skip_reason': wl.skip_reason,
-                'true_anomaly_count': wl.true_anomaly_count,
-                'predicted_anomaly_count': wl.predicted_anomaly_count,
-                'window_size_hours': wl.window_size_hours,
-                'processing_time_seconds': wl.processing_time_seconds,
-                'prompt_tokens': wl.prompt_tokens,
-                'completion_tokens': wl.completion_tokens,
-                'total_tokens': wl.total_tokens,
-                # NEW v2.2: Experiment configuration columns
-                'prompt_technique': wl.prompt_technique,
-                'prompt_profile': wl.prompt_profile,
-                'thinking_mode': wl.thinking_mode,
-                'num_few_shot': wl.num_few_shot,
-                'feature_categories': ','.join(wl.feature_categories) if wl.feature_categories else '',
-                'llm_model': wl.llm_model
-            })
-    
-    if rows:
-        fieldnames = [
-            'window_id', 'building_id', 'from_timestamp', 'to_timestamp',
-            'hour_range_description', 'window_f1_score', 'window_precision',
-            'window_recall', 'window_accuracy', 'llm_called', 'skip_reason',
-            'true_anomaly_count', 'predicted_anomaly_count', 'window_size_hours',
-            'processing_time_seconds', 'prompt_tokens', 'completion_tokens', 'total_tokens',
-            'prompt_technique', 'prompt_profile', 'thinking_mode', 'num_few_shot', 'feature_categories', 'llm_model'
-        ]
-        
-        with open(csv_path, 'w', newline='') as f:
-            writer = csv.DictWriter(f, fieldnames=fieldnames)
-            writer.writeheader()
-            writer.writerows(rows)
-    
-    return csv_path
-
-
-def generate_robustness_recommendations_json(building_results: List[BuildingLog], output_path: Path) -> Path:
-    """
-    Generate JSON file with system robustness improvement recommendations.
-    
-    NEW v2.1: Analyzes experiment results and provides actionable recommendations
-    for improving system robustness based on observed patterns.
-    
-    Returns:
-        Path to the generated JSON file
-    """
-    json_path = output_path / "robustness_recommendations.json"
-    
-    # Analyze results for patterns
-    total_buildings = len(building_results)
-    successful = [b for b in building_results if b.overall_f1 > 0 or b.windows_processed > 0]
-    failed = [b for b in building_results if b.total_errors > 0]
-    
-    # Calculate various statistics
-    avg_f1 = np.mean([b.overall_f1 for b in successful]) if successful else 0
-    avg_llm_f1 = np.mean([b.llm_processed_f1 for b in successful if b.llm_processed_f1 > 0]) if successful else 0
-    total_errors = sum(b.total_errors for b in building_results)
-    total_retries = sum(b.total_retries for b in building_results)
-    total_skipped = sum(b.windows_skipped for b in building_results)
-    total_processed = sum(b.windows_processed for b in building_results)
-    
-    recommendations = {
-        'generated_at': datetime.now().isoformat(),
-        'experiment_summary': {
-            'total_buildings': total_buildings,
-            'successful_buildings': len(successful),
-            'buildings_with_errors': len(failed),
-            'overall_success_rate': len(successful) / total_buildings if total_buildings > 0 else 0,
-            'total_windows_processed': total_processed,
-            'total_windows_skipped': total_skipped,
-            'llm_call_rate': total_processed / (total_processed + total_skipped) if (total_processed + total_skipped) > 0 else 0
-        },
-        'performance_analysis': {
-            'avg_overall_f1': avg_f1,
-            'avg_llm_only_f1': avg_llm_f1,
-            'f1_improvement_from_llm_only': avg_llm_f1 - avg_f1 if avg_llm_f1 > 0 else 0,
-            'error_rate': total_errors / total_processed if total_processed > 0 else 0,
-            'retry_rate': total_retries / total_processed if total_processed > 0 else 0
-        },
-        'recommendations': [],
-        'suggested_log_entries': [],
-        'metric_tracking_suggestions': []
-    }
-    
-    # Generate recommendations based on analysis
-    if avg_f1 < 0.5:
-        recommendations['recommendations'].append({
-            'priority': 'HIGH',
-            'category': 'Model Performance',
-            'issue': f'Low average F1 score ({avg_f1:.4f})',
-            'suggestion': 'Consider using larger models or different prompt techniques. Try chain_of_thought or explanation modes.',
-            'affected_metric': 'f1_score'
-        })
-    
-    if total_errors / total_processed > 0.05 if total_processed > 0 else False:
-        recommendations['recommendations'].append({
-            'priority': 'HIGH',
-            'category': 'Error Handling',
-            'issue': f'High error rate ({total_errors / total_processed:.2%})',
-            'suggestion': 'Increase retry limits, add more robust parsing fallbacks, or reduce prompt complexity.',
-            'affected_metric': 'total_errors'
-        })
-    
-    if avg_llm_f1 > avg_f1 + 0.1:
-        recommendations['recommendations'].append({
-            'priority': 'MEDIUM',
-            'category': 'Metric Interpretation',
-            'issue': f'LLM-only F1 ({avg_llm_f1:.4f}) significantly higher than overall F1 ({avg_f1:.4f})',
-            'suggestion': 'Report LLM-only metrics separately for fair comparison. Consider the impact of passthrough windows on overall metrics.',
-            'affected_metric': 'llm_processed_f1'
-        })
-    
-    if total_skipped / (total_processed + total_skipped) > 0.8 if (total_processed + total_skipped) > 0 else False:
-        recommendations['recommendations'].append({
-            'priority': 'LOW',
-            'category': 'Resource Efficiency',
-            'issue': f'High skip rate ({total_skipped / (total_processed + total_skipped):.2%})',
-            'suggestion': 'Smart selection is working well. Consider reducing LLM complexity for skipped windows or pre-filtering data.',
-            'affected_metric': 'windows_skipped'
-        })
-    
-    # Suggested log entries for LLM call results
-    recommendations['suggested_log_entries'] = [
-        {
-            'log_type': 'LLM_CALL_START',
-            'fields': ['building_id', 'window_index', 'timestamp', 'model_name', 'prompt_technique'],
-            'description': 'Log entry when LLM call is initiated'
-        },
-        {
-            'log_type': 'LLM_CALL_SUCCESS',
-            'fields': ['building_id', 'window_index', 'inference_time', 'tokens_used', 'prediction_count'],
-            'description': 'Log entry when LLM call completes successfully'
-        },
-        {
-            'log_type': 'LLM_CALL_FAILURE',
-            'fields': ['building_id', 'window_index', 'error_type', 'error_message', 'retry_count'],
-            'description': 'Log entry when LLM call fails'
-        },
-        {
-            'log_type': 'WINDOW_SKIPPED',
-            'fields': ['building_id', 'window_index', 'skip_reason', 'true_anomaly_count'],
-            'description': 'Log entry when window is skipped (no LLM call)'
-        }
-    ]
-    
-    # Metric tracking suggestions
-    recommendations['metric_tracking_suggestions'] = [
-        {
-            'metric': 'llm_processed_f1',
-            'csv_column': 'llm_processed_f1',
-            'description': 'F1 score calculated only from LLM-processed windows',
-            'interpretation': 'Shows true LLM performance excluding passthrough windows'
-        },
-        {
-            'metric': 'window_f1_score_display',
-            'csv_column': 'window_f1_score',
-            'description': 'Window F1 with "NA" for skipped windows',
-            'interpretation': 'Use for window-level analysis; filter out "NA" for averaging'
-        },
-        {
-            'metric': 'avg_window_f1_processed',
-            'csv_column': 'avg_window_f1_processed',
-            'description': 'Mean F1 across LLM-processed windows only',
-            'interpretation': 'Per-window average excluding skipped windows'
-        },
-        {
-            'metric': 'avg_window_f1_all',
-            'csv_column': 'avg_window_f1_all',
-            'description': 'Weighted mean F1 across all windows',
-            'interpretation': 'Includes passthrough windows (F1=1.0 for perfect match)'
-        }
-    ]
-    
-    with open(json_path, 'w') as f:
-        json.dump(recommendations, f, indent=2, default=str)
-    
-    return json_path
-
-
 # MAIN FUNCTION
 
 # RESUME SUPPORT
@@ -2289,15 +2071,15 @@ def fit_parallel(args: argparse.Namespace, model: OllamaModel, window_size: int,
     with working("Finding how many windows fit on the GPU at the same time", console):
         supported = model_context(args.model, model.base_url)
         if args.thinking != 'off':
-            context = min(supported, parallel.THINKING_CONTEXT)
+            fitted = parallel.fit_thinking(args.model, min(supported, parallel.THINKING_CONTEXT), most)
         else:
             context = context_without_thinking(args, model, window_size, supported)
-        fitted = parallel.fit(args.model, context, most, choose_on_gpu=args.thinking != 'off')
+            fitted = parallel.fit(args.model, context, most)
     if not fitted:
         console.print("[yellow]Several answers at a time do not fit on the GPU, so one is tried.[/yellow]")
         return None
-    use_run_server(fitted, model, more_room_later=context < supported)
-    console.print(f"[green]✓[/green] {fitted.answers} windows at the same time, each with a context of {context:,} tokens")
+    use_run_server(fitted, model, more_room_later=fitted.context < supported)
+    console.print(f"[green]✓[/green] {fitted.answers} windows at the same time, each with a context of {fitted.context:,} tokens")
     return fitted
 
 
@@ -2837,17 +2619,17 @@ def main():
                 screen.update(building=oldest, window_index=answers_now.get(oldest, 0), windows=int(planned[oldest][-1]) if len(planned[oldest]) else 0,
                               time_left=time_left.text(sum(answers_now.values())))
 
-            def answered(done: int) -> None:
+            def answered(done: int, window: Optional[WindowLog]) -> None:
                 with counting:
                     answers_now[int(building_id)] = done
-                    screen.answered()
+                    screen.answered(describe_answer(window))
                     show_progress()
 
-            def window_callback(idx, total, status):
+            def window_callback(idx, total, status, window=None):
                 """Report progress with one window at a time"""
                 done = calls[min(idx, len(calls)) - 1] if idx and len(calls) else 0
                 if status.startswith('F1=') and idx - 1 not in saved_answers:  # The model answered it now
-                    screen.answered()
+                    screen.answered(describe_answer(window))
                 screen.update(window_index=int(idx), windows=int(total), time_left=time_left.text(done))
 
             if queue:

@@ -19,7 +19,7 @@ import json
 import logging
 from pathlib import Path
 from datetime import datetime
-from typing import Dict, List, Optional, Any, Union
+from typing import Dict, List, Optional, Any
 from dataclasses import dataclass, asdict, field
 import numpy as np
 
@@ -261,50 +261,6 @@ class LLMInteractionLog:
         return asdict(self)
 
 
-@dataclass
-class MisalignmentLog:
-    """Log entry for tracking response misalignments"""
-    # Identification
-    building_id: int
-    window_index: int
-    model_name: str
-    timestamp: str
-    
-    # Misalignment details
-    prompt_technique: str = ""
-    feature_categories: List[str] = field(default_factory=list)
-    expected_length: int = 0
-    received_length: int = 0
-    difference: int = 0  # received - expected (positive = too many, negative = too few)
-    
-    # Raw data
-    full_prompt: str = ""
-    raw_response: str = ""
-    
-    # Retry info
-    retry_attempted: bool = False
-    retry_successful: bool = False
-    retry_error_feedback: str = ""
-    
-    # How it was handled
-    filled_with_zeros: bool = False
-    metrics_set_to_zero: bool = True  # All metrics set to 0 for misaligned windows
-    
-    # Parsing details
-    parsing_error: str = ""
-    parsing_strategy_used: str = ""
-    
-    # Response info
-    prompt_tokens: int = 0
-    completion_tokens: int = 0
-    total_tokens: int = 0
-    inference_time: float = 0.0
-    
-    def to_dict(self) -> Dict[str, Any]:
-        """Convert to dictionary for JSON serialization"""
-        return asdict(self)
-
-
 class EnhancedExperimentLogger:
     """
     Comprehensive experiment logger with structured JSONL outputs
@@ -430,21 +386,6 @@ This log shows each window processed with clear indication of:
             f.write(json.dumps(llm_log.to_dict(), default=str) + '\n')
         
         self.stats['llm_interactions_logged'] += 1
-    
-    def log_misalignment(self, misalignment_log: MisalignmentLog):
-        """Log response misalignment details"""
-        with open(self.misalignment_log_path, 'a') as f:
-            f.write(json.dumps(misalignment_log.to_dict(), default=str) + '\n')
-        
-        self.stats['misalignments_logged'] += 1
-        
-        # Log to console
-        self.logger.warning(
-            f" MISALIGNMENT: Building {misalignment_log.building_id} | "
-            f"Window {misalignment_log.window_index} | "
-            f"Expected {misalignment_log.expected_length} predictions, got {misalignment_log.received_length} | "
-            f"Model: {misalignment_log.model_name}"
-        )
     
     def log_window_detail(self, 
                           building_id: int,

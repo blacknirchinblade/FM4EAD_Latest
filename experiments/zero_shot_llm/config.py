@@ -15,7 +15,7 @@ __affiliation__ = "Edge Intelligence Lab, IISc"
 
 
 from dataclasses import dataclass, field
-from typing import Dict, List, Optional, Any
+from typing import Dict, List
 from enum import Enum
 import json
 
@@ -60,13 +60,6 @@ TEMPERATURE_THINKING = 0.6       # First try with thinking on. With 0.1, 65% of 
 TEMPERATURE_COT = 0.2            # Default temperature for Chain-of-Thought (allows reasoning)
 TEMPERATURE_DECAY_PER_RETRY = 0.03  # Gradual decay per retry (5 retries: 0.2 -> 0.05)
 TEMPERATURE_MIN = 0.0            # Minimum temperature floor
-
-
-def get_temperature(prompt_technique: PromptTechnique = PromptTechnique.BASE) -> float:
-    """Get recommended temperature based on prompt technique"""
-    if prompt_technique == PromptTechnique.CHAIN_OF_THOUGHT:
-        return TEMPERATURE_COT
-    return TEMPERATURE_BASE
 
 
 def first_temperature(prompt_technique: str, thinking: str = "off") -> float:

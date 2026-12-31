@@ -9,7 +9,6 @@ import logging
 import sys
 from pathlib import Path
 from datetime import datetime
-from typing import Optional
 
 
 def setup_experiment_logger(
@@ -90,75 +89,3 @@ class ExperimentLogger:
         self.metrics_log = []
         self.timing_log = []
     
-    def log_experiment_start(self, config: dict):
-        """Log experiment start with configuration"""
-        self.logger.info("="*80)
-        self.logger.info(" EXPERIMENT STARTED")
-        self.logger.info("="*80)
-        self.logger.info(f"Start time: {self.experiment_start_time.isoformat()}")
-        self.logger.info(f"Configuration: {config}")
-    
-    def log_experiment_end(self):
-        """Log experiment end with duration"""
-        end_time = datetime.now()
-        duration = end_time - self.experiment_start_time
-        
-        self.logger.info("="*80)
-        self.logger.info(" EXPERIMENT COMPLETED")
-        self.logger.info("="*80)
-        self.logger.info(f"End time: {end_time.isoformat()}")
-        self.logger.info(f"Total duration: {duration}")
-        self.logger.info(f"Total duration (seconds): {duration.total_seconds():.2f}")
-    
-    def log_metrics(self, metrics: dict, context: str = ""):
-        """Log metrics with optional context"""
-        self.metrics_log.append({
-            'timestamp': datetime.now().isoformat(),
-            'context': context,
-            'metrics': metrics
-        })
-        
-        self.logger.info(f"\n METRICS{' - ' + context if context else ''}:")
-        for key, value in metrics.items():
-            if isinstance(value, float):
-                self.logger.info(f"  • {key}: {value:.4f}")
-            else:
-                self.logger.info(f"  • {key}: {value}")
-    
-    def log_timing(self, operation: str, duration: float):
-        """Log operation timing"""
-        self.timing_log.append({
-            'timestamp': datetime.now().isoformat(),
-            'operation': operation,
-            'duration_seconds': duration
-        })
-        
-        self.logger.debug(f"⏱  {operation}: {duration:.2f}s")
-    
-    def log_progress(self, current: int, total: int, message: str = ""):
-        """Log progress with percentage"""
-        pct = (current / total) * 100 if total > 0 else 0
-        self.logger.info(f" Progress: {current}/{total} ({pct:.1f}%){' - ' + message if message else ''}")
-    
-    def log_warning_with_count(self, message: str, warning_type: str = "GENERAL"):
-        """Log warning and track count by type"""
-        if not hasattr(self, '_warning_counts'):
-            self._warning_counts = {}
-        
-        self._warning_counts[warning_type] = self._warning_counts.get(warning_type, 0) + 1
-        self.logger.warning(f"  [{warning_type}] {message}")
-    
-    def log_error_with_recovery(self, error: Exception, recovery_action: str = ""):
-        """Log error with recovery action"""
-        self.logger.error(f" Error: {str(error)}")
-        if recovery_action:
-            self.logger.info(f" Recovery action: {recovery_action}")
-    
-    def get_summary_stats(self) -> dict:
-        """Get summary statistics from logged data"""
-        return {
-            'total_metrics_logged': len(self.metrics_log),
-            'total_timings_logged': len(self.timing_log),
-            'warning_counts': getattr(self, '_warning_counts', {}),
-            'experiment_duration': (datetime.now() - self.experiment_start_time).total_seconds()
-        }

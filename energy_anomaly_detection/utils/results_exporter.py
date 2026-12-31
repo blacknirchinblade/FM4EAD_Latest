@@ -18,13 +18,10 @@ __affiliation__ = "Edge Intelligence Lab, IISc"
 
 
 import json
-import csv
 import logging
 from pathlib import Path
-from datetime import datetime
-from typing import Dict, List, Any, Optional
+from typing import Dict, List, Optional
 import pandas as pd
-import numpy as np
 
 
 class ResultsExporter:
@@ -390,26 +387,6 @@ class ResultsExporter:
         
         return exports
     
-    def generate_latex_table(self, df: pd.DataFrame, caption: str, 
-                            label: str, output_file: Optional[str] = None) -> str:
-        """
-        Generate LaTeX table from DataFrame for paper inclusion.
-        """
-        latex = df.to_latex(
-            index=False,
-            float_format="%.4f",
-            caption=caption,
-            label=label,
-            column_format='l' + 'c' * (len(df.columns) - 1)
-        )
-        
-        if output_file:
-            with open(output_file, 'w') as f:
-                f.write(latex)
-            self.logger.info(f"Exported LaTeX table to {output_file}")
-        
-        return latex
-
     @staticmethod
     def _calculate_adjusted_f1(precision: float, recall: float, 
                                total_windows: int, processed_windows: int) -> float:
@@ -439,53 +416,3 @@ class ResultsExporter:
         
         # Adjusted F1 = F1 * coverage
         return f1 * coverage
-
-    @staticmethod
-    def calculate_range_metrics(true_labels: list, predictions: list, 
-                                tolerance: int = 2) -> dict:
-        """
-        Calculate range-based precision, recall, and F1.
-        
-        Range metrics allow for slight temporal misalignment in predictions.
-        A prediction is considered correct if it falls within 'tolerance' 
-        timesteps of a true anomaly.
-        
-        Args:
-            true_labels: List of true labels (0 or 1)
-            predictions: List of predicted labels (0 or 1)
-            tolerance: Number of timesteps for fuzzy matching
-            
-        Returns:
-            Dict with range_precision, range_recall, range_f1
-        """
-        true_positions = [i for i, v in enumerate(true_labels) if v == 1]
-        pred_positions = [i for i, v in enumerate(predictions) if v == 1]
-        
-        if not true_positions and not pred_positions:
-            return {'range_precision': 1.0, 'range_recall': 1.0, 'range_f1': 1.0}
-        if not true_positions or not pred_positions:
-            return {'range_precision': 0.0, 'range_recall': 0.0, 'range_f1': 0.0}
-        
-        # Count true positives with tolerance
-        tp = 0
-        matched_true = set()
-        
-        for pred_pos in pred_positions:
-            for true_pos in true_positions:
-                if abs(pred_pos - true_pos) <= tolerance and true_pos not in matched_true:
-                    tp += 1
-                    matched_true.add(true_pos)
-                    break
-        
-        fp = len(pred_positions) - tp
-        fn = len(true_positions) - len(matched_true)
-        
-        range_precision = tp / (tp + fp) if (tp + fp) > 0 else 0.0
-        range_recall = tp / (tp + fn) if (tp + fn) > 0 else 0.0
-        range_f1 = 2 * range_precision * range_recall / (range_precision + range_recall) if (range_precision + range_recall) > 0 else 0.0
-        
-        return {
-            'range_precision': round(range_precision, 4),
-            'range_recall': round(range_recall, 4),
-            'range_f1': round(range_f1, 4)
-        }

@@ -71,6 +71,13 @@ def _activity(state: dict[str, Any], now: float) -> Text:
     return Text(f"on answer {state.get('answers', 0) + 1:,} for {_short(waited)}", "cyan")
 
 
+def _last_result(result: dict[str, Any]) -> Text:
+    """Describe the last answer in one line, so that a model which flags nothing or everything is noticed early."""
+    if result["failed"]:
+        return Text(f"last answer not usable, building {result['building']}", "red")
+    return Text(f"{result['correct']} of {result['true']} anomalies, {result['flagged']} of {result['hours']} hours flagged, building {result['building']}")
+
+
 def describe_parallel(windows: int) -> str:
     return "1 window at a time" if windows == 1 else f"{windows} windows at once"
 
@@ -101,6 +108,8 @@ def run_panel(state: dict[str, Any], title: str | None = None) -> Panel:
     now = time.time()
     if state.get("last_answer"):
         facts.add_row("Working", _activity(state, now))
+    if state.get("last_result"):
+        facts.add_row("Found", _last_result(state["last_result"]))
     if state.get("building") is not None:
         facts.add_row("Now", f"building {state['building']}")
     latest = state.get("latest")
@@ -220,14 +229,14 @@ class RunScreen:
         self.state.update(changes)
         self._save("latest" in changes)
 
-    def answered(self) -> None:
-        """Count one model answer and measure the speed."""
+    def answered(self, result: dict[str, Any] | None = None) -> None:
+        """Count one model answer, keep what it found and measure the speed."""
         now = time.time()
         self._answered.append(now)
         # The first answer includes loading the model, so the speed starts after it
         times = list(self._answered) if len(self._answered) == self._answered.maxlen else list(self._answered)[1:]
         speed = (times[-1] - times[0]) / (len(times) - 1) if len(times) > 1 else None
-        self.state.update(answers=self.state.get("answers", 0) + 1, last_answer=now, seconds_per_answer=speed)
+        self.state.update(answers=self.state.get("answers", 0) + 1, last_answer=now, seconds_per_answer=speed, last_result=result)
 
     def _save(self, important: bool = False) -> None:
         """Save at most once per second, because windows can pass quickly, but never miss a finished building."""

@@ -25,14 +25,12 @@ __affiliation__ = "Edge Intelligence Lab, IISc"
 
 import logging
 import json
-import csv
 from pathlib import Path
 from datetime import datetime
-from typing import Dict, List, Optional, Any, Union
+from typing import Dict, List, Optional
 from dataclasses import dataclass, asdict, field
 import traceback
 import pandas as pd
-import numpy as np
 
 
 # LOGGING FORMATTERS
@@ -54,23 +52,6 @@ class ColoredFormatter(logging.Formatter):
         reset = self.COLORS['RESET']
         record.levelname = f"{color}{record.levelname}{reset}"
         return super().format(record)
-
-
-class JSONFormatter(logging.Formatter):
-    """Formatter that outputs JSON for structured logging"""
-    
-    def format(self, record):
-        log_obj = {
-            'timestamp': datetime.fromtimestamp(record.created).isoformat(),
-            'level': record.levelname,
-            'message': record.getMessage(),
-            'module': record.module,
-            'function': record.funcName,
-            'line': record.lineno
-        }
-        if hasattr(record, 'extra_data'):
-            log_obj['data'] = record.extra_data
-        return json.dumps(log_obj)
 
 
 # DATA CLASSES FOR STRUCTURED LOGGING
@@ -549,21 +530,6 @@ class ExperimentLogger:
         """Get the run-specific output directory"""
         return self.run_dir
     
-    def get_current_summary(self) -> Dict:
-        """Get current summary of results so far"""
-        if not self.model_results:
-            return {'status': 'no_results'}
-        
-        f1_scores = [r.overall_f1 for r in self.model_results]
-        return {
-            'models_tested': len(self.model_results),
-            'mean_f1': np.mean(f1_scores),
-            'best_f1': max(f1_scores),
-            'best_model': self.model_results[np.argmax(f1_scores)].model_name,
-            'total_errors': len(self.errors)
-        }
-
-
 if __name__ == "__main__":
     # Test the logger
     import tempfile

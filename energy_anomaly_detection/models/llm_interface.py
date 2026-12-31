@@ -15,9 +15,7 @@ import re
 from functools import lru_cache
 from typing import Dict, List, Optional, Any, Tuple, Union
 import logging
-from pydantic import ValidationError
-from pathlib import Path
-from datetime import datetime, timedelta
+from datetime import timedelta
 import warnings
 import pandas as pd
 import numpy as np
@@ -192,27 +190,6 @@ class LLMInterface:
             return reasoning_tokens
         
         return base_tokens
-    
-    def generate_response_batch(self, prompts: List[str], 
-                               expected_lengths: Optional[List[Optional[int]]] = None, 
-                               base_temperature: float = 0.2) -> List[Dict[str, Any]]:
-        """Simple batch generator that calls `generate_response` for each prompt.
-
-        Subclasses may override to provide efficient batching for API providers.
-        """
-        results = []
-        if expected_lengths is None:
-            expected_lengths = [None for _ in prompts]
-        
-        for prompt, exp_len in zip(prompts, expected_lengths):
-            max_tokens = self.calculate_dynamic_max_tokens(exp_len or 0) if exp_len is not None else -1
-            res = self.generate_response(
-                prompt=prompt,
-                max_tokens=max_tokens,
-                temperature=base_temperature
-            )
-            results.append(res)
-        return results
     
     def generate_response_with_retry(self, prompt: str, expected_length: int, 
                                     base_temperature: float = 0.2, 
@@ -1392,174 +1369,6 @@ ERROR DETECTED: Your response could not be parsed successfully.
             predictions=predictions_dict,
             metadata=metadata
         )
-
-    def validate_dataset_format(self, data_dir: Path) -> Tuple[str, Path]:
-        """
-        Validate and detect dataset format (legacy or full_dataset)
-        
-        Args:
-            data_dir: Directory containing dataset files
-            
-        Returns:
-            Tuple of (format_type, data_path) where format_type is 'legacy' or 'full_dataset'
-        """
-        # Check for full_dataset format first
-        full_dataset_dir = data_dir / "full_dataset"
-        if full_dataset_dir.exists() and full_dataset_dir.is_dir():
-            csv_files = list(full_dataset_dir.glob("*.csv"))
-            if csv_files:
-                self.logger.info(f" Detected full_dataset format at {full_dataset_dir}")
-                self.logger.info(f"Found {len(csv_files)} CSV files in full_dataset directory")
-                return "full_dataset", full_dataset_dir
-        
-        # Check for legacy format
-        train_csv = data_dir / "train.csv"
-        train_features_csv = data_dir / "train_features.csv"
-        
-        if train_csv.exists() and train_features_csv.exists():
-            self.logger.info(f" Detected legacy dataset format with files: {train_csv}, {train_features_csv}")
-            return "legacy", data_dir
-        
-        # No valid format found
-        error_msg = (
-            f"No valid dataset format found in {data_dir}. Expected either:\n"
-            f"1. 'full_dataset/' directory with CSV files, or\n"
-            f"2. 'train.csv' and 'train_features.csv' in {data_dir}"
-        )
-        self.logger.error(error_msg)
-        raise FileNotFoundError(error_msg)
-
-
-    def load_and_validate_data(self, data_dir: Path) -> pd.DataFrame:
-        """
-        Load and validate data according to the detected format with comprehensive checks
-        
-        Args:
-            data_dir: Directory containing dataset files
-            
-        Returns:
-            Validated pandas DataFrame with all required columns
-        """
-        format_type, data_path = self.validate_dataset_format(data_dir)
-        self.logger.info(f"Loading data in {format_type} format from {data_path}")
-        
-        try:
-            if format_type == "full_dataset":
-                # Load the first CSV file found in full_dataset directory
-                csv_files = sorted(data_path.glob("*.csv"), key=lambda x: x.stat().st_mtime, reverse=True)
-                data_file = csv_files[0]
-                self.logger.info(f"Loading full dataset from: {data_file}")
-                
-                # Read with explicit timestamp parsing
-                df = pd.read_csv(data_file, parse_dates=['timestamp'], infer_datetime_format=True)
-                
-                # Standardize column names
-                df.columns = [col.strip().lower() for col in df.columns]
-                
-                # Validate required columns
-                required_columns = ['building_id', 'timestamp', 'meter_reading', 'anomaly']
-                missing_columns = [col for col in required_columns if col not in df.columns]
-                
-                if missing_columns:
-                    raise ValueError(f"Missing required columns in full dataset: {missing_columns}")
-                
-                self.logger.info(f" Successfully loaded full dataset with {len(df)} records and {len(df['building_id'].unique())} buildings")
-                return self._validate_and_preprocess_data(df)
-            
-            else:  # legacy format
-                self.logger.info(f"Loading legacy dataset: {data_path}/train.csv and {data_path}/train_features.csv")
-                
-                train_df = pd.read_csv(data_path / "train.csv")
-                features_df = pd.read_csv(data_path / "train_features.csv")
-                
-                # Validate required columns in train.csv
-                train_required = ['building_id', 'timestamp', 'meter_reading', 'anomaly']
-                missing_train_cols = [col for col in train_required if col not in train_df.columns]
-                
-                if missing_train_cols:
-                    raise ValueError(f"Missing required columns in train.csv: {missing_train_cols}")
-                
-                # Validate required columns in features.csv
-                features_required = ['building_id', 'timestamp']
-                missing_features_cols = [col for col in features_required if col not in features_df.columns]
-                
-                if missing_features_cols:
-                    raise ValueError(f"Missing required columns in train_features.csv: {missing_features_cols}")
-                
-                # Merge datasets
-                merged_df = pd.merge(train_df, features_df, on=['building_id', 'timestamp'], how='inner')
-                
-                # Parse timestamps
-                merged_df['timestamp'] = pd.to_datetime(merged_df['timestamp'])
-                
-                # Sort by building_id and timestamp
-                merged_df = merged_df.sort_values(['building_id', 'timestamp']).reset_index(drop=True)
-                
-                self.logger.info(f" Successfully loaded legacy dataset with {len(merged_df)} records and {len(merged_df['building_id'].unique())} buildings")
-                return self._validate_and_preprocess_data(merged_df)
-                
-        except Exception as e:
-            self.logger.error(f"Error loading and validating data: {str(e)}", exc_info=True)
-            raise
-    
-
-    def _validate_and_preprocess_data(self, df: pd.DataFrame) -> pd.DataFrame:
-        """Comprehensive data validation and preprocessing"""
-        self.logger.info("Starting comprehensive data validation and preprocessing...")
-        
-        # 1. Basic structure validation
-        if df.empty:
-            raise ValueError("Dataset is empty after loading")
-        
-        # 2. Missing value checks for critical columns
-        critical_columns = ['building_id', 'timestamp', 'meter_reading', 'anomaly']
-        for col in critical_columns:
-            missing_count = df[col].isnull().sum()
-            if missing_count > 0:
-                self.logger.error(f"Critical column '{col}' has {missing_count} missing values")
-                raise ValueError(f"Critical column '{col}' has missing values")
-        
-        # 3. Data type validation
-        type_validations = {
-            'building_id': ['int64', 'int32'],
-            'meter_reading': ['float64', 'float32', 'int64', 'int32'],
-            'anomaly': ['int64', 'int32', 'bool']
-        }
-        
-        for col, valid_types in type_validations.items():
-            if col in df.columns and not any(pd.api.types.is_dtype_equal(df[col].dtype, t) for t in valid_types):
-                self.logger.error(f"Column '{col}' has invalid data type: {df[col].dtype}, expected one of {valid_types}")
-                raise ValueError(f"Column '{col}' has invalid data type")
-        
-        # 4. Timestamp validation
-        if not pd.api.types.is_datetime64_any_dtype(df['timestamp']):
-            self.logger.error("Timestamp column is not datetime type")
-            raise ValueError("Timestamp column must be datetime type")
-        
-        # 5. Anomaly value validation
-        invalid_anomalies = df[~df['anomaly'].isin([0, 1])]
-        if not invalid_anomalies.empty:
-            self.logger.error(f"Found {len(invalid_anomalies)} invalid anomaly values (must be 0 or 1)")
-            raise ValueError("Anomaly column must contain only 0 or 1 values")
-        
-        # 6. Meter reading validation
-        negative_readings = df[df['meter_reading'] < 0]
-        if not negative_readings.empty:
-            self.logger.warning(f"Found {len(negative_readings)} negative meter readings. Setting to zero.")
-            df.loc[df['meter_reading'] < 0, 'meter_reading'] = 0
-        
-        # 7. Log basic statistics
-        total_buildings = len(df['building_id'].unique())
-        total_records = len(df)
-        anomaly_ratio = df['anomaly'].mean()
-        
-        self.logger.info(f" Data validation passed. Dataset contains {total_records:,} records from {total_buildings} buildings")
-        self.logger.info(f" Global anomaly ratio: {anomaly_ratio:.4f}")
-        self.logger.info(f" Date range: {df['timestamp'].min()} to {df['timestamp'].max()}")
-        
-        return df
-
-
 
     def create_windowed_data(self, building_data: pd.DataFrame, window_size_hours: int, 
                        max_windows: Optional[int] = None) -> List[Dict]:

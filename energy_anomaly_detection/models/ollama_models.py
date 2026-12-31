@@ -13,7 +13,6 @@ from typing import Dict, List, Optional, Any
 import requests
 
 from .llm_interface import LLMInterface
-from ..schemas.response_schemas import AnomalyDetectionResponse
 from ..utils.token_speed import TokenSpeed
 
 

@@ -38,7 +38,6 @@ import yaml
 import logging
 from pathlib import Path
 from typing import Dict, List, Any, Optional, Tuple
-from collections import OrderedDict
 
 
 class PromptConfigLoader:
@@ -247,22 +246,6 @@ class PromptConfigLoader:
             raise ValueError(f"Experimental prompt is missing a template: {filename}")
         return prompt
     
-    def get_prompt_templates(
-        self,
-        technique: str,
-        variant: str = "default"
-    ) -> Tuple[str, str]:
-        """
-        Get just the system and user templates as strings.
-        
-        Returns:
-            Tuple of (system_template, user_template)
-        """
-        prompt = self.get_prompt(technique, variant)
-        system = prompt.get("system", prompt.get("role", ""))
-        user = prompt.get("user", prompt.get("template", ""))
-        return system, user
-    
     # PUBLIC API: Category Templates
     
     def get_category_template(self, category: str) -> str:
@@ -383,28 +366,6 @@ class PromptConfigLoader:
                 "context_description": ex.get("context_description", ""),
             }
         }
-    
-    def _find_closest_window_size(
-        self,
-        target: int,
-        examples: List[Dict]
-    ) -> str:
-        """Find the closest available window size."""
-        available = []
-        for group in examples:
-            ws = group.get("window_size", "")
-            if ws.startswith("window_") and ws.endswith("h"):
-                try:
-                    size = int(ws.replace("window_", "").replace("h", ""))
-                    available.append(size)
-                except ValueError:
-                    pass
-        
-        if not available:
-            return "window_48h"  # Default
-        
-        closest = min(available, key=lambda x: abs(x - target))
-        return f"window_{closest}h"
     
     def format_few_shot_examples(
         self,
@@ -615,32 +576,6 @@ Output: {{"building_{building}_status": {predictions}}}"""
     
     # PUBLIC API: Utilities
     
-    def get_recommended_settings(
-        self,
-        technique: str,
-        model_name: Optional[str] = None
-    ) -> Dict[str, Any]:
-        """
-        Get recommended experiment settings for a technique/model.
-        
-        Args:
-            technique: Prompt technique
-            model_name: Optional model name for specific recommendations
-            
-        Returns:
-            Dict with temperature, max_tokens, etc.
-        """
-        settings = self.experiment_settings.copy()
-        
-        # Technique-specific adjustments
-        if technique == "reasoning":
-            settings["temperature"] = 0.1
-            settings["top_p"] = 0.9
-        elif technique == "chain_of_thought":
-            settings["temperature"] = 0.3
-        
-        return settings
-    
     def list_available_prompts(self) -> Dict[str, List[str]]:
         """List all available prompts by technique."""
         available = {}
@@ -669,29 +604,3 @@ Output: {{"building_{building}_status": {predictions}}}"""
 # CONVENIENCE FUNCTIONS
 
 _loaders: Dict[Optional[Path], PromptConfigLoader] = {}
-
-
-def get_loader(config_dir: Optional[str] = None) -> PromptConfigLoader:
-    """Get a cached loader for bundled or explicitly selected prompt files."""
-    key = Path(config_dir).expanduser().resolve() if config_dir else None
-    if key not in _loaders:
-        _loaders[key] = PromptConfigLoader(config_dir=str(key) if key else None)
-    return _loaders[key]
-
-
-def load_prompt(
-    technique: str,
-    variant: str = "default",
-    config_dir: Optional[str] = None
-) -> Dict[str, Any]:
-    """Convenience function to load a single prompt."""
-    return get_loader(config_dir).get_prompt(technique, variant)
-
-
-def load_few_shot_examples(
-    window_size: int = 48,
-    num_examples: int = 3,
-    config_dir: Optional[str] = None
-) -> List[Dict[str, Any]]:
-    """Convenience function to load few-shot examples."""
-    return get_loader(config_dir).get_few_shot_examples(window_size, num_examples)

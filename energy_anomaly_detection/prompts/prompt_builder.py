@@ -49,7 +49,7 @@ import re
 import hashlib
 import logging
 from collections import OrderedDict
-from typing import Dict, List, Optional, Any, Tuple
+from typing import Dict, List, Optional, Any
 
 import pandas as pd
 
@@ -1159,50 +1159,6 @@ Engineered Features (GTE):
             return f"Time Period: {start_day} {start_time} to {end_day} {end_time} ({window_size} hourly readings)"
     
     @staticmethod
-    def format_meter_readings_with_time(
-        readings: List[float],
-        feature_data: Dict[str, Any],
-        precision: int = 2
-    ) -> str:
-        """
-        Format meter readings with time context header.
-        
-        Args:
-            readings: List of meter readings
-            feature_data: Dict with temporal features (start_weekday_name, start_hour, end_hour, etc.)
-            precision: Decimal precision for values
-            
-        Returns:
-            Formatted string with time context header and readings
-        """
-        # Get temporal context from feature_data
-        start_weekday = feature_data.get('start_weekday_name', 'Unknown')
-        end_weekday = feature_data.get('end_weekday_name', start_weekday)
-        start_hour = int(feature_data.get('start_hour', 0))
-        end_hour = int(feature_data.get('end_hour', 23))
-        start_date = feature_data.get('start_date', '')
-        
-        # Build time context header
-        window_size = len(readings)
-        if start_weekday == end_weekday:
-            time_header = f"{start_weekday} {start_date}, Hour {start_hour}:00 to Hour {end_hour}:00 ({window_size} readings)"
-        else:
-            time_header = f"{start_weekday} to {end_weekday}, Hour {start_hour}:00 to Hour {end_hour}:00 ({window_size} readings)"
-        
-        # Format readings
-        if window_size <= 50:
-            formatted = [f"{x:.{precision}f}" if isinstance(x, float) else str(x) for x in readings]
-            readings_str = f"[{', '.join(formatted)}]"
-        else:
-            first_part = readings[:10]
-            last_part = readings[-10:]
-            first_formatted = [f"{x:.{precision}f}" if isinstance(x, float) else str(x) for x in first_part]
-            last_formatted = [f"{x:.{precision}f}" if isinstance(x, float) else str(x) for x in last_part]
-            readings_str = f"[{', '.join(first_formatted)}, <...{window_size - 20} values omitted...>, {', '.join(last_formatted)}]"
-        
-        return f"Time Period: {time_header}\nReadings: {readings_str}"
-    
-    @staticmethod
     def format_indexed_readings(
         readings: List[float],
         feature_data: Dict[str, Any],
@@ -1800,49 +1756,4 @@ Engineered Features (GTE):
             return [t.get("name") for t in techniques]
         return ["base", "chain_of_thought", "reasoning"]
     
-    def get_feature_combinations(self) -> List[Dict[str, Any]]:
-        """Get all feature combinations for ablation study."""
-        if self._yaml_available:
-            return self.loader.feature_combinations
-        return [
-            {"id": "none", "categories": []},
-            {"id": "building", "categories": ["building_characteristics"]},
-            {"id": "temporal", "categories": ["temporal"]},
-            {"id": "environmental", "categories": ["environmental"]},
-            {"id": "engineered", "categories": ["engineered"]},
-            {"id": "all", "categories": ["building_characteristics", "temporal", "environmental", "engineered"]},
-        ]
-    
-    def clear_cache(self):
-        """Clear the prompt cache."""
-        self._prompt_cache.clear()
-    
-    def reload_config(self):
-        """Reload configuration from YAML files."""
-        if self.loader:
-            self.loader.reload()
-            self.category_templates = self.loader.get_all_category_templates()
-
-
 # CONVENIENCE FUNCTIONS
-
-def create_prompt_builder(config_dir: Optional[str] = None) -> PromptBuilder:
-    """Create a new PromptBuilder instance."""
-    return PromptBuilder(config_dir=config_dir)
-
-
-def build_simple_prompt(
-    building_id: int,
-    meter_readings: List[float],
-    window_size: int,
-    technique: str = "base"
-) -> str:
-    """Quick function to build a simple prompt without feature context."""
-    builder = PromptBuilder()
-    return builder.build_prompt(
-        building_id=building_id,
-        meter_readings=meter_readings,
-        selected_categories=[],
-        window_size=window_size,
-        prompt_technique=technique
-    )

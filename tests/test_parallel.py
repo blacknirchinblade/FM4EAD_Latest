@@ -76,6 +76,21 @@ def test_the_most_answers_that_fit_are_used_and_other_servers_end(servers):
     assert servers.started == [16, 8, 4, 6, 5] and servers.running == {5}
 
 
+@pytest.mark.parametrize("memory, answers, context", [(10 * 65536, 10, 65536), (2 * 65536, 4, 32768), (65536, 2, 32768), (20000, None, None)])
+def test_large_models_think_with_less_room_but_more_answers(servers, monkeypatch, memory, answers, context):
+    monkeypatch.setattr(parallel.RunServer, "holds", lambda server, model, size: server.answers * size <= memory)
+    fitted = parallel.fit_thinking("m", 65536)
+    assert (fitted and (fitted.answers, fitted.context)) == (answers and (answers, context))
+    assert servers.running == ({answers} if answers else set())
+
+
+def test_the_longer_context_stays_when_a_shorter_one_does_not_help(servers):
+    servers.fits = 3
+    fitted = parallel.fit_thinking("m", 65536)
+    assert (fitted.answers, fitted.context) == (3, 65536) and servers.running == {3}
+    assert parallel.fit_thinking("m", 65536, 2).answers == 2  # As many as wanted
+
+
 def test_a_number_is_the_most_to_use(servers):
     assert parallel.fit("m", 8192, 3).answers == 3 and servers.started == [3]
 
@@ -130,6 +145,7 @@ def test_tokens_are_chosen_on_the_gpu_only_when_asked(servers, monkeypatch):
     monkeypatch.setenv("LLAMA_ARG_BACKEND_SAMPLING", "1")
     assert parallel.RunServer("m", 6, 8192).environment["LLAMA_ARG_BACKEND_SAMPLING"] == "0"
     assert parallel.RunServer("m", 6, 8192, True).environment["LLAMA_ARG_BACKEND_SAMPLING"] == "1"
+    assert parallel.RunServer("m", 6, 8192).environment["LLAMA_ARG_CACHE_RAM"] == "0"  # No useless copies
 
 
 class Local(ollama_models.OllamaModel):
@@ -220,6 +236,17 @@ def test_auto_needs_ollama(local, tmp_path):
     assert result.returncode == 2 and "only with --provider ollama" in result.stderr
 
 
+@pytest.mark.parametrize("windows", ["1", "auto"])
+def test_the_last_answer_is_shown_with_one_or_several_windows(local, windows, monkeypatch):
+    runner, run, _ = local
+    seen = []
+    monkeypatch.setattr(runner.RunScreen, "answered", lambda screen, result=None: seen.append(result))
+    run(Local(), "--thinking", "off", "--parallel-windows", windows)
+    assert len(seen) == 6  # Hour 3 is the anomaly and the answer
+    assert all((r["flagged"], r["correct"], r["true"], r["hours"], r["failed"]) == (1, 1, 1, 24, False) for r in seen)
+    assert {r["building"] for r in seen} == {1, 2, 3}
+
+
 def test_ctrl_c_does_not_wait_for_the_other_windows(workspace, monkeypatch):  # noqa: F811
     runner, pause = workspace[0], threading.Event().wait  # time.sleep does nothing in this workspace
     started = []
@@ -229,7 +256,7 @@ def test_ctrl_c_does_not_wait_for_the_other_windows(workspace, monkeypatch):  # 
         pause(0 if args[1] == 0 else 1.5)
         return args[1], SimpleNamespace(success=True, was_skipped=False), False
 
-    def stop(_):
+    def stop(*_):
         raise KeyboardInterrupt
 
     monkeypatch.setattr(runner, "process_window_parallel", slow)

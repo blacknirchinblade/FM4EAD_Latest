@@ -29,7 +29,6 @@ from sklearn.metrics import (
     f1_score,
     precision_score,
     recall_score,
-    accuracy_score,
     matthews_corrcoef
 )
 import logging

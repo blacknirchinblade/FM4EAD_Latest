@@ -6,8 +6,7 @@ __affiliation__ = "Edge Intelligence Lab, IISc"
 
 
 import logging
-from pathlib import Path
-from typing import List, Dict, Union, Optional
+from typing import List, Dict, Union
 import pandas as pd
 
 

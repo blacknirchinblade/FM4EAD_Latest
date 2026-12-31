@@ -78,28 +78,6 @@ class AnomalyDetectionResponse(BaseModel):
                         pred.status = pred.status[:window_size]
         return self
 
-class ExperimentResult(BaseModel):
-    """Experiment result schema"""
-    config: Dict[str, Any] = Field(..., description="Experiment configuration")
-    ground_truth: List[int] = Field(..., description="Ground truth labels")
-    predictions: List[int] = Field(..., description="Predicted labels")
-    timestamps: List[datetime] = Field(..., description="Timestamps for each prediction")
-    response: AnomalyDetectionResponse = Field(..., description="Complete LLM response")
-    metrics: Dict[str, float] = Field(default_factory=dict, description="Evaluation metrics")
-    timestamp: datetime = Field(default_factory=datetime.now, description="Timestamp of result")
-
-class PromptResponse(BaseModel):
-    """Schema for validated prompt responses"""
-    building_id: int
-    status: List[int]
-    raw_response: str
-    
-    @validator('status')
-    def validate_status_length(cls, v, values, **kwargs):
-        # Validation will be done after parsing
-        return v
-
-
 def anomaly_indices_schema(expected_length: int, explanations: bool) -> dict:
     """Return the JSON schema of a sparse answer, so that Ollama allows only existing hours and valid JSON."""
     index = {"type": "integer", "minimum": 0, "maximum": expected_length - 1}
