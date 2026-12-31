@@ -17,7 +17,7 @@ from prompt_toolkit.input import create_pipe_input
 from prompt_toolkit.output import DummyOutput
 from rich.console import Console
 
-from energy_anomaly_detection import about, cleanup, cli, computer_check, gpus, menu, result_check
+from energy_anomaly_detection import about, cleanup, cli, computer_check, gpus, menu, palette, result_check
 from energy_anomaly_detection.evaluation.advanced_metrics import METRICS_VERSION
 from energy_anomaly_detection.models import model_names, ollama_version
 from energy_anomaly_detection.models.api_models import APIModel
@@ -521,7 +521,7 @@ def test_every_line_of_the_logo_has_the_same_width():
 
 
 @pytest.mark.skipif(not shutil.which("tmux"), reason="tmux is not installed")
-@pytest.mark.parametrize("rows, columns", [(50, 130), (26, 90)])
+@pytest.mark.parametrize("rows, columns", [(50, 130), (26, 90), (45, 170)])
 def test_going_back_leaves_only_one_first_page(rows, columns, tmp_path):
     """Use a real terminal, because the pages that were left behind are only there."""
     program = tmp_path / "program.py"
@@ -532,8 +532,8 @@ from energy_anomaly_detection import menu
 
 def section():
     with menu._without_answers():
-        while menu._select("Section", [Choice("Change", "change"), Choice("Back", "back")]) == "change":
-            menu._text("Value", "any", str)
+        while menu._select("Section", [Choice("Change", "change"), Choice("Back", "back")], page=True) == "change":
+            menu._text("Value", "any", str, page=True)
     menu.console.print("A message to read")
 
 menu.offer_ollama_update = lambda: None
@@ -564,6 +564,9 @@ menu.main_menu({"run": section})
         for _ in range(3):
             press("Enter", then="Section")
             assert "Status" not in screen()
+            row, line = next((row, line) for row, line in enumerate(screen().splitlines()) if "Section" in line)
+            assert line.index("Section") == (columns - menu.PAGE_WIDTH) // 2 + 1
+            assert 0 <= row - (rows - menu.PAGE_HEIGHT) // 2 <= 4  # Below the messages of earlier rounds
             press("Enter", then="Value")
             press("x", "Enter", then="Section")
             press("C-c", then="What would you like to do?")
@@ -615,3 +618,26 @@ def test_ollama_is_not_offered_during_an_experiment(project, monkeypatch):
     monkeypatch.setattr(ollama_version, "newer_version", lambda: pytest.fail("must not look it up"))
     menu.offer_ollama_update()
     assert not calls
+
+
+@pytest.mark.parametrize("width, widest, columns", [(170, 40, 49), (170, 145, 24), (80, 40, 4), (72, 40, 0), (60, 90, 0)])
+def test_menus_are_in_the_middle_and_lose_no_text(monkeypatch, width, widest, columns):
+    monkeypatch.setattr(menu, "console", Console(file=io.StringIO(), width=width))
+    assert menu._margin(widest) == columns
+
+
+def test_a_long_setting_does_not_move_the_page(monkeypatch):
+    monkeypatch.setattr(menu, "console", Console(file=io.StringIO(), width=110))
+    models, back = menu._explain([menu._Setting("Models", "gemma4:12b, " * 20, "models"), menu.Choice("Back", "back")], numbered=True)
+    assert menu._margin(models.widest) == (110 - menu.PAGE_WIDTH) // 2
+    text = "".join(part for _, part in models.title)
+    assert text.endswith("…") and menu._margin(models.widest) + 3 + len(text) < 110
+
+
+def test_messages_begin_where_the_menus_begin(monkeypatch):
+    console = palette.Console(file=io.StringIO(), width=170, indent=menu.console._indent)
+    monkeypatch.setattr(menu, "console", console)
+    console.print("[bold]Saved[/bold]")
+    console.print("as it is", soft_wrap=True)
+    first, second = console.file.getvalue().splitlines()
+    assert first.rstrip() == " " * 50 + "Saved" and second == "as it is"

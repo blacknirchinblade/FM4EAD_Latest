@@ -23,10 +23,13 @@ from typing import Any, Callable, Iterator
 
 import questionary
 import requests
+from prompt_toolkit.layout import VSplit, Window
 from prompt_toolkit.output import ColorDepth
 from questionary import Choice, Separator
 from questionary.prompts.common import InquirerControl
+from rich.align import Align
 from rich.console import Group
+from rich.padding import Padding
 from rich.panel import Panel
 from rich.table import Table
 from rich.text import Text
@@ -61,7 +64,8 @@ STYLE = questionary.Style([
     ("value", f"fg:{palette.VALUE} bold"), ("instruction", f"fg:{palette.QUIET}"), ("disabled", f"fg:{palette.QUIET} italic"),
     ("finished", f"fg:{palette.GOOD}"), ("stopped", f"fg:{palette.WARNING}"), ("running", f"fg:{palette.ACCENT}"), ("danger", f"fg:{palette.BAD}"),
 ])
-console = palette.Console()
+PAGE_WIDTH, PAGE_HEIGHT = 72, 14  # The usual size of a menu, which is shown in the middle of the screen
+console = palette.Console(indent=lambda: _margin() and _margin() + 1)  # Messages begin where the menus begin
 # Both libraries draw the same colours, or leave them out together
 COLOURS = {"color_depth": ColorDepth.TRUE_COLOR if console.color_system == "truecolor" else None}
 
@@ -88,6 +92,18 @@ class Settings:
 
 # Prompts. Each returns None when the user presses Ctrl+C, which means "go back".
 
+def _margin(widest: int = 0) -> int:
+    """Return the free columns left of a menu. The ``widest`` line is moved only as far as it still fits."""
+    return max(0, min((console.width - PAGE_WIDTH) // 2, console.width - widest - 1))
+
+
+def _place(content: Any) -> Any:
+    """Put a table in the middle and text above the menu. Panels fill the width."""
+    if isinstance(content, Table):
+        return Align.center(content)
+    return Padding(content, (0, 0, 0, _margin() and _margin() + 1)) if isinstance(content, Text) else content
+
+
 class _Setting(Choice):
     """A setting with its present value, which is shown in its own colour."""
 
@@ -113,15 +129,15 @@ def run_choice(run: SavedRun, **options: Any) -> Choice:
 class _Option(Choice):
     """A choice whose text is fitted to the terminal each time it is drawn, so resizing works."""
 
-    def __init__(self, choice: Choice, label: str, key: str | None, indent: int):
-        self._label, self._text, self._indent = label, choice.description, indent
+    def __init__(self, choice: Choice, label: str, key: str | None, indent: int, widest: int):
+        self._label, self._text, self._indent, self.widest = label, choice.description, indent, widest
         self._name_width = len(label) - len(choice.title) + choice.NAME_WIDTH if isinstance(choice, _Setting) else None
         self._marked = (len(label) - len(choice.title), choice.marked, f"class:{choice.mark}") if isinstance(choice, Marked) else None
         super().__init__(label, choice.value, disabled=choice.disabled, checked=choice.checked, shortcut_key=key)
 
     @property
     def title(self) -> Any:
-        room = max(20, console.width - self._indent - 1 - (len(f"-  ({self.disabled})") if self.disabled else 0))
+        room = max(20, console.width - _margin(self.widest) - self._indent - 1 - (len(f"-  ({self.disabled})") if self.disabled else 0))
         label = self._label if len(self._label) <= room else self._label[:room - 1] + "…"
         if self._marked:
             start, length, colour = self._marked
@@ -139,7 +155,8 @@ class _Option(Choice):
 
     @property
     def description(self) -> str | None:
-        return "\n   ".join(textwrap.wrap(self._text, max(20, console.width - 4))) if self._text else None
+        room = console.width - _margin(self.widest) - 4
+        return "\n   ".join(textwrap.wrap(self._text, max(20, min(room, 100)))) if self._text else None
 
     @description.setter
     def description(self, value: Any) -> None:
@@ -179,17 +196,20 @@ def _with_landing(content: Any, choices: int, gap: bool = False) -> Group:
 
 def _explain(choices: list, numbered: bool) -> list[Choice]:
     """Number the options. The explanation of the chosen one is shown below the list."""
-    shown: list[Choice] = []
-    number = 0
+    indent = 3 if numbered else 5
+    labels: list[tuple[str | None, str]] = []
     for choice in choices:
+        number = sum(key != "" for key, _ in labels) + 1
         if isinstance(choice, Separator):
-            shown.append(choice)
+            labels.append(("", ""))
             continue
-        number += 1
         key = str(number) if numbered and number <= 9 else None
-        label = f"{f'{key}.' if key else '  '} {choice.title}" if numbered else choice.title
-        shown.append(_Option(choice, label, key, 3 if numbered else 5))
-    return shown
+        labels.append((key, f"{f'{key}.' if key else '  '} {choice.title}" if numbered else choice.title))
+    # A long setting is cut at the edge, so that the page stays in the middle whatever is chosen
+    widest = max((indent + len(label) + (len(f"-  ({choice.disabled})") if getattr(choice, "disabled", None) else 0)
+                  for choice, (_, label) in zip(choices, labels) if not isinstance(choice, _Setting)), default=0)
+    return [choice if isinstance(choice, Separator) else _Option(choice, label, key, indent, widest)
+            for choice, (key, label) in zip(choices, labels)]
 
 
 _leave_answers = True  # Whether an answered question leaves a line with its answer
@@ -206,12 +226,26 @@ def _without_answers() -> Iterator[None]:
         _leave_answers = before
 
 
-def _ask(question: questionary.Question, above: Callable[[], Any] | None = None, keep: tuple = ()) -> Any:
-    """Ask with ``above`` shown over the question, and draw both again when the terminal is resized.
+def _ask(question: questionary.Question, above: Callable[[], Any] | None = None, keep: tuple = (), widest: int = 0,
+         lines: int = 0) -> Any:
+    """Ask in the middle with ``above`` shown over the question, and draw both again when the terminal is resized.
 
+    A page of its own gives its number of ``lines``, and is also moved down when the terminal has room for that.
     ``above`` disappears with the question, so that going back does not show it twice. It stays after an answer in ``keep``.
     """
     app = question.application
+    app.layout.container = VSplit([Window(width=lambda: _margin(widest)), app.layout.container])
+    content = above
+
+    def _page() -> Any:
+        parts = [_place(content())] if content else []
+        room = console.height - lines - _height(lambda: Group(*parts)) - 1
+        return Group(*[Text()] * min((console.height - PAGE_HEIGHT) // 2, room), *parts)
+
+    if lines:
+        above = _page
+    elif content:
+        above = lambda: _place(content())  # noqa: E731
     # tmux copies the screen into its history when all of it is erased at once, so erase the first line on its own.
     # Save the cursor, erase this line, go one down, erase the rest and return.
     app.output.erase_down = lambda: app.output.write_raw("\x1b7\x1b[K\x1b[B\r\x1b[J\x1b8")
@@ -249,37 +283,40 @@ def _ask(question: questionary.Question, above: Callable[[], Any] | None = None,
 
 def _fit(instruction: str, message: str) -> str:
     """Leave out the key help when it would wrap."""
-    return instruction if len(message) + len(instruction) + 4 <= console.width else " "
+    return instruction if len(message) + len(instruction) + 4 <= console.width - _margin() else " "
 
 
 def _show_answer(message: str, answer: str) -> None:
     if _leave_answers:
-        console.print(f" [bold]{message}[/bold] [cyan]{answer}[/cyan]", highlight=False)
+        console.print(f"{'' if _margin() else ' '}[bold]{message}[/bold] [cyan]{answer}[/cyan]", highlight=False)
 
 
 def _select(message: str, choices: list[Choice], default: Any = None, above: Callable[[], Any] | None = None,
-            keep: tuple = ()) -> Any:
+            keep: tuple = (), page: bool = False) -> Any:
+    shown = _explain(choices, numbered=True)
     answer = _ask(questionary.select(
-        message, choices=_explain(choices, numbered=True), default=default, style=STYLE, qmark="", pointer="❯", **COLOURS,
+        message, choices=shown, default=default, style=STYLE, qmark="", pointer="❯", **COLOURS,
         use_shortcuts=True, use_jk_keys=False, instruction=_fit("(↑↓ or number, Enter; Ctrl+C back)", message),
-        erase_when_done=True), above, keep)
+        erase_when_done=True), above, keep, shown[0].widest, len(shown) + 5 if page else 0)
     if answer is not None:
         _show_answer(message, next(" ".join(choice.title.split()) for choice in choices if choice.value is answer))
     return answer
 
 
 def _checkbox(message: str, choices: list[Choice], show: Callable[[Any], str] = str) -> list | None:
+    shown = _explain(choices, numbered=False)
     answer = _ask(questionary.checkbox(
-        message, choices=_explain(choices, numbered=False), style=STYLE, qmark="", pointer="❯", **COLOURS,
+        message, choices=shown, style=STYLE, qmark="", pointer="❯", **COLOURS,
         validate=lambda chosen: bool(chosen) or "Choose at least one with Space",
         instruction=_fit("(Space ticks, a all, Enter accepts; Ctrl+C back)", message),
-        erase_when_done=True))
+        erase_when_done=True), widest=shown[0].widest, lines=len(shown) + 5)
     if answer is not None:
         _show_answer(message, ", ".join(show(value) for value in answer if value != "type") or "typed below")
     return answer
 
 
-def _text(message: str, example: str, check: Callable[[str], Any], default: str = "") -> Any:
+def _text(message: str, example: str, check: Callable[[str], Any], default: str = "", page: bool = False,
+          above: Callable[[], Any] | None = None) -> Any:
     """Ask for typed input until ``check`` accepts it, and return what ``check`` returns."""
     def validate(value: str) -> bool | str:
         try:
@@ -289,7 +326,7 @@ def _text(message: str, example: str, check: Callable[[str], Any], default: str 
         return True
 
     value = _ask(questionary.text(message, default=default, instruction=f"({example}) ", validate=validate,
-                                  style=STYLE, qmark="", **COLOURS))
+                                  style=STYLE, qmark="", **COLOURS), above, lines=3 if page else 0)
     return None if value is None else check(value)
 
 
@@ -559,11 +596,11 @@ def correct_names(models: list[str]) -> list[str] | None:
             *(Choice(name, name, description="Installed." if name in installed else "Downloaded when the run starts.") for name in similar),
             Choice("Type it again", "type", description="Names are listed at ollama.com/library."),
             Choice("Leave it out", "skip", description="The other models are kept."),
-        ])
+        ], page=True)
         if answer is None:
             return None
         if answer == "type":
-            typed = _text(f"Correct name for {model}", "such as gemma4:12b", check_model_name, default=model)
+            typed = _text(f"Correct name for {model}", "such as gemma4:12b", check_model_name, default=model, page=True)
             if typed is None:
                 return None
             waiting.insert(0, typed)
@@ -595,8 +632,8 @@ def choose_models(current: list[str]) -> list[str] | None:
     chosen = _checkbox("Models to run", choices)
     if chosen and "type" in chosen:
         chosen.remove("type")
-        console.print(Panel(MODEL_EXAMPLES, title="[bold]How to type models[/bold]", title_align="left", border_style="cyan"))
-        typed = _text("Model names", "Enter accepts; empty to skip", check_model_names)
+        typed = _text("Model names", "Enter accepts; empty to skip", check_model_names, page=True, above=lambda: Panel(
+            MODEL_EXAMPLES, title="[bold]How to type models[/bold]", title_align="left", border_style="cyan"))
         if typed is None:
             return None
         typed = correct_names(typed)
@@ -616,7 +653,7 @@ def choose_windows(current: list[int]) -> list[int] | None:
     if chosen and "type" in chosen:
         chosen.remove("type")
         typed = _text("Window sizes in hours", "for example 36, or 36, 120; empty to skip",
-                      lambda value: check_window_sizes(value) if value.strip() else [])
+                      lambda value: check_window_sizes(value) if value.strip() else [], page=True)
         if typed is None:
             return None
         chosen = sorted({*chosen, *typed})
@@ -625,7 +662,8 @@ def choose_windows(current: list[int]) -> list[int] | None:
 
 def choose_email(current: str) -> str | None:
     """Ask for an optional address, and for a sending account the first time."""
-    address = _text("Email address", "for example you@example.com; leave empty for no emails", check_optional_email, current)
+    address = _text("Email address", "for example you@example.com; leave empty for no emails", check_optional_email, current,
+                    page=True)
     if address and "SMTP_HOST" not in notify.read_settings() and not set_up_sender(address):
         console.print("Without a sending account no email can be sent, so alerts stay off.")
         return ""
@@ -638,18 +676,18 @@ def choose_buildings(settings: Settings, known: list[int] | None) -> None:
         Choice(f"All{f' {total}' if total else ''} buildings", "all", description="The full experiment."),
         Choice("The first few", "first", description="Good for a trial. You type how many."),
         Choice("Chosen IDs", "ids", description="You type building IDs, such as 1, 18."),
-    ])
+    ], page=True)
     if kind == "all":
         settings.max_buildings, settings.buildings = None, []
     elif kind == "first":
         number = _text("How many buildings?", f"1 to {total}" if total else "for example 2",
-                       lambda value: check_building_count(value, total), str(settings.max_buildings or 2))
+                       lambda value: check_building_count(value, total), str(settings.max_buildings or 2), page=True)
         if number:
             settings.max_buildings, settings.buildings = number, []
     elif kind == "ids":
         some = f"for example {', '.join(map(str, known[:3]))}" if known else "for example 1, 18"
         ids = _text("Building IDs", some, lambda value: check_building_ids(value, set(known) if known else None),
-                    ", ".join(map(str, settings.buildings)))
+                    ", ".join(map(str, settings.buildings)), page=True)
         if ids:
             settings.max_buildings, settings.buildings = None, ids
 
@@ -660,11 +698,11 @@ def choose_normal_windows(current: str) -> str | None:
         Choice("A number or percentage per building", "sample",
                description="Measures false alarms on a fixed random sample. You type 10 or 10%."),
         Choice("All", "all", description="Measures every normal window. About ten times more model calls."),
-    ])
+    ], page=True)
     if kind != "sample":
         return kind
     return _text("How many per building?", "10 for ten windows, 10% for a tenth", check_normal_windows,
-                 current if current not in ("off", "all") else "10")
+                 current if current not in ("off", "all") else "10", page=True)
 
 
 def edit_setting(settings: Settings, name: str, known: list[int] | None) -> None:
@@ -675,7 +713,7 @@ def edit_setting(settings: Settings, name: str, known: list[int] | None) -> None
         settings.windows = choose_windows(settings.windows) or settings.windows
     elif name == "thinking":
         choices = [Choice(mode.capitalize(), mode, description=text) for mode, text in THINKING.items()]
-        settings.thinking = _select("Thinking mode", choices, settings.thinking) or settings.thinking
+        settings.thinking = _select("Thinking mode", choices, settings.thinking, page=True) or settings.thinking
     elif name == "buildings":
         choose_buildings(settings, known)
     elif name == "normal":
@@ -686,7 +724,7 @@ def edit_setting(settings: Settings, name: str, known: list[int] | None) -> None
         chosen = gpus.choose_gpus(settings.gpus)
         settings.gpus = settings.gpus if chosen is None else chosen
     elif name == "folder":
-        folder = _text("Results folder", "inside the project, or a full path", check_folder, settings.output_root)
+        folder = _text("Results folder", "inside the project, or a full path", check_folder, settings.output_root, page=True)
         settings.output_root = folder or settings.output_root
     elif name == "email":
         address = choose_email(settings.email)
@@ -771,7 +809,7 @@ def confirm_run(settings: Settings, counts: dict | None, known: list[int] | None
                               description="A short check of every model and window size. Its results are kept for the full run."))
     choices += [Choice("Show the commands", "commands", description="To copy them, or to run without this menu."),
                 Choice("Change settings", "change")]
-    answer = _select("Start?", choices, above=lambda: Group(*notes), keep=("start", "trial", "commands"))
+    answer = _select("Start?", choices, above=lambda: Group(notes[0], *(_place(Text.from_markup(note)) for note in notes[1:])), keep=("start", "trial", "commands"))
     while answer == "commands":
         for env, command in build_runs(settings):
             console.print(show_command(env, command), highlight=False, markup=False, soft_wrap=True)
@@ -870,7 +908,7 @@ def run_experiment(settings: Settings | None = None) -> int:
             focus = _select("Set up the experiment", [
                 _Setting("Start", calls, "start", disabled=None if counts else "dataset missing",
                          description="Shows a summary first. Nothing runs until you confirm."),
-                _Setting("Models", ", ".join(settings.models), "models",
+                _Setting("Models", (f"{len(settings.models)} models: " if len(settings.models) > 3 else "") + ", ".join(settings.models), "models",
                          description="Tick models or type a name. Missing ones are downloaded."),
                 _Setting("Window sizes", f"{', '.join(map(str, settings.windows))} hours", "windows",
                          description="How many hours the model sees at once. Tick sizes or type your own, such as 6 or 96."),
@@ -887,7 +925,7 @@ def run_experiment(settings: Settings | None = None) -> int:
                 _Setting("Email alert", settings.email or "off", "email",
                          description="Optional. Type an address to hear when a model finishes or a run fails."),
                 Choice("Back", "back"),
-            ], focus if counts or focus != "start" else "models")
+            ], focus if counts or focus != "start" else "models", page=True)
         if focus in (None, "back"):
             return 0
         if focus == "start" and several and settings.gpus is None:
@@ -1061,7 +1099,7 @@ def offer_ollama_update() -> None:
         Choice("Yes, update it", "yes", description=f"Needs your sudo password. Models stay installed.{note}"),
         Choice("Not now", "later", description="Asks again when the menu opens next time."),
         Choice("Skip this version", "skip", description="Asks again only for a newer one."),
-    ], "later" if in_use else "yes")
+    ], "later" if in_use else "yes", page=True)
     if answer == "yes":
         _run(["bash", str(ollama_version.SETUP), "--update-ollama"])
     elif answer == "skip":
@@ -1237,7 +1275,7 @@ def resume_run() -> int:
                                         "" if choice.disabled == "running now" else f"  {choice.disabled}"))
         console.print("None of these can be continued now.", highlight=False)
         return 0
-    run = _select("Continue which run?", [*choices, Choice("Back", "back")])
+    run = _select("Continue which run?", [*choices, Choice("Back", "back")], page=True)
     if run == "redo":
         return redo_failed()
     if run != "last" and not isinstance(run, SavedRun):
@@ -1308,7 +1346,7 @@ def add_model() -> int:
                  f"normal windows {settings.normal_windows}")
         choices.append(Choice(title, (settings, models),
                               description=f"{settings.output_root}: {', '.join(sorted(models))}"))
-    chosen = _select("Add models to which experiment?", [*choices, Choice("Back", "back")])
+    chosen = _select("Add models to which experiment?", [*choices, Choice("Back", "back")], page=True)
     if not isinstance(chosen, tuple):
         return 0
     settings, done = chosen
@@ -1439,7 +1477,7 @@ def setup_computer() -> int:
         Choice("Install what is missing", "", description="Skips what is installed and asks before each install."),
         Choice("Update everything", "--update", description="Updates uv, Ollama and installed models. May take long."),
         Choice("Back", "back"),
-    ])
+    ], page=True)
     if action in (None, "back"):
         return 0
     if action == "cpu":
@@ -1511,7 +1549,7 @@ def set_up_sender(address: str) -> bool:
     else:
         return False
     user = _text("Sending account", "press Enter to use the same address, or change it", check_email, address)
-    password = user and questionary.password("Password (hidden while you type or paste)", style=STYLE, qmark="").ask(kbi_msg="")
+    password = user and _ask(questionary.password("Password (hidden while you type or paste)", style=STYLE, qmark="", **COLOURS))
     if not password:
         return False
     if provider == "gmail":
@@ -1549,7 +1587,7 @@ def alerts() -> int:
         Choice("Change the sending account", "sender", disabled=None if settings.email else "no address yet"),
         Choice("Remove address and account", "remove", description="Also deletes the saved mail password."),
         Choice("Back", "back"),
-    ])
+    ], page=True)
     if choice == "address":
         address = choose_email(settings.email)
         settings.email = settings.email if address is None else address
@@ -1558,7 +1596,7 @@ def alerts() -> int:
     elif choice == "hours":
         chosen = _select("How often, while something runs?", [
             *(Choice(f"Every {number} hours", str(number)) for number in (3, 6, 12, 24)), Choice("Never", "0")],
-            f"{hours:g}" if hours in (0, 3, 6, 12, 24) else None)
+            f"{hours:g}" if hours in (0, 3, 6, 12, 24) else None, page=True)
         if chosen is not None:
             save_alert_settings({"ALERT_HOURS": chosen})
             console.print("Status email: " + (f"every {chosen} hours" if chosen != "0" else "off") + ". It applies to the next window size or run.")
@@ -1578,7 +1616,7 @@ def other_tools() -> int:
     import sys
 
     key = _select("Other tools", [
-        *(Choice(f"{name:<22} {text}", name) for name, text in DESCRIPTIONS.items()), Choice("Back", "back")])
+        *(Choice(f"{name:<22} {text}", name) for name, text in DESCRIPTIONS.items()), Choice("Back", "back")], page=True)
     if key in (None, "back"):
         return 0
 
@@ -1588,7 +1626,7 @@ def other_tools() -> int:
         except ValueError as error:
             raise ValueError(f"Could not read the options: {error}") from error
 
-    options = _text("Options", "Enter for none, --help to list them", check_options)
+    options = _text("Options", "Enter for none, --help to list them", check_options, page=True)
     if options is None:
         return 0
     script = [str(COMMANDS[key])] if key in COMMANDS else ["-m", "pytest"]

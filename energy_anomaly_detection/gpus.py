@@ -97,7 +97,7 @@ def choose_gpus(current: list[int] | None) -> list[int] | None:
         Choice("Choose the GPUs", "some", description="For example when someone else uses one of them."),
         Choice("One model after another", "one",
                description="Ollama places each model itself. Models too large for one GPU can use several."),
-    ], default)
+    ], default, page=True)
     if answer != "some":
         return {"all": everything, "one": [], None: None}[answer]
     return menu._checkbox("GPUs to use", [

@@ -12,6 +12,7 @@ from typing import Iterator
 import rich.console
 from rich.console import Group, RenderableType
 from rich.live import Live
+from rich.padding import Padding
 from rich.progress_bar import ProgressBar
 from rich.table import Table
 from rich.text import Text
@@ -70,5 +71,7 @@ class Busy:
 def working(text: str, console: rich.console.Console | None = None) -> Iterator[Busy]:
     """Show moving dots until the block ends. Without a terminal, such as in a log file, nothing is drawn."""
     busy = Busy(text)
-    with Live(busy, console=console or palette.Console(), refresh_per_second=10, transient=True):
+    console = console or palette.Console()
+    shown = Padding(busy, (0, 0, 0, getattr(console, "indent", 0)))  # Below the messages of the menu
+    with Live(shown, console=console, refresh_per_second=10, transient=True):
         yield busy

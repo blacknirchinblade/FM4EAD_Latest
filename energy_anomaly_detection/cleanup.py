@@ -306,7 +306,7 @@ def main() -> int:
             Choice("Delete results", "delete", description="Tick old or partial runs. Shows their size and asks before deleting."),
             Choice("Close the terminal session", "close", description="Ends tmux and everything in it. Asks first."),
             Choice("Back", "back"),
-        ])
+        ], page=True)
         if choice in (None, "back"):
             return 0
         actions[choice]()
