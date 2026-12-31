@@ -99,6 +99,7 @@ from energy_anomaly_detection import about, palette
 from energy_anomaly_detection.utils import cpu_guard, notify
 from energy_anomaly_detection.utils.busy import working
 from energy_anomaly_detection.utils.run_screen import RunScreen
+from energy_anomaly_detection.utils.safe_files import is_damaged, save_json, write_to_disk
 from energy_anomaly_detection.utils.time_left import TimeLeft, anomalous_windows, normal_sample_size
 from energy_anomaly_detection.evaluation import recalculate
 from energy_anomaly_detection.evaluation.advanced_metrics import (
@@ -455,10 +456,10 @@ class BuildingSpecificLogger:
     def log_building_summary(self, building_log: BuildingLog):
         """Save building summary as JSON - FULL PRECISION"""
         # Resume treats this file as proof of completion, so it must never be partial.
-        temporary_path = self.building_log_path.with_suffix('.json.tmp')
-        with open(temporary_path, 'w') as f:
-            json.dump(building_log.to_dict(), f, indent=2, default=str)
-        os.replace(temporary_path, self.building_log_path)
+        for path in self.building_dir.iterdir():
+            if path.is_file():
+                write_to_disk(path)
+        save_json(self.building_log_path, building_log.to_dict())
     
     def export_predictions_csv(self) -> Path:
         """Write one row for every hour, with everything needed to calculate any other metric later"""
@@ -1938,8 +1939,7 @@ def export_experiment_summary_json(building_results: List[BuildingLog], output_p
             'per_building_results': [b.to_dict() for b in building_results]
         }
         
-        with open(json_path, 'w') as f:
-            json.dump(summary, f, indent=2, default=str)
+        save_json(json_path, summary)
     
     return json_path
 
@@ -1996,6 +1996,15 @@ def set_aside_unfinished_building(experiment_dir: Path, building_id: int) -> Non
         interrupted_dir.mkdir(exist_ok=True)
         stamp = datetime.now().strftime('%Y%m%d_%H%M%S_%f')
         building_dir.rename(interrupted_dir / f"building_{building_id}_{stamp}")
+
+
+def set_aside_damaged_buildings(experiment_dir: Path) -> List[int]:
+    """Set aside finished buildings that lost files when the computer crashed, so that they run again."""
+    finished = [path.parent for path in experiment_dir.glob('building_*/building_summary.json')]
+    damaged = sorted(int(path.name.removeprefix('building_')) for path in finished if is_damaged(path))
+    for building_id in damaged:
+        set_aside_unfinished_building(experiment_dir, building_id)
+    return damaged
 
 
 def load_saved_answers(building_dir: Path) -> Tuple[Dict[int, Dict[str, Any]], List[int]]:
@@ -2405,6 +2414,9 @@ def main():
     run_lock.truncate(0)
     run_lock.write(str(os.getpid()))
     run_lock.flush()
+    if resumed_config and (damaged := set_aside_damaged_buildings(experiment_dir)):
+        console.print(f"[yellow]Damaged when the computer crashed, so they run again: buildings {', '.join(map(str, damaged))}.[/yellow] "
+                      "Their files are kept in the folder interrupted.")
     if resumed_config and resumed_config['metrics_version'] in recalculate.UPDATABLE:
         with working("Updating the scores of the finished buildings", console):
             recalculate.update_experiment(experiment_dir)
@@ -2457,8 +2469,7 @@ def main():
     # The code that made each part of the results
     config['code_versions'] = list(dict.fromkeys([*(resumed_config or {}).get('code_versions', []), about.version()]))
     if not resumed_config:
-        with open(config_path, 'w') as f:
-            json.dump(config, f, indent=2)
+        save_json(config_path, config)
     
     # Load data
     data_path = project_root / args.data_path
@@ -2499,8 +2510,7 @@ def main():
     config['leftover_window'] = leftover
 
     # Resave config with updated temporal metadata
-    with open(config_path, 'w') as f:
-        json.dump(config, f, indent=2)
+    save_json(config_path, config)
     
     # Display temporal filter info
     filter_info = temporal_metadata['filter_type']
@@ -2531,8 +2541,7 @@ def main():
     # Saved so that an unfinished run can show its progress and be continued
     config['buildings'] = args.buildings
     config['buildings_selected'] = total_buildings
-    with open(config_path, 'w') as f:
-        json.dump(config, f, indent=2)
+    save_json(config_path, config)
     console.print(f"[green]✓[/green] Loaded {len(df):,} readings; buildings selected: {total_buildings}")
     logger.info(f"Processing {total_buildings} buildings")
     
@@ -2577,8 +2586,7 @@ def main():
         (rounds[-1] if redo else config).update(parallel_windows_used=args.parallel_windows, answer_context=context,
                                                      tokens_chosen_on_gpu=bool(fitted and fitted.server.choose_on_gpu))
         if not redo:  # A redo is saved with its first finished building
-            with open(config_path, 'w') as f:
-                json.dump(config, f, indent=2)
+            save_json(config_path, config)
     
     # Process all buildings
     # Results already in the folder stay in the summaries, whatever is selected now
@@ -2722,8 +2730,7 @@ def main():
                 else:  # No better, so the saved building stays
                     set_aside_unfinished_building(work_dir, building_id)
                     building_log = old
-                with open(config_path, 'w') as f:
-                    json.dump(config, f, indent=2)
+                save_json(config_path, config)
                 # The finished experiment already has a summary, which must not keep the old scores
                 export_experiment_summary_json(building_results, experiment_dir, config, start_time)
             else:
