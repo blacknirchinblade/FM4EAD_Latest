@@ -76,6 +76,21 @@ def test_the_most_answers_that_fit_are_used_and_other_servers_end(servers):
     assert servers.started == [16, 8, 4, 6, 5] and servers.running == {5}
 
 
+@pytest.mark.parametrize("memory, answers, context", [(10 * 65536, 10, 65536), (2 * 65536, 4, 32768), (65536, 2, 32768), (20000, None, None)])
+def test_large_models_think_with_less_room_but_more_answers(servers, monkeypatch, memory, answers, context):
+    monkeypatch.setattr(parallel.RunServer, "holds", lambda server, model, size: server.answers * size <= memory)
+    fitted = parallel.fit_thinking("m", 65536)
+    assert (fitted and (fitted.answers, fitted.context)) == (answers and (answers, context))
+    assert servers.running == ({answers} if answers else set())
+
+
+def test_the_longer_context_stays_when_a_shorter_one_does_not_help(servers):
+    servers.fits = 3
+    fitted = parallel.fit_thinking("m", 65536)
+    assert (fitted.answers, fitted.context) == (3, 65536) and servers.running == {3}
+    assert parallel.fit_thinking("m", 65536, 2).answers == 2  # As many as wanted
+
+
 def test_a_number_is_the_most_to_use(servers):
     assert parallel.fit("m", 8192, 3).answers == 3 and servers.started == [3]
 

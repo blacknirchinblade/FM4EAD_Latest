@@ -26,6 +26,8 @@ from energy_anomaly_detection.gpus import Gpu, GpuServer, _model_folder
 
 MOST = 16  # On an RTX 5090, llama3.1:8b wrote 1.5 times as fast with 16 as with 8
 THINKING_CONTEXT = 65536  # For each answer at first; an answer that needs more is asked again alone with the largest one
+SHORTER_CONTEXT = 32768  # For large models: none of 402 thinking answers needed more
+FEW = 8  # With fewer answers at once, a shorter context is tried
 STEP = 8192
 CHOOSE_ON_GPU = "LLAMA_ARG_BACKEND_SAMPLING"  # Read by the llama-server that Ollama starts; others ignore it
 NOT_ON_GPU = 4  # Exit code of a run whose model does not fit; trying again would end the same way
@@ -162,6 +164,21 @@ def fit(model: str, context: int, most: int = MOST, least: int = 2, choose_on_gp
         if too_many <= least:
             return None
         answers = max((fits + too_many) // 2, least)
+
+
+def fit_thinking(model: str, context: int, most: int = MOST, choose_on_gpu: bool = True) -> Fit | None:
+    """Like ``fit``, but with a shorter context when a large model leaves room for only a few answers."""
+    fitted = fit(model, context, most, choose_on_gpu=choose_on_gpu)
+    if context <= SHORTER_CONTEXT or fitted and fitted.answers >= min(FEW, most):
+        return fitted
+    if fitted:
+        fitted.server.stop()
+    shorter = fit(model, SHORTER_CONTEXT, most, choose_on_gpu=choose_on_gpu)
+    if not fitted or shorter and shorter.answers > fitted.answers:
+        return shorter
+    if shorter:
+        shorter.server.stop()
+    return fit(model, context, fitted.answers, choose_on_gpu=choose_on_gpu)
 
 
 def fit_alone(model: str, context: int, smallest: int, choose_on_gpu: bool = False) -> Fit | None:

@@ -2298,15 +2298,15 @@ def fit_parallel(args: argparse.Namespace, model: OllamaModel, window_size: int,
     with working("Finding how many windows fit on the GPU at the same time", console):
         supported = model_context(args.model, model.base_url)
         if args.thinking != 'off':
-            context = min(supported, parallel.THINKING_CONTEXT)
+            fitted = parallel.fit_thinking(args.model, min(supported, parallel.THINKING_CONTEXT), most)
         else:
             context = context_without_thinking(args, model, window_size, supported)
-        fitted = parallel.fit(args.model, context, most, choose_on_gpu=args.thinking != 'off')
+            fitted = parallel.fit(args.model, context, most)
     if not fitted:
         console.print("[yellow]Several answers at a time do not fit on the GPU, so one is tried.[/yellow]")
         return None
-    use_run_server(fitted, model, more_room_later=context < supported)
-    console.print(f"[green]✓[/green] {fitted.answers} windows at the same time, each with a context of {context:,} tokens")
+    use_run_server(fitted, model, more_room_later=fitted.context < supported)
+    console.print(f"[green]✓[/green] {fitted.answers} windows at the same time, each with a context of {fitted.context:,} tokens")
     return fitted
 
 
