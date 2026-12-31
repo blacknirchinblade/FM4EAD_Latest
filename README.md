@@ -124,8 +124,8 @@ results and appear in the dashboard, tables and scores.
 ### Permission denied for Ollama's models
 
 Each run starts its own Ollama, which reads the models that the Ollama service downloaded.
-On some computers other users may not read that folder. The menu notices this before a run
-and offers to allow it. By hand:
+On some computers other users may not read that folder. `./start.sh setup` and the menu notice
+this and allow it by themselves; sudo may ask for your password. By hand:
 
 ```bash
 sudo chmod o+x /usr/share/ollama /usr/share/ollama/.ollama

@@ -4,6 +4,7 @@ __author__ = "Ganesh"
 __affiliation__ = "Edge Intelligence Lab, IISc"
 
 import fcntl
+import os
 import shutil
 import subprocess
 from pathlib import Path
@@ -31,7 +32,7 @@ def computer(tmp_path):
         calls.unlink(missing_ok=True)
         result = subprocess.run(
             ["bash", str(project / "scripts" / "setup.sh"), *arguments], stdin=subprocess.DEVNULL,
-            env={"PATH": f"{tools}:/usr/bin:/bin", "HOME": str(tmp_path)}, capture_output=True, text=True, timeout=60)
+            env={"PATH": f"{tools}:/usr/bin:/bin", "HOME": str(tmp_path), "ENERGY_OLLAMA_HOME": str(tmp_path / "ollama")}, capture_output=True, text=True, timeout=60)
         return result, calls.read_text() if calls.exists() else ""
 
     for name in ("zstd", "nvidia-smi", "sudo"):
@@ -145,3 +146,24 @@ def test_ollama_is_not_updated_during_an_experiment_or_without_a_password(comput
     result, _ = run("--update-ollama")
     assert result.returncode == 1 and "needs your password" in result.stderr
     assert not (project / "updated").exists()
+
+
+def test_locked_models_are_opened_once_without_a_question(computer, tmp_path):
+    project, tool, run = computer
+    install_everything(project, tool)
+    home = tmp_path / "ollama"
+    (home / ".ollama/models/blobs").mkdir(parents=True)
+    result, calls = run()
+    assert result.returncode == 0 and "sudo" not in calls  # Readable already
+    home.chmod(0o600)
+    if os.access(home, os.X_OK):
+        pytest.skip("The administrator can read everything")
+    result, calls = run("--check")
+    assert result.returncode == 1 and "permission to read the models" in result.stderr and "sudo" not in calls
+    result, _ = run()  # This sudo does nothing
+    assert result.returncode == 1 and "still cannot be read" in result.stderr
+    tool("sudo", f'chmod u+x "{home}"; "$@"')  # The owner here is this user, so the permission of the owner counts
+    result, calls = run()
+    assert result.returncode == 0 and "can be read" in result.stdout and calls.count("sudo") == 1
+    assert home.stat().st_mode & 0o007 == 1 and (home / ".ollama/models/blobs").stat().st_mode & 0o007 == 5
+    assert "sudo" not in run()[1]

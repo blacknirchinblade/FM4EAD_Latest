@@ -178,19 +178,19 @@ def test_the_commands_open_the_folder_for_others(service):
     assert modes == [1, 1, 5, 5]
 
 
-@pytest.mark.parametrize("pressed, works, starts", [
-    (ENTER, True, True), (ENTER, False, False), (DOWN + ENTER, False, True), (DOWN * 2 + ENTER, False, False),
-])
-def test_the_menu_offers_to_open_the_folder(project, keys, service, monkeypatch, pressed, works, starts):  # noqa: F811
+@pytest.mark.parametrize("works, pressed, starts", [(True, "", True), (False, ENTER, False), (False, DOWN + ENTER, True)])
+def test_the_menu_opens_the_folder_by_itself(project, keys, service, monkeypatch, works, pressed, starts):  # noqa: F811
     locked, ran = [True], []
 
     def run(command, check):
         ran.append(command)
-        locked[0] = not works
-        return SimpleNamespace(returncode=0 if works else 1)
+        if not works:
+            raise subprocess.CalledProcessError(1, command)
+        locked[0] = len(ran) < 2
 
     monkeypatch.setattr(gpus, "locked_folder", lambda models: service if locked[0] else None)
     monkeypatch.setattr(computer_check.subprocess, "run", run)
     keys(pressed)
     assert computer_check.models_are_readable() == starts
-    assert all(command[:2] == ["sudo", "chmod"] for command in ran) and bool(ran) == (pressed == ENTER)
+    assert len(ran) == (2 if works else 1) and all(command[:2] == ["sudo", "chmod"] for command in ran)
+    assert not works or computer_check.models_are_readable() and len(ran) == 2  # Only once

@@ -9,7 +9,6 @@ import os
 import subprocess
 
 from questionary import Choice
-from rich.panel import Panel
 
 from energy_anomaly_detection import menu
 from energy_anomaly_detection.menu import console
@@ -83,27 +82,29 @@ def _set_ollama(cpus: str) -> None:
 
 
 def models_are_readable() -> bool:
-    """Offer to open the model folder of the Ollama service, because each run starts its own Ollama. Returns whether to start."""
+    """Let this user read the models of the Ollama service, because each run starts its own Ollama. Returns whether to start."""
     from energy_anomaly_detection import gpus
 
-    if not gpus.locked_folder(list(menu.installed_models() or {})):
+    def locked() -> bool:
+        return bool(gpus.locked_folder(list(menu.installed_models() or {})))
+
+    if not locked():
         return True
     commands = gpus.unlock_commands()
-    answer = menu._select("Your user cannot read the models of Ollama. Allow it?", [
-        Choice("Yes, allow reading", "yes", description="Needs your sudo password once. Users can read the models, not change them."),
-        Choice("Start anyway", "start", description="Only when your models are in another folder."),
-        Choice("Back", "back"),
-    ], page=True, above=lambda: Panel("Each run starts its own Ollama, which needs these files. This will run:\n\n  " + "\n  ".join(commands),
-                                      border_style="yellow", padding=(0, 1)))
-    if answer != "yes":
-        return answer == "start"
-    if all(subprocess.run(command.split(), check=False).returncode == 0 for command in commands) \
-            and not gpus.locked_folder(list(menu.installed_models() or {})):
+    console.print("Your user cannot read the models of Ollama yet. This allows it once; sudo may ask for your password.\n  "
+                  + "\n  ".join(commands), highlight=False, soft_wrap=True)
+    try:
+        for command in commands:
+            subprocess.run(command.split(), check=True)
+    except (OSError, subprocess.CalledProcessError, KeyboardInterrupt):
+        pass  # Such as a wrong password; looked at below
+    if not locked():
         console.print("[green]✓[/green] The models can be read now.")
         return True
-    console.print("[red]✗ The models still cannot be read.[/red] Ask the administrator of this computer to run:\n  " + "\n  ".join(commands),
-                  highlight=False, soft_wrap=True)
-    return False
+    return menu._select("The models still cannot be read", [
+        Choice("Back", False, description="Ask the administrator of this computer to run the commands above."),
+        Choice("Start anyway", True, description="Only when your models are in another folder."),
+    ]) or False
 
 
 def before_start() -> bool:

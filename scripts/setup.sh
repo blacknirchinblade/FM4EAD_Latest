@@ -202,6 +202,36 @@ setup_python() {
     ui_ok "The environment matches uv.lock"
 }
 
+SERVICE_HOME=${ENERGY_OLLAMA_HOME:-/usr/share/ollama}  # Of the Ollama service; tests use another folder
+
+# Each run starts its own Ollama as this user, which must be able to read the models of the service
+models_are_locked() {
+    local folder
+    for folder in "$SERVICE_HOME" "$SERVICE_HOME/.ollama"; do
+        [[ -e "$folder" ]] || return 1
+        [[ -x "$folder" ]] || return 0
+    done
+    for folder in "$SERVICE_HOME/.ollama/models" "$SERVICE_HOME/.ollama/models/blobs"; do
+        [[ -e "$folder" ]] || return 1
+        [[ -r "$folder" && -x "$folder" ]] || return 0
+    done
+    return 1
+}
+
+unlock_models() {
+    models_are_locked || return 0
+    if $CHECK; then
+        ui_fail "Your user cannot read the models of Ollama"
+        MISSING+=("permission to read the models")
+        return
+    fi
+    ui_note "Allowing users of this computer to read the models of Ollama, but not to change them."
+    # shellcheck disable=SC2016
+    run_as_admin sh -c 'chmod o+x "$1" "$1/.ollama" && chmod -R o+rX "$1/.ollama/models"' sh "$SERVICE_HOME" || true
+    ! models_are_locked || stop "The models of Ollama still cannot be read" "See Permission denied in README.md"
+    ui_ok "The models of Ollama can be read"
+}
+
 setup_ollama() {
     ui_step "4/6  Ollama"
     local current latest
@@ -245,6 +275,7 @@ setup_ollama() {
         ui_busy "Waiting for Ollama to start" wait_for_ollama || stop "Ollama did not start" "See results/logs/ollama.log, or run: journalctl -u ollama -n 50"
         ui_ok "Started the Ollama service"
     fi
+    unlock_models
 }
 
 setup_hardware() {
