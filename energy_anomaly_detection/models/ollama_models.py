@@ -82,6 +82,16 @@ def model_context(model_name: str, generate_url: str) -> int:
                  if key.endswith(".context_length")), SMALLEST_CONTEXT)
 
 
+def capabilities(model_name: str, generate_url: str) -> List[str]:
+    """Return what the model can do, such as "thinking", or nothing when Ollama does not answer."""
+    try:
+        response = requests.post(f"{generate_url[: -len('/generate')]}/show", json={"model": model_name}, timeout=30)
+        response.raise_for_status()
+        return response.json().get("capabilities") or []
+    except (requests.RequestException, ValueError):
+        return []
+
+
 def largest_context(model_name: str, generate_url: str) -> int:
     """Return the largest context in tokens that the model supports and that fits in GPU memory.
 
@@ -138,6 +148,11 @@ class OllamaModel(LLMInterface):
         self.logger.info(f"Initialized Ollama interface with model: {model_name}, URL: {self.base_url}")
     
     @cached_property
+    def can_think(self) -> bool:
+        """Ask Ollama if the model can think, so that models of the future need no entry in a list."""
+        return self.is_reasoning_model or "thinking" in capabilities(self.model_name, self.base_url)
+
+    @cached_property
     def context_length(self) -> int:
         context = largest_context(self.model_name, self.base_url)
         self.logger.info(f"{self.model_name} uses a context of {context:,} tokens")
@@ -156,8 +171,13 @@ class OllamaModel(LLMInterface):
         """
         if self.thinking != "off":
             return max(self.context_length - PROMPT_ROOM, self.context_length // 2)
-        # Some reasoning models still think a little when thinking is off
-        return SMALLEST_CONTEXT if self.is_reasoning_model else 4096 + 40 * expected_length
+        # Some models still think a little when thinking is off. With several answers at once there is little room for
+        # that, so an answer that needs more is asked again alone
+        return SMALLEST_CONTEXT if self.can_think and not self.more_room_later else self.normal_answer_tokens(expected_length)
+
+    @staticmethod
+    def normal_answer_tokens(expected_length: int) -> int:
+        return 4096 + 40 * expected_length
 
     def _read_stream(self, response, answer) -> Dict[str, Any]:
         """Collect an answer as it is written, and stop it when it only repeats itself."""
@@ -210,7 +230,7 @@ class OllamaModel(LLMInterface):
             data = {
                 "model": self.model_name,
                 "prompt": prompt,
-                "stream": thinks,
+                "stream": thinks or max_tokens >= SMALLEST_CONTEXT,  # Read while it is written, to stop one that repeats itself
                 "options": {
                     "temperature": temperature,
                     "num_predict": max_tokens  # -1 means unlimited
@@ -239,7 +259,7 @@ class OllamaModel(LLMInterface):
             endless = result.get('done_reason') in ('length', 'repeating')
             
             # More tries with the same context would end the same way
-            wait_for_room = bool(thinks and self.more_room_later and result.get('done_reason') == 'length')
+            wait_for_room = bool(self.more_room_later and result.get('done_reason') == 'length')
             self.ran_out_of_room += wait_for_room
             
             return {

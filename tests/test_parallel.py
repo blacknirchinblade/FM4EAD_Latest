@@ -220,6 +220,39 @@ def test_long_thinking_is_tried_once_and_asked_again_with_more_room(local, serve
     assert config["tokens_chosen_on_gpu"] and config["redone"][0]["tokens_chosen_on_gpu"]
 
 
+def test_a_thinking_model_gets_little_room_when_thinking_is_off(local, servers, monkeypatch):
+    runner, run, tmp_path = local
+    results = []
+    monkeypatch.setattr(runner, "main", lambda main=runner.main: results.append(main()))
+    model = Local("off", long=True)
+    model.is_reasoning_model = True
+    run(model, "--thinking", "off", "--parallel-windows", "auto")
+    folder = only_folder(tmp_path / "out")
+    assert results == [True] and saved_config(folder)["answer_context"] == 8192  # Asked again alone afterwards
+
+    model = Local("off", long=True)
+    model.is_reasoning_model = True
+    run(model, "--thinking", "off", "--parallel-windows", "auto", "--parallel-windows", "1", "--redo-failed")
+    assert results[-1] is False and saved_config(folder)["redone"][0]["answer_context"] == 40960
+
+
+@pytest.mark.parametrize("name, abilities, thinks", [("new-model:9b", ["completion", "thinking"], True), ("new-model:9b", ["completion"], False), ("qwen3.8:latest", [], True)])
+def test_ollama_tells_whether_a_new_model_can_think(monkeypatch, name, abilities, thinks):
+    monkeypatch.setattr(ollama_models, "capabilities", lambda model, url: abilities)
+    model = ollama_models.OllamaModel(name, base_url="http://127.0.0.1:1/api/generate", thinking="off")
+    alone = model.calculate_dynamic_max_tokens(24)
+    model.use_server("http://127.0.0.1:2/api/generate", 8192, more_room_later=thinks)
+    together = model.calculate_dynamic_max_tokens(24)
+    assert alone == (32768 if thinks else 5056) and together == 5056  # Never more than its place holds
+
+
+def test_an_endless_normal_answer_is_not_asked_again_alone(local, servers):
+    _, run, _ = local
+    model = Local("off")
+    run(model, "--thinking", "off", "--parallel-windows", "auto")
+    assert not model.more_room_later  # Its context is already the largest one
+
+
 def test_the_second_pass_keeps_the_options(local, monkeypatch):
     runner, _, _ = local
     commands = []

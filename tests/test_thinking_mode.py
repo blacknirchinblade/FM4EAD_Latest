@@ -85,6 +85,7 @@ def test_thinking_on_gets_the_reasoning_token_budget(fake_ollama):
 
 def test_an_endless_answer_is_cut_off_and_asked_again(fake_ollama, monkeypatch):
     monkeypatch.setattr("time.sleep", lambda seconds: None)
+    monkeypatch.setattr(ollama_models, "capabilities", lambda model, url: [])
     answer = '{"anomaly_indices": [3]}'
     replies = [{"response": answer + " and again" * 50, "done_reason": "length"}, {"response": answer, "done_reason": "stop"}]
     monkeypatch.setattr(ollama_models.requests, "post", lambda url, json, timeout: fake_ollama.requests.append((url, json)) or SimpleNamespace(
@@ -117,7 +118,15 @@ def test_reasoning_models_keep_a_normal_context_with_thinking_off(fake_ollama):
     model = ollama_models.OllamaModel("qwen3:8b", thinking="off")
     model.generate_response("prompt", max_tokens=model.calculate_dynamic_max_tokens(24))
     body = fake_ollama.requests[-1][1]
-    assert "num_ctx" not in body["options"] and body["stream"] is False
+    assert "num_ctx" not in body["options"] and body["options"]["num_predict"] == 32768 and body["stream"]
+
+
+def test_a_long_normal_answer_that_repeats_itself_is_stopped(fake_ollama):
+    fake_ollama.capabilities = ["thinking"]
+    fake_ollama.reply = [{"response": "Hour 3 is high. "}] * 5000 + [{"response": "", "done": True, "done_reason": "stop"}]
+    model = ollama_models.OllamaModel("new-model:9b", thinking="off")
+    result = model.generate_response("prompt", max_tokens=model.calculate_dynamic_max_tokens(24))
+    assert result["endless"] and not result["success"] and result["completion_tokens"] < 5000
 
 
 def test_thinking_that_repeats_itself_is_stopped(fake_ollama):
@@ -155,7 +164,7 @@ def test_answers_with_thinking_are_not_forced_into_a_format(fake_ollama):
 
 
 @pytest.mark.parametrize("thinking, hours, limit", [("off", 6, 4336), ("off", 168, 10816)])
-def test_every_answer_has_a_limit(thinking, hours, limit):
+def test_every_answer_has_a_limit(fake_ollama, thinking, hours, limit):
     assert ollama_models.OllamaModel("gemma4:e2b", thinking=thinking).calculate_dynamic_max_tokens(hours) == limit
 
 

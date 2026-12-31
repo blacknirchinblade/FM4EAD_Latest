@@ -874,6 +874,8 @@ def _run_models(settings: Settings) -> int:
             console.print("Choose [bold]Continue a stopped run[/bold] to go on later. Finished buildings are saved.")
             return 130
         settings = replace(settings, models=later)
+    elif installed_models() is not None:  # Otherwise Ollama starts with the first run
+        gpus.download(settings.models, gpus.service_address())
     runs = build_runs(settings)
     for number, (env, command) in enumerate(runs, 1):
         code = _run(command, env={**os.environ, **env, "RUN_POSITION": f"model {number} of {len(runs)}"})

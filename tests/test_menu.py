@@ -10,6 +10,7 @@ import shutil
 import subprocess
 import sys
 import time
+from types import SimpleNamespace
 
 import pytest
 from prompt_toolkit.application import create_app_session
@@ -50,6 +51,7 @@ def project(tmp_path, monkeypatch):
     monkeypatch.setattr(menu.notify, "ENV_FILE", tmp_path / ".env")
     monkeypatch.delenv("ALERT_EMAIL", raising=False)
     monkeypatch.setattr(gpus, "list_gpus", lambda: [])
+    monkeypatch.setattr(gpus, "download", lambda models, host: None)
     monkeypatch.setattr(model_names, "exists", lambda name: True)  # Never ask the real website
     monkeypatch.setattr(ollama_version, "newer_version", lambda: None)
     monkeypatch.setattr(menu, "SKIPPED_OLLAMA", tmp_path / "results" / ".skipped_ollama_version")
@@ -641,3 +643,21 @@ def test_messages_begin_where_the_menus_begin(monkeypatch):
     console.print("as it is", soft_wrap=True)
     first, second = console.file.getvalue().splitlines()
     assert first.rstrip() == " " * 50 + "Saved" and second == "as it is"
+
+
+def test_every_missing_model_is_downloaded_before_the_first_run(project, monkeypatch):
+    order = []
+    monkeypatch.setattr(gpus, "download", lambda models, host: order.append(models))
+    monkeypatch.setattr(menu, "_run", lambda command, env=None: order.append(command[1]) or 0)
+    menu._run_models(menu.Settings(models=["a:1", "b:2"], windows=[24], thinking="off"))
+    assert order == [["a:1", "b:2"], "a:1", "b:2"]
+
+
+def test_a_failed_download_is_shown_and_the_others_go_on(monkeypatch):
+    pulled = []
+    monkeypatch.setattr(ollama_version, "update_if_too_old", lambda model, api: True)
+    monkeypatch.setattr(gpus.requests, "get", lambda *_, **__: SimpleNamespace(json=lambda: {"models": [{"name": "a:1"}]}))
+    monkeypatch.setattr(gpus.subprocess, "run", lambda command, **_: pulled.append(command[-1]) or SimpleNamespace(returncode=command[-1] == "b:2"))
+    monkeypatch.setattr(gpus, "console", Console(file=io.StringIO(), width=100))
+    gpus.download(["a:1", "b:2", "c:3"], "127.0.0.1:1")
+    assert pulled == ["b:2", "c:3"] and "b:2 could not be downloaded" in gpus.console.file.getvalue()
