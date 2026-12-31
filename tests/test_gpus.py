@@ -4,14 +4,16 @@ __author__ = "Ganesh"
 __affiliation__ = "Edge Intelligence Lab, IISc"
 
 import json
+import os
+import subprocess
 import time
 from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
 
-from energy_anomaly_detection import gpus, menu
-from energy_anomaly_detection.gpus import Gpu, Job, Queue
+from energy_anomaly_detection import computer_check, gpus, menu
+from energy_anomaly_detection.gpus import Gpu, Queue
 from test_menu import DOWN, ENTER, SPACE, keys, project  # noqa: F401
 
 CARDS = [Gpu(number, f"GPU-{number}", "RTX 5090", 31.8, 31.0) for number in range(2)]
@@ -135,3 +137,60 @@ def test_the_folder_that_has_the_models_is_used(tmp_path, monkeypatch):
     (tmp_path / "other/manifests/registry.ollama.ai/library/mine/7b").touch()
     monkeypatch.setenv("OLLAMA_MODELS", str(tmp_path / "other"))
     assert gpus._model_folder(["mine:7b"]) == Path(tmp_path / "other")
+
+
+@pytest.fixture
+def service(tmp_path, monkeypatch):
+    """The folders of the Ollama service with the model mine:7b, on a computer where the user has no models."""
+    models = tmp_path / "ollama/.ollama/models"
+    manifest = models / "manifests/registry.ollama.ai/library/mine/7b"
+    manifest.parent.mkdir(parents=True)
+    manifest.touch()
+    (models / "blobs").mkdir()
+    monkeypatch.setattr(gpus, "SERVICE_MODELS", models)
+    monkeypatch.setattr(gpus.Path, "home", lambda: tmp_path / "home")
+    monkeypatch.delenv("OLLAMA_MODELS", raising=False)
+    yield models
+    for folder in (tmp_path / "ollama", models.parent, models):
+        folder.chmod(0o755)
+
+
+@pytest.mark.parametrize("locked", ["../..", "."])
+def test_a_locked_model_folder_is_found(service, tmp_path, locked):
+    assert gpus._model_folder(["mine:7b"]) == service and gpus.locked_folder(["mine:7b"]) is None
+    (service / locked).resolve().chmod(0)
+    if os.access(service, os.R_OK):
+        pytest.skip("The administrator can read everything")
+    assert gpus.locked_folder(["mine:7b"]) == service == gpus.locked_folder([])
+    own = tmp_path / "home/.ollama/models"
+    assert gpus._model_folder(["mine:7b"]) == own  # No crash
+    (own / "manifests/registry.ollama.ai/library/mine").mkdir(parents=True)
+    (own / "manifests/registry.ollama.ai/library/mine/7b").touch()
+    assert gpus.locked_folder(["mine:7b"]) is None and gpus.locked_folder(["mine:7b", "other:1"]) == service
+
+
+def test_the_commands_open_the_folder_for_others(service):
+    for folder in (service.parent.parent, service.parent, service, service / "blobs"):
+        folder.chmod(0o750)
+    for command in gpus.unlock_commands():
+        subprocess.run(command.split()[1:], check=True)  # Without sudo, because these folders are ours
+    modes = [folder.stat().st_mode & 0o007 for folder in (service.parent.parent, service.parent, service, service / "blobs")]
+    assert modes == [1, 1, 5, 5]
+
+
+@pytest.mark.parametrize("works, pressed, starts", [(True, "", True), (False, ENTER, False), (False, DOWN + ENTER, True)])
+def test_the_menu_opens_the_folder_by_itself(project, keys, service, monkeypatch, works, pressed, starts):  # noqa: F811
+    locked, ran = [True], []
+
+    def run(command, check):
+        ran.append(command)
+        if not works:
+            raise subprocess.CalledProcessError(1, command)
+        locked[0] = len(ran) < 2
+
+    monkeypatch.setattr(gpus, "locked_folder", lambda models: service if locked[0] else None)
+    monkeypatch.setattr(computer_check.subprocess, "run", run)
+    keys(pressed)
+    assert computer_check.models_are_readable() == starts
+    assert len(ran) == (2 if works else 1) and all(command[:2] == ["sudo", "chmod"] for command in ran)
+    assert not works or computer_check.models_are_readable() and len(ran) == 2  # Only once

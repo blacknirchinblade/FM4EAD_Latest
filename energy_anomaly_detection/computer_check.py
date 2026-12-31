@@ -81,10 +81,38 @@ def _set_ollama(cpus: str) -> None:
     console.print("[green]✓[/green] Ollama changed." if done else "[red]Ollama was not changed.[/red]")
 
 
+def models_are_readable() -> bool:
+    """Let this user read the models of the Ollama service, because each run starts its own Ollama. Returns whether to start."""
+    from energy_anomaly_detection import gpus
+
+    def locked() -> bool:
+        return bool(gpus.locked_folder(list(menu.installed_models() or {})))
+
+    if not locked():
+        return True
+    commands = gpus.unlock_commands()
+    console.print("Your user cannot read the models of Ollama yet. This allows it once; sudo may ask for your password.\n  "
+                  + "\n  ".join(commands), highlight=False, soft_wrap=True)
+    try:
+        for command in commands:
+            subprocess.run(command.split(), check=True)
+    except (OSError, subprocess.CalledProcessError, KeyboardInterrupt):
+        pass  # Such as a wrong password; looked at below
+    if not locked():
+        console.print("[green]✓[/green] The models can be read now.")
+        return True
+    return menu._select("The models still cannot be read", [
+        Choice("Back", False, description="Ask the administrator of this computer to run the commands above."),
+        Choice("Start anyway", True, description="Only when your models are in another folder."),
+    ]) or False
+
+
 def before_start() -> bool:
-    """Test the CPU before every start and avoid faulty cores. Returns whether to start."""
+    """Check that models can be read, test the CPU before every start and avoid faulty cores. Returns whether to start."""
     from energy_anomaly_detection import cleanup
 
+    if not models_are_readable():
+        return False
     if os.environ.get("ENERGY_ALL_CPUS"):
         return True
     console.print("Finding weak CPU cores before the experiment starts, about 2 minutes. Ctrl+C goes back.")

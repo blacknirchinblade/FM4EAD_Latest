@@ -119,19 +119,39 @@ def plan_jobs(settings: Settings, gpus: list[Gpu], sizes: dict[str, float], left
     return jobs, large
 
 
+SERVICE_MODELS = Path("/usr/share/ollama/.ollama/models")  # Where the Ollama service of Linux saves models
+
+
+def _held(folder: Path, models: list[str]) -> int:
+    """Count the ``models`` that a folder has and this user can read."""
+    count = 0
+    for model in models:
+        name, _, tag = model.partition(":")
+        path = Path("registry.ollama.ai", *(name.split("/") if "/" in name else ("library", name)), tag or "latest")
+        count += os.access(folder / "manifests" / path, os.R_OK)
+    return count
+
+
 def _model_folder(models: list[str]) -> Path:
     """Return the folder that already holds most of ``models``: of the Ollama service, or of this user."""
-    def held(folder: Path) -> int:
-        count = 0
-        for model in models:
-            name, _, tag = model.partition(":")
-            path = Path("registry.ollama.ai", *(name.split("/") if "/" in name else ("library", name)), tag or "latest")
-            count += (folder / "manifests" / path).is_file()
-        return count
-
     own = Path.home() / ".ollama" / "models"
-    folders = [Path(folder) for folder in (os.environ.get("OLLAMA_MODELS"), own, "/usr/share/ollama/.ollama/models") if folder]
-    return max((folder for folder in folders if folder.is_dir()), key=held, default=own)
+    folders = [Path(folder) for folder in (os.environ.get("OLLAMA_MODELS"), own, SERVICE_MODELS) if folder]
+    return max((folder for folder in folders if os.access(folder, os.R_OK | os.X_OK)), key=lambda folder: _held(folder, models), default=own)
+
+
+def locked_folder(models: list[str]) -> Path | None:
+    """Return the model folder of the Ollama service when this user may not read it but needs it for ``models``."""
+    try:
+        if not SERVICE_MODELS.is_dir() or os.access(SERVICE_MODELS / "blobs", os.R_OK | os.X_OK) or not (SERVICE_MODELS / "blobs").exists():
+            return None
+    except PermissionError:
+        pass
+    return None if models and _held(_model_folder(models), models) == len(models) else SERVICE_MODELS
+
+
+def unlock_commands() -> list[str]:
+    """Return commands that let every user of this computer read the models, but not change them."""
+    return [f"sudo chmod o+x {SERVICE_MODELS.parent.parent} {SERVICE_MODELS.parent}", f"sudo chmod -R o+rX {SERVICE_MODELS}"]
 
 
 def _end_with_parent() -> None:

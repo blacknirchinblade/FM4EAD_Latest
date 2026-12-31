@@ -121,6 +121,17 @@ results and appear in the dashboard, tables and scores.
   they are the same. The first name stays in `experiment_config.json` under `imported`.
 - An unfinished run can go on here with **Continue a stopped run**.
 
+### Permission denied for Ollama's models
+
+Each run starts its own Ollama, which reads the models that the Ollama service downloaded.
+On some computers other users may not read that folder. `./start.sh setup` and the menu notice
+this and allow it by themselves; sudo may ask for your password. By hand:
+
+```bash
+sudo chmod o+x /usr/share/ollama /usr/share/ollama/.ollama
+sudo chmod -R o+rX /usr/share/ollama/.ollama/models
+```
+
 ### Checks for wrong numbers
 
 A faulty CPU or memory can crash a run or, worse, save a wrong number without an error.
