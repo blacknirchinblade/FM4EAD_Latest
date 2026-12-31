@@ -284,3 +284,37 @@ def test_redo_needs_an_earlier_experiment(workspace):
     with pytest.raises(SystemExit):
         run(FakeModel(), "--redo-failed")
     assert not (tmp_path / "out").exists()
+
+
+@pytest.mark.parametrize("name, content", [
+    ("building_summary.json", b""), ("building_summary.json", b"\0" * 300), ("predictions_detailed.csv", b""),
+    ("window_predictions.jsonl", b""), ("llm_interactions.jsonl", b""), ("windows.csv", b"window\n" + b"\0" * 9000),
+])
+def test_a_building_damaged_by_a_crash_runs_again(workspace, name, content):
+    _, run, tmp_path = workspace
+    run(FakeModel(), output="reference")
+    with pytest.raises(KeyboardInterrupt):
+        run(FakeModel(stop_after=4, error=KeyboardInterrupt))
+    folder = only_folder(tmp_path / "out")
+    (folder / "building_2" / name).write_bytes(content)
+    model = FakeModel()
+    run(model, "--resume")
+    assert model.calls == 4  # Buildings 2 and 3; building 1 is fine
+    assert metrics(folder) == metrics(only_folder(tmp_path / "reference"))
+    [kept] = (folder / "interrupted").glob("building_2_*")
+    assert (kept / name).read_bytes() == content
+
+
+def test_a_building_counts_as_finished_only_when_its_files_are_on_the_disk(workspace, monkeypatch):
+    runner, run, tmp_path = workspace
+    from energy_anomaly_detection.utils import safe_files
+
+    order = []
+    fsync, replace = safe_files.os.fsync, safe_files.os.replace
+    monkeypatch.setattr(safe_files.os, "fsync", lambda file: order.append(safe_files.os.readlink(f"/proc/self/fd/{file}")) or fsync(file))
+    monkeypatch.setattr(safe_files.os, "replace", lambda old, new: order.append(f"done {new}") or replace(old, new))
+    run(FakeModel(), "--max-buildings", "1")
+    building = only_folder(tmp_path / "out") / "building_1"
+    done = order.index(f"done {building / 'building_summary.json'}")
+    for path in building.iterdir():
+        assert str(path if path.name != "building_summary.json" else f"{path}.tmp") in order[:done]
