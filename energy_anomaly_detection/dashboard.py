@@ -15,7 +15,6 @@ import time
 import tty
 from dataclasses import dataclass, field
 from datetime import datetime
-from pathlib import Path
 
 from rich import box
 from rich.console import Console, Group, RenderableType

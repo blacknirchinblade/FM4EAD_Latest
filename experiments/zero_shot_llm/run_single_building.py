@@ -27,9 +27,7 @@ import time
 import logging
 from pathlib import Path
 from datetime import datetime
-from typing import Dict, List, Optional, Tuple, Any, Union
-from dataclasses import dataclass, field
-from collections import defaultdict
+from typing import List, Optional
 import warnings
 
 # Suppress warnings for cleaner output
@@ -39,9 +37,8 @@ import pandas as pd
 import numpy as np
 from sklearn.metrics import (
     f1_score, precision_score, recall_score, accuracy_score, 
-    confusion_matrix, classification_report
+    confusion_matrix
 )
-from tqdm import tqdm  # Progress bars for long operations
 from rich.console import Console  # Rich console output
 from rich.table import Table
 from rich.progress import Progress, SpinnerColumn, TextColumn, BarColumn, TimeRemainingColumn
@@ -53,7 +50,6 @@ import os
 project_root = Path(__file__).parent.parent.parent
 sys.path.insert(0, str(project_root))
 
-from energy_anomaly_detection.data.data_loader import DataLoader
 from energy_anomaly_detection.data.temporal_filter import TemporalFilter
 from energy_anomaly_detection.models.ollama_models import OllamaModel
 from energy_anomaly_detection.models.ollama_models import model_is_available

@@ -159,18 +159,6 @@ class FeatureRegistry:
         return validated
     
     @classmethod
-    def validate_selection(cls, selection: List[str]) -> tuple[bool, List[str]]:
-        """
-        Validate a list of category selections.
-        
-        Returns:
-            Tuple of (is_valid, list_of_invalid_categories)
-        """
-        available = set(cls.get_category_names())
-        invalid = [s for s in selection if s not in available]
-        return (len(invalid) == 0, invalid)
-    
-    @classmethod
     def get_help_text(cls) -> str:
         """Generate help text for CLI arguments"""
         categories = cls.get_available_categories()
@@ -293,14 +281,6 @@ class PromptRegistry:
         return technique in cls.get_technique_names()
     
     @classmethod
-    def get_default_technique(cls) -> str:
-        """Get the default technique (base)"""
-        techniques = cls.get_technique_names()
-        if 'base' in techniques:
-            return 'base'
-        return techniques[0] if techniques else 'base'
-    
-    @classmethod
     def get_help_text(cls) -> str:
         """Generate help text for CLI arguments"""
         techniques = cls.get_available_techniques()
@@ -342,16 +322,6 @@ def print_available_options():
 
 
 # Convenience functions for CLI integration
-def get_feature_choices() -> List[str]:
-    """Get list of valid feature choices for argparse"""
-    return [FeatureRegistry.KEYWORD_ALL, FeatureRegistry.KEYWORD_NONE] + FeatureRegistry.get_category_names()
-
-
-def get_technique_choices() -> List[str]:
-    """Get list of valid technique choices for argparse"""
-    return PromptRegistry.get_technique_names()
-
-
 if __name__ == '__main__':
     # Demo: print available options
     print_available_options()

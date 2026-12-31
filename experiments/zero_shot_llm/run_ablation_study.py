@@ -30,18 +30,17 @@ import json
 from pathlib import Path
 from datetime import datetime
 import time
-from typing import Dict, List, Tuple, Optional, Any
+from typing import Dict, List, Tuple, Optional
 import pandas as pd
 import numpy as np
-from concurrent.futures import ProcessPoolExecutor, as_completed, ThreadPoolExecutor
+from concurrent.futures import ProcessPoolExecutor, as_completed
 import warnings
 import random
 import traceback
-from dataclasses import dataclass, asdict, field
+from dataclasses import dataclass, asdict
 from sklearn.metrics import (
     f1_score, precision_score, recall_score, accuracy_score,
-    confusion_matrix, classification_report, roc_auc_score,
-    precision_recall_curve, average_precision_score
+    confusion_matrix
 )
 
 # Rich library for beautiful terminal output
@@ -427,72 +426,7 @@ FEATURE_CATEGORIES = {
     ]
 }
 
-def get_all_features() -> List[str]:
-    """Get all features combined"""
-    all_features = []
-    for features in FEATURE_CATEGORIES.values():
-        all_features.extend(features)
-    return all_features
-
-
 # DATA CLASSES FOR RESULTS
-
-@dataclass
-class WindowResult:
-    """Result for a single window prediction"""
-    building_id: int
-    window_index: int
-    true_labels: List[int]
-    predictions: List[int]
-    inference_time: float
-    success: bool
-    error_message: Optional[str] = None
-    
-    @property
-    def f1(self) -> float:
-        if not self.success:
-            return 0.0
-        return f1_score(self.true_labels, self.predictions, zero_division=0)
-
-
-@dataclass
-class BuildingResult:
-    """Aggregated result for a building"""
-    building_id: int
-    model_name: str
-    feature_mode: str
-    num_windows: int
-    successful_windows: int
-    failed_windows: int
-    all_true_labels: List[int]
-    all_predictions: List[int]
-    total_inference_time: float
-    window_results: List[Dict] = field(default_factory=list)
-    
-    @property
-    def f1(self) -> float:
-        if not self.all_predictions:
-            return 0.0
-        return f1_score(self.all_true_labels, self.all_predictions, zero_division=0)
-    
-    @property
-    def precision(self) -> float:
-        if not self.all_predictions:
-            return 0.0
-        return precision_score(self.all_true_labels, self.all_predictions, zero_division=0)
-    
-    @property
-    def recall(self) -> float:
-        if not self.all_predictions:
-            return 0.0
-        return recall_score(self.all_true_labels, self.all_predictions, zero_division=0)
-    
-    @property
-    def accuracy(self) -> float:
-        if not self.all_predictions:
-            return 0.0
-        return accuracy_score(self.all_true_labels, self.all_predictions)
-
 
 @dataclass
 class ModelResult:
@@ -955,58 +889,6 @@ def run_model_test(
     return model_result
 
 
-def create_stats_panel(completed_tests: int, total_tests: int, current_model: str, 
-                       current_f1: float, best_f1: float, best_model: str,
-                       elapsed_time: float, successful: int, failed: int) -> Panel:
-    """Create a live stats panel for the experiment"""
-    if not RICH_AVAILABLE:
-        return None
-    
-    stats_table = Table(show_header=False, box=None, padding=(0, 2))
-    stats_table.add_column("Key", style="cyan")
-    stats_table.add_column("Value", style="white")
-    stats_table.add_column("Key2", style="cyan")
-    stats_table.add_column("Value2", style="white")
-    
-    hours = int(elapsed_time // 3600)
-    mins = int((elapsed_time % 3600) // 60)
-    secs = int(elapsed_time % 60)
-    time_str = f"{hours:02d}:{mins:02d}:{secs:02d}"
-    
-    stats_table.add_row(
-        " Progress", f"{completed_tests}/{total_tests} tests",
-        "⏱ Elapsed", time_str
-    )
-    stats_table.add_row(
-        " Current", current_model[:25] if current_model else "—",
-        " Current F1", f"{current_f1:.4f}" if current_f1 > 0 else "—"
-    )
-    stats_table.add_row(
-        " Best Model", best_model[:25] if best_model else "—",
-        "⭐ Best F1", f"{best_f1:.4f}" if best_f1 > 0 else "—"
-    )
-    stats_table.add_row(
-        " Successful", str(successful),
-        " Failed", str(failed)
-    )
-    
-    return Panel(stats_table, title="[bold white] Live Statistics[/]", border_style="green", box=box.ROUNDED)
-
-
-def preload_model(model_name: str, port: int = 11434) -> bool:
-    """Pre-load a model into Ollama"""
-    try:
-        import requests
-        response = requests.post(
-            f"http://localhost:{port}/api/generate",
-            json={"model": model_name, "prompt": "test", "stream": False},
-            timeout=120
-        )
-        return response.status_code == 200
-    except Exception:
-        return False
-
-
 def get_model_size_from_ollama(model_name: str) -> float:
     """Get model size in GB from ollama list"""
     try:
@@ -1248,31 +1130,6 @@ def stop_all_ollama():
         return False
 
 
-def unload_all_models():
-    """Unload all models from all Ollama instances"""
-    import requests
-    
-    print("     Unloading models from memory...", end=' ', flush=True)
-    
-    try:
-        for port in [11434, 11435]:
-            try:
-                # Try to unload by setting keep_alive to 0
-                requests.post(
-                    f"http://localhost:{port}/api/generate",
-                    json={"model": "dummy", "prompt": "", "keep_alive": 0},
-                    timeout=2
-                )
-            except:
-                pass
-        
-        print("")
-        return True
-    except Exception as e:
-        print(f" ({e})")
-        return False
-
-
 def clear_gpu_memory():
     """Clear GPU memory by restarting Ollama completely"""
     import time as t
@@ -1291,7 +1148,6 @@ def clear_gpu_memory():
 def setup_ollama_for_experiment() -> List[int]:
     """Setup Ollama instances for the experiment - start if needed, ensure they stay alive"""
     import subprocess
-    import os
     
     print("\n Setting up Ollama instances...")
     
@@ -1327,7 +1183,6 @@ def setup_ollama_for_experiment() -> List[int]:
 
 def setup_model_for_test(model_name: str, model_config: ModelConfig) -> List[int]:
     """Setup Ollama with specific model - clear previous, start fresh instances"""
-    import time as t
     
     print(f"\n Setting up {model_name}...")
     

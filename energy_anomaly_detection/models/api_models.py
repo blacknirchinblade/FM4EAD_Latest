@@ -26,7 +26,6 @@ from typing import Dict, List, Optional, Any
 import logging
 
 from .llm_interface import LLMInterface
-from ..schemas.response_schemas import AnomalyDetectionResponse
 
 
 class APIModel(LLMInterface):
@@ -370,14 +369,6 @@ class APIModel(LLMInterface):
             'model_name': self.model_name,
             'model_type': 'api',
             'provider': 'gemini'
-        }
-    
-    @classmethod
-    def list_free_models(cls) -> Dict[str, List[str]]:
-        """List available free models by provider"""
-        return {
-            'openrouter': cls.OPENROUTER_FREE_MODELS,
-            'gemini': cls.GEMINI_MODELS
         }
     
     def parse_response(self, response_content: str, building_id: int, 

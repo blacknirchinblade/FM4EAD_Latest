@@ -10,8 +10,8 @@ __affiliation__ = "Edge Intelligence Lab, IISc"
 import pandas as pd
 import numpy as np
 from pathlib import Path
-from typing import Tuple, List, Dict
-from sklearn.model_selection import KFold, StratifiedKFold
+from typing import List, Dict
+from sklearn.model_selection import KFold
 import logging
 
 logging.basicConfig(
