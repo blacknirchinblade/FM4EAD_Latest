@@ -226,7 +226,7 @@ def runs_table(runs: list[menu.SavedRun], most: int = 8) -> Table:
         table.add_column(name, no_wrap=True)
     table.add_column("Buildings", justify="right", no_wrap=True)
     for run in runs[:most]:
-        colour = {"running": "cyan", "finished": "green", "stopped": "yellow"}[run.state]
+        colour = menu.STATE_COLOURS[run.state]
         table.add_row(f"[{colour}]{run.state}[/{colour}]", str(run.config.get("model")), f"{run.config['window_size']}h",
                       str(run.config.get("thinking_mode", "default")), run.progress)
     if len(runs) > most:

@@ -57,7 +57,7 @@ THINKING = {
 }
 STYLE = questionary.Style([
     ("qmark", f"fg:{palette.ACCENT} bold"), ("question", "bold"), ("answer", f"fg:{palette.ACCENT}"),
-    ("pointer", f"fg:{palette.ACCENT} bold"), ("highlighted", f"fg:{palette.ACCENT} bold"), ("selected", f"fg:{palette.GOOD}"),
+    ("pointer", f"fg:{palette.ACCENT} bold"), ("highlighted", f"fg:{palette.ACCENT} bold"), ("selected", f"noreverse fg:{palette.GOOD}"),
     ("value", f"fg:{palette.VALUE} bold"), ("instruction", f"fg:{palette.QUIET}"), ("disabled", f"fg:{palette.QUIET} italic"),
     ("finished", f"fg:{palette.GOOD}"), ("stopped", f"fg:{palette.WARNING}"), ("running", f"fg:{palette.ACCENT}"), ("danger", f"fg:{palette.BAD}"),
 ])
@@ -65,6 +65,7 @@ console = palette.Console()
 # Both libraries draw the same colours, or leave them out together
 COLOURS = {"color_depth": ColorDepth.TRUE_COLOR if console.color_system == "truecolor" else None}
 
+STATE_COLOURS = {"running": "cyan", "finished": "green", "stopped": "yellow"}
 PROMPT = "meter_indices_v2_types_time"  # The prompt that run_all_buildings.sh uses
 OLD_RESULTS = "results/meter_indices_v1_explanations"  # The usual folder of the earlier prompt
 
@@ -1232,8 +1233,9 @@ def resume_run() -> int:
         return 0
     if all(choice.disabled for choice in choices):
         for choice in choices:
-            console.print(f"  {choice.title}  [dim]{choice.disabled}[/dim]", highlight=False)
-        console.print("None of these can be continued now.")
+            console.print(Text.assemble("  ", *((text, STATE_COLOURS.get(style.removeprefix("class:"), "dim")) for style, text in _explain([choice], False)[0].title),
+                                        "" if choice.disabled == "running now" else f"  {choice.disabled}"))
+        console.print("None of these can be continued now.", highlight=False)
         return 0
     run = _select("Continue which run?", [*choices, Choice("Back", "back")])
     if run == "redo":
@@ -1367,11 +1369,11 @@ def seconds_per_call(run: SavedRun) -> float | None:
 
 
 def results_table(scored: list[tuple[SavedRun, dict, int]]) -> Table:
-    """Show as many scores as the terminal has room for."""
+    """Show as many scores as the terminal has room for. The best F1 of each window size is green, as on the dashboard."""
     width = console.width
     names = ["F1", "Precision", "Recall", *(["Range F1", "False alarms"] if width >= 120 else [])] if width >= 90 else ["F1"]
     hidden = len(names) < 5
-    table = Table(title="Mean over buildings", title_justify="left", header_style="bold cyan", box=None, padding=(0, 2, 0, 0),
+    table = Table(title="Mean over buildings", title_justify="left", title_style="bold", header_style="dim", box=None, padding=(0, 2, 0, 0),
                   caption=("Make the terminal wider to see more scores. " if hidden else "")
                   + "Compare runs with the same buildings and window size.", caption_justify="left", caption_style="dim")
     table.add_column("Model", overflow="fold", min_width=12)
@@ -1383,10 +1385,12 @@ def results_table(scored: list[tuple[SavedRun, dict, int]]) -> Table:
         config = run.config
         profile = config.get("prompt_profile", "standard")
         prompt = config.get("prompt_technique", "base") if profile == "standard" else "meter only"
-        state = "running" if run.running else "" if run.finished else "partial"
+        colour = STATE_COLOURS[run.state]
+        best = max((other["F1"] or 0 for run_, other, _ in scored if run_.config["window_size"] == config["window_size"]), default=0)
         table.add_row(config["model"], f"{config['window_size']}h", config.get("thinking_mode", "default"),
-                      *([prompt] if width >= 140 else []), f"{run.progress} {state}".strip(),
-                      *("-" if scores[name] is None else f"{scores[name]:.4f}" for name in names),
+                      *([prompt] if width >= 140 else []), f"[{colour}]{run.progress}{'' if run.finished else f' {run.state}'}[/{colour}]",
+                      *("-" if scores[name] is None else f"[bold green]{scores[name]:.4f}[/bold green]" if name == "F1" and scores[name] == best > 0
+                        else f"{scores[name]:.4f}" for name in names),
                       Text(f"{failed:,}", "red" if failed else ""))
     return table
 
@@ -1399,7 +1403,7 @@ def view_results() -> int:
     with working("Averaging scores", console):
         scored = [(run, read_scores(run), count_failures(run)) for run in runs]
     scored.sort(key=lambda item: (item[0].config["window_size"], not item[0].finished, -(item[1]["F1"] or 0)))
-    choices = [Choice(run.label, run, description=short_path(run.folder)) for run, _, _ in scored]
+    choices = [run_choice(run, description=short_path(run.folder)) for run, _, _ in scored]
     above: Callable[[], Any] | None = lambda: results_table(scored)
     while True:
         run = _select("Show the files of a run", [
@@ -1430,7 +1434,7 @@ def check_models() -> int:
 
 def setup_computer() -> int:
     action = _select("Set up this computer", [
-        Choice("Check the CPU for errors", "cpu", description="Tests every core. Faulty ones are not used any more, because they crash runs or save wrong numbers."),
+        Choice("Check the CPU for errors", "cpu", description="Tests every core. Those that fail are not used until the next test, because they crash runs or save wrong numbers."),
         Choice("Check only", "--check", description="Lists what is installed or missing. Changes nothing."),
         Choice("Install what is missing", "", description="Skips what is installed and asks before each install."),
         Choice("Update everything", "--update", description="Updates uv, Ollama and installed models. May take long."),
@@ -1685,7 +1689,7 @@ def read_status() -> Panel:
     facts.add_column(overflow="fold")
     for run in runs:
         if run.running:
-            facts.add_row("Running", f"[green]{run.config.get('model')}, {run.config['window_size']}h, {run.progress} buildings[/green]")
+            facts.add_row("Running", f"[cyan]{run.config.get('model')}, {run.config['window_size']}h, {run.progress} buildings[/cyan]")
     stopped = sum(not run.finished and not run.running for run in runs)
     if stopped or stopped_run():
         facts.add_row("Stopped", f"[yellow]{max(stopped, 1)} can be continued[/yellow]")
