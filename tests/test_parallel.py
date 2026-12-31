@@ -145,6 +145,7 @@ def test_tokens_are_chosen_on_the_gpu_only_when_asked(servers, monkeypatch):
     monkeypatch.setenv("LLAMA_ARG_BACKEND_SAMPLING", "1")
     assert parallel.RunServer("m", 6, 8192).environment["LLAMA_ARG_BACKEND_SAMPLING"] == "0"
     assert parallel.RunServer("m", 6, 8192, True).environment["LLAMA_ARG_BACKEND_SAMPLING"] == "1"
+    assert parallel.RunServer("m", 6, 8192).environment["LLAMA_ARG_CACHE_RAM"] == "0"  # No useless copies
 
 
 class Local(ollama_models.OllamaModel):

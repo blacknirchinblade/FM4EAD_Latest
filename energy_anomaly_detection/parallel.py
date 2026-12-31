@@ -25,6 +25,9 @@ import requests
 from energy_anomaly_detection.gpus import Gpu, GpuServer, _model_folder
 
 MOST = 16  # On an RTX 5090, llama3.1:8b wrote 1.5 times as fast with 16 as with 8
+# llama-server copies every finished answer to normal memory in case its text comes again, while the GPU waits. Here every
+# window is different: without the copies, 203 windows of gemma4:12b took 813 instead of 909 seconds
+NO_COPIES = {"LLAMA_ARG_CACHE_RAM": "0", "LLAMA_ARG_CTX_CHECKPOINTS": "0"}
 THINKING_CONTEXT = 65536  # For each answer at first; an answer that needs more is asked again alone with the largest one
 SHORTER_CONTEXT = 32768  # For large models: none of 402 thinking answers needed more
 FEW = 8  # With fewer answers at once, a shorter context is tried
@@ -79,6 +82,7 @@ class RunServer(GpuServer):
         self.environment.update(OLLAMA_NUM_PARALLEL=str(answers), OLLAMA_CONTEXT_LENGTH=str(context))
         self.choose_on_gpu = choose_on_gpu
         self.environment[CHOOSE_ON_GPU] = "1" if choose_on_gpu else "0"
+        self.environment.update(NO_COPIES)
 
     def holds(self, model: str, context: int) -> bool:
         """Load the model and tell if all of it is in GPU memory."""
