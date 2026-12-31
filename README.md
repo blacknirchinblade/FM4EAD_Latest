@@ -107,8 +107,9 @@ Copy the results folder of the other computer to a place outside `results/`, for
 scp -r user@server:FM4EAD_Latest/results/my_run ~/from_server
 ```
 
-Then choose **Add results from another computer** in the menu (`./start.sh import`) and
-type `~/from_server`. The copied folder is only read; accepted runs are copied into the
+**Add results from another computer** in the menu (`./start.sh import`) shows this command
+with the folder and address already filled in. After copying, press Enter there to accept
+`~/from_server`, or type another folder. The copied folder is only read; accepted runs are copied into the
 results and appear in the dashboard, tables and scores.
 
 - A run is accepted only when prompt, seed, scoring version, buildings, dataset size,

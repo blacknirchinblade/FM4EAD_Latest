@@ -7,8 +7,11 @@ __affiliation__ = "Edge Intelligence Lab, IISc"
 
 import csv
 import json
+import getpass
 import os
+import shlex
 import shutil
+import socket
 from dataclasses import dataclass, field
 from datetime import datetime
 from pathlib import Path
@@ -28,11 +31,7 @@ REPLACED = ".replaced"  # Folders with a dot are not shown as results
 INCOMING = ".incoming"
 SPARE_GB = 5
 NOT_COPIED = shutil.ignore_patterns(".run.lock", ".live.json", result_check.CHECKED)
-HOW = """Copy the results folder of the other computer to this one first, for example:
-
-  [bold]scp -r user@server:FM4EAD_Latest/results/my_run ~/from_server[/bold]
-
-Then type the new folder here. It is only read: accepted results are copied."""
+COPIED = "~/from_server"
 
 
 @dataclass
@@ -40,6 +39,38 @@ class Incoming:
     run: SavedRun
     model: str  # Its name here
     replaces: list[SavedRun] = field(default_factory=list)
+
+
+def _address() -> str:
+    """Return the address of this computer that others can reach, without sending anything."""
+    if len(parts := os.environ.get("SSH_CONNECTION", "").split()) == 4:
+        return parts[2]  # This session already came in through it
+    try:
+        with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as probe:
+            probe.connect(("192.0.2.1", 9))  # Only chooses the network card; UDP sends nothing yet
+            return probe.getsockname()[0]
+    except OSError:
+        return socket.gethostname()
+
+
+def explain_copy() -> str:
+    """Return which folder to copy and commands to paste, with the names of this experiment and computer."""
+    from energy_anomaly_detection import plan
+
+    last = plan.last_settings()
+    settings = last[0] if last else menu.load_settings()
+    folder = shlex.quote(settings.output_root)
+    sizes = ", ".join(f"ws{size}" for size in settings.windows)
+    return escape(f"""Copy the whole results folder, which has {sizes} inside. Here it is:
+  {settings.output_root}
+
+On the other computer, in its FM4EAD_Latest folder, paste:
+  scp -r {folder} {getpass.getuser()}@{_address()}:{COPIED}
+
+Or on this computer, with the name and address of the other one:
+  scp -r USER@SERVER:FM4EAD_Latest/{folder} {COPIED}
+
+If the folder has another name there, use that name. Then press Enter here.""")
 
 
 def check_source(value: str) -> Path:
@@ -250,8 +281,9 @@ def main() -> int:
 
 
 def _add() -> int:
-    source = menu._text("Copied folder", "Enter accepts; Ctrl+C back", check_source, page=True, above=lambda: Panel(
-        HOW, title="[bold]Add results from another computer[/bold]", title_align="left", border_style="cyan", padding=(0, 1)))
+    how = explain_copy()
+    source = menu._text("Copied folder", "Enter accepts; Ctrl+C back", check_source, COPIED, page=True, above=lambda: Panel(
+        how, title="[bold]Add results from another computer[/bold]", title_align="left", border_style="cyan", padding=(0, 1)))
     if source is None:
         return 0
     with working("Reading the copied results", console):
