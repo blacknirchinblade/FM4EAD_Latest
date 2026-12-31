@@ -440,7 +440,7 @@ class LLMInterface:
         """Say in a few words why an answer cannot be used."""
         text = response.get("content") or ""
         if response.get("wait_for_room"):
-            return "needs a larger context for its thinking"
+            return "needs a larger context"
         if response.get("endless"):
             return "did not end its answer"
         if response.get("error_message"):

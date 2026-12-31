@@ -2071,14 +2071,19 @@ def fit_parallel(args: argparse.Namespace, model: OllamaModel, window_size: int,
     with working("Finding how many windows fit on the GPU at the same time", console):
         supported = model_context(args.model, model.base_url)
         if args.thinking != 'off':
+            largest = supported
             fitted = parallel.fit_thinking(args.model, min(supported, parallel.THINKING_CONTEXT), most)
         else:
-            context = context_without_thinking(args, model, window_size, supported)
+            largest = context = context_without_thinking(args, model, window_size, supported)
+            if args.prompt_profile in METER_PROFILES:
+                # Models that can think rarely do it here: 1,395 answers of qwen3.8 for 24 hours used 2,034 tokens at most.
+                # Room for thinking left it 4 places. An answer that needs more is asked again alone with the largest context
+                context = min(context, parallel.answer_context(window_size, model.normal_answer_tokens(window_size)))
             fitted = parallel.fit(args.model, context, most)
     if not fitted:
         console.print("[yellow]Several answers at a time do not fit on the GPU, so one is tried.[/yellow]")
         return None
-    use_run_server(fitted, model, more_room_later=fitted.context < supported)
+    use_run_server(fitted, model, more_room_later=fitted.context < largest)
     console.print(f"[green]✓[/green] {fitted.answers} windows at the same time, each with a context of {fitted.context:,} tokens")
     return fitted
 
@@ -2114,16 +2119,16 @@ def answer_alone(args: argparse.Namespace, model: OllamaModel, window_size: int,
 
 
 def redo_with_more_room() -> int:
-    """Ask the windows again whose thinking did not fit, one at a time with the largest context that fits."""
+    """Ask the windows again whose answer did not fit, one at a time with the largest context that fits."""
     console = palette.Console()
-    console.print("\nSome answers needed more room for thinking. Asking these windows again, one at a time.")
+    console.print("\nSome answers needed more room. Asking these windows again, one at a time.")
     options = [option for option in sys.argv[1:] if option != '--clean']  # The results so far are needed
     command = [sys.executable, str(Path(__file__).resolve()), *options, '--parallel-windows', '1', '--redo-failed']
     return cpu_guard.run_watched(command)
 
 
 def main():
-    """Main execution - process all buildings. Returns whether answers need more room for thinking."""
+    """Main execution - process all buildings. Returns whether answers need more room."""
     cpu_guard.mark_started()
     parser = argparse.ArgumentParser(
         description='Run LLM Anomaly Detection on ALL Buildings - NO LIMITS',

@@ -157,7 +157,11 @@ class OllamaModel(LLMInterface):
         if self.thinking != "off":
             return max(self.context_length - PROMPT_ROOM, self.context_length // 2)
         # Some reasoning models still think a little when thinking is off
-        return SMALLEST_CONTEXT if self.is_reasoning_model else 4096 + 40 * expected_length
+        return SMALLEST_CONTEXT if self.is_reasoning_model else self.normal_answer_tokens(expected_length)
+
+    @staticmethod
+    def normal_answer_tokens(expected_length: int) -> int:
+        return 4096 + 40 * expected_length
 
     def _read_stream(self, response, answer) -> Dict[str, Any]:
         """Collect an answer as it is written, and stop it when it only repeats itself."""
@@ -239,7 +243,7 @@ class OllamaModel(LLMInterface):
             endless = result.get('done_reason') in ('length', 'repeating')
             
             # More tries with the same context would end the same way
-            wait_for_room = bool(thinks and self.more_room_later and result.get('done_reason') == 'length')
+            wait_for_room = bool(self.more_room_later and result.get('done_reason') == 'length')
             self.ran_out_of_room += wait_for_room
             
             return {
