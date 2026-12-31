@@ -287,7 +287,8 @@ class Queue:
                         process.send_signal(number)
 
 
-def _download(models: list[str], host: str) -> None:
+def download(models: list[str], host: str) -> None:
+    """Download every missing model before the first run, so that a problem is seen now and not hours later."""
     from energy_anomaly_detection.models.ollama_models import model_is_available
     from energy_anomaly_detection.models.ollama_version import update_if_too_old
 
@@ -300,7 +301,12 @@ def _download(models: list[str], host: str) -> None:
     for model in models:
         if not model_is_available(model, installed):
             console.print(f"Downloading [bold]{model}[/bold]")
-            subprocess.run(["ollama", "pull", model], env={**os.environ, "OLLAMA_HOST": host}, check=False)
+            if subprocess.run(["ollama", "pull", model], env={**os.environ, "OLLAMA_HOST": host}, check=False).returncode:
+                console.print(f"[red]✗ {model} could not be downloaded.[/red] It is tried again when its turn comes.")
+
+
+def service_address() -> str:
+    return os.environ.get("OLLAMA_HOST", "127.0.0.1:11434").removeprefix("http://")
 
 
 def run_on_gpus(settings: Settings, gpus: list[Gpu]) -> tuple[int, list[str], list[str]]:
@@ -310,7 +316,7 @@ def run_on_gpus(settings: Settings, gpus: list[Gpu]) -> tuple[int, list[str], li
 
     service = menu.installed_models()  # None when no Ollama server runs yet
     if service is not None:
-        _download(settings.models, os.environ.get("OLLAMA_HOST", "127.0.0.1:11434").removeprefix("http://"))
+        download(settings.models, service_address())
         cleanup.free_gpu(settings.models)
     servers = [GpuServer(gpu, _model_folder(settings.models)) for gpu in gpus]
     try:
@@ -322,7 +328,7 @@ def run_on_gpus(settings: Settings, gpus: list[Gpu]) -> tuple[int, list[str], li
             console.print("[yellow]Ollama did not start on every GPU, so the models run one after another.[/yellow]")
             return 0, [], settings.models
         if service is None:
-            _download(settings.models, servers[0].environment["OLLAMA_HOST"])
+            download(settings.models, servers[0].environment["OLLAMA_HOST"])
         seen = servers[0].models() or []
         jobs, large = plan_jobs(settings, gpus, menu.model_sizes())
         hidden = {job.model for job in jobs if not model_is_available(job.model, seen)}
