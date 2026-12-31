@@ -9,6 +9,7 @@ import os
 import subprocess
 
 from questionary import Choice
+from rich.panel import Panel
 
 from energy_anomaly_detection import menu
 from energy_anomaly_detection.menu import console
@@ -81,10 +82,36 @@ def _set_ollama(cpus: str) -> None:
     console.print("[green]✓[/green] Ollama changed." if done else "[red]Ollama was not changed.[/red]")
 
 
+def models_are_readable() -> bool:
+    """Offer to open the model folder of the Ollama service, because each run starts its own Ollama. Returns whether to start."""
+    from energy_anomaly_detection import gpus
+
+    if not gpus.locked_folder(list(menu.installed_models() or {})):
+        return True
+    commands = gpus.unlock_commands()
+    answer = menu._select("Your user cannot read the models of Ollama. Allow it?", [
+        Choice("Yes, allow reading", "yes", description="Needs your sudo password once. Users can read the models, not change them."),
+        Choice("Start anyway", "start", description="Only when your models are in another folder."),
+        Choice("Back", "back"),
+    ], page=True, above=lambda: Panel("Each run starts its own Ollama, which needs these files. This will run:\n\n  " + "\n  ".join(commands),
+                                      border_style="yellow", padding=(0, 1)))
+    if answer != "yes":
+        return answer == "start"
+    if all(subprocess.run(command.split(), check=False).returncode == 0 for command in commands) \
+            and not gpus.locked_folder(list(menu.installed_models() or {})):
+        console.print("[green]✓[/green] The models can be read now.")
+        return True
+    console.print("[red]✗ The models still cannot be read.[/red] Ask the administrator of this computer to run:\n  " + "\n  ".join(commands),
+                  highlight=False, soft_wrap=True)
+    return False
+
+
 def before_start() -> bool:
-    """Test the CPU before every start and avoid faulty cores. Returns whether to start."""
+    """Check that models can be read, test the CPU before every start and avoid faulty cores. Returns whether to start."""
     from energy_anomaly_detection import cleanup
 
+    if not models_are_readable():
+        return False
     if os.environ.get("ENERGY_ALL_CPUS"):
         return True
     console.print("Finding weak CPU cores before the experiment starts, about 2 minutes. Ctrl+C goes back.")

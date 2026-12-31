@@ -84,7 +84,7 @@ from energy_anomaly_detection.models.ollama_models import (
 )
 from energy_anomaly_detection.models import model_names
 from energy_anomaly_detection.models.api_models import APIModel
-from energy_anomaly_detection import parallel
+from energy_anomaly_detection import gpus, parallel
 from energy_anomaly_detection.models import ollama_version
 from energy_anomaly_detection.prompts.prompt_builder import METER_PROFILES, PromptBuilder
 from energy_anomaly_detection.schemas.response_schemas import anomaly_indices_schema
@@ -2564,6 +2564,10 @@ def main():
     model.first_temperature = config['temperature']
     prompt_builder = PromptBuilder(logger=logger.getChild('steps'))
     if args.provider == 'ollama':
+        if isinstance(model, OllamaModel) and (folder := gpus.locked_folder([args.model])):
+            console.print(f"[red]✗ Your user cannot read the models of Ollama in {folder}.[/red] Run these commands, then start again:\n  "
+                          + "\n  ".join(gpus.unlock_commands()), highlight=False, soft_wrap=True)
+            sys.exit(1)
         fitted = None if redo else fit_parallel(args, model, window_size, console)
         args.parallel_windows = fitted.answers if fitted else 1
         if not fitted and isinstance(model, OllamaModel):
