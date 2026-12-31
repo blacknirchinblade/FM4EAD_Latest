@@ -74,8 +74,8 @@ def _activity(state: dict[str, Any], now: float) -> Text:
 def _last_result(result: dict[str, Any]) -> Text:
     """Describe the last answer in one line, so that a model which flags nothing or everything is noticed early."""
     if result["failed"]:
-        return Text(f"building {result['building']}: not usable", "red")
-    return Text(f"building {result['building']}: {result['correct']} of {result['true']} anomalies found, {result['flagged']} of {result['hours']} h flagged")
+        return Text(f"last answer not usable, building {result['building']}", "red")
+    return Text(f"{result['correct']} of {result['true']} anomalies, {result['flagged']} of {result['hours']} hours flagged, building {result['building']}")
 
 
 def describe_parallel(windows: int) -> str:
@@ -109,7 +109,7 @@ def run_panel(state: dict[str, Any], title: str | None = None) -> Panel:
     if state.get("last_answer"):
         facts.add_row("Working", _activity(state, now))
     if state.get("last_result"):
-        facts.add_row("Answer", _last_result(state["last_result"]))
+        facts.add_row("Found", _last_result(state["last_result"]))
     if state.get("building") is not None:
         facts.add_row("Now", f"building {state['building']}")
     latest = state.get("latest")

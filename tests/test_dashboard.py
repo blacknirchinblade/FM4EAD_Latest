@@ -80,8 +80,8 @@ def test_run_view_shows_activity_and_speed(monkeypatch):
     assert "stuck" not in render(run_panel({**state, "last_answer": 9_000.0, "seconds_per_answer": 200.0}))
     assert "Working" not in render(run_panel({**state, "last_answer": None}))
     result = {"building": 577, "failed": False, "hours": 48, "flagged": 20, "correct": 18, "true": 19}
-    assert "Answer     building 577: 18 of 19 anomalies found, 20 of 48 h flagged" in render(run_panel({**state, "last_result": result}))
-    assert "building 577: not usable" in render(run_panel({**state, "last_result": {**result, "failed": True}}))
+    assert "Found      18 of 19 anomalies, 20 of 48 hours flagged, building 577" in render(run_panel({**state, "last_result": result}))
+    assert "last answer not usable, building 577" in render(run_panel({**state, "last_result": {**result, "failed": True}}))
     monkeypatch.setattr(run_screen.time, "time", lambda: 10_000.1)
     assert render(run_panel(state)) != shown  # It moves
 
